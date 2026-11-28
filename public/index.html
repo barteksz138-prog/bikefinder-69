@@ -1064,6 +1064,16 @@ const OUTBOX_MAX = 200;                           // maks. powiadomień czekają
 const OUTBOX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const TRANSPORT_DEFAULT_EUR = 70;                 // koszt sprowadzenia roweru do PL — odejmowany od zysku
 const AI_FETCH_TIMEOUT_MS = 180000;               // limit czasu jednego zapytania AI (myślenie modeli Pro bywa długie)
+// v6.25: DeepSeek przez ApiDuck długo „myśli” (27.11.2026: udane odpowiedzi 118 s i 159 s, jedna przerwana po 180 s,
+// choć tokeny i tak zostały policzone) — dla ApiDuck dłuższy limit. Funkcja Vercela żyje do 300 s, więc 290 s z zapasem.
+const APIDUCK_TIMEOUT_MS = 290000;
+// v6.25: Freemodel przy awarii odpowiada 503 dopiero po ok. 40 s (27.11.2026: 3 razy w ciągu pół godziny).
+// Po takim błędzie (5xx, przekroczony czas, brak połączenia) Freemodel jest pomijany przez 10 min — zapytania idą
+// od razu do następnego kroku kolejki. Nie dotyczy sytuacji, gdy Freemodel jest jedyną drogą (wtedy próbujemy dalej).
+const FREEMODEL_PAUSE_MS = 10 * 60 * 1000;
+const RELAY_OUTAGE_RE = /HTTP 5\d\d|unavailable|overloaded|timed? ?out|TimeoutError|fetch failed|Failed to fetch|NetworkError|HTML zamiast JSON/i;
+// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, freemodelPauseMs } skraca te czasy
+const testOverride = (k, v) => { try { const t = typeof window !== "undefined" && window.__DDF_TEST; return t && Number(t[k]) > 0 ? Number(t[k]) : v; } catch { return v; } };
 const SCRAPE_TIMEOUT_MS = 30000;
 const DISCORD_TIMEOUT_MS = 20000;
 const ECO_FROM_BUDGET_SHARE = 0.85;               // od 85% budżetu — tryb oszczędny; od 100% — analizy wstrzymane
@@ -1648,7 +1658,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.24 (2026-11-25)";
+const APP_VERSION = "v6.25 (2026-11-28)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1965,6 +1975,7 @@ function App() {
   const runStage2Ref = useRef(null);  // v6.4 (B1): jak runCycleRef — wykonawca AI woła najnowszą wersję runStage2  // zawsze NAJNOWSZA wersja runOneCycle — zmiana ustawień działa od następnego cyklu
   const sessionAbortRef = useRef(null); // przerywa trwające zapytania (AI, Kleinanzeigen) po kliknięciu STOP
   const groqKeyIndexRef = useRef(0); // wskaźnik round-robin do rotacji kluczy Groq między wywołaniami
+  const freemodelPauseUntilRef = useRef(0); // v6.25: do kiedy pomijać Freemodel po awarii (FREEMODEL_PAUSE_MS)
   const groqKeyCooldownsRef = useRef({}); // { [apiKey]: timestampMs } — cooldown PER KLUCZ po dziennym limicie (TPD)
 
   // ── Gemini explicit context caching ─────────────────────────────────────────────────────
@@ -2296,7 +2307,11 @@ function App() {
     let lastErr = null, lastThrown = null;
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i], next = routes[i + 1];
+      // v6.25: Freemodel po niedawnej awarii — od razu następny krok (jeśli jest)
+      if (r.via === "Freemodel" && next && Date.now() < freemodelPauseUntilRef.current) continue;
       const usedModel = r.useModel || model;
+      // v6.25: ApiDuck (DeepSeek myśli długo) dostaje dłuższy limit czasu, chyba że wywołujący podał własny
+      const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null ? { ...opts, timeoutMs: testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) } : opts;
       let gc = body.generationConfig || {};
       if (r.useModel) {
         // zastępstwo: poziom rozumowania GPT przeniesiony 1:1 na effort Claude (DeepSeek: pośrednik mapuje sam)
@@ -2305,15 +2320,21 @@ function App() {
       }
       let data = null, err = null, thrown = null;
       try {
-        data = await callProxy({ ...body, model: usedModel, ...r.body, generationConfig: gc }, opts);
+        data = await callProxy({ ...body, model: usedModel, ...r.body, generationConfig: gc }, routeOpts);
         if (data?.error) err = data.error?.message || JSON.stringify(data.error);
       } catch (e) {
         if (e?.name === "AbortError") throw e;
-        err = e?.message || String(e);
+        err = e?.name === "TimeoutError" ? `signal timed out po ${Math.round((routeOpts.timeoutMs || AI_FETCH_TIMEOUT_MS) / 1000)} s` : (e?.message || String(e));
         thrown = e;
       }
       if (!err) return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : "" };
       lastErr = err; lastThrown = thrown;
+      if (r.via === "Freemodel" && RELAY_OUTAGE_RE.test(String(err))) {
+        const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
+        const wasPaused = Date.now() < freemodelPauseUntilRef.current;
+        freemodelPauseUntilRef.current = Date.now() + pauseMs;
+        if (!wasPaused && next) addLog(`⏸ Freemodel ma awarię — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na Freemodel)`, "error");
+      }
       if (!next) break;
       const who = r.via || "Klucz Anthropic";
       const nextDesc = next.useModel ? `przez ${next.useModel} (${next.via || "klucz Anthropic"})` : `${model} przez ${next.via || "klucz Anthropic"}`;
