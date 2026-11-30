@@ -977,7 +977,7 @@ const PROVIDERS = {
       { id: "gemini-flash-latest",   label: "Gemini 3.5 Flash (najnowszy, droższy)" },
       { id: "gemini-2.5-pro",        label: "Gemini 2.5 Pro" },
       { id: "claude-haiku-5-5",      label: "Claude Haiku 5.5 (Anthropic — tańszy, wymaga klucza Claude)" },
-      { id: "gpt-6.1-terra",         label: "GPT-6.1 Terra (Freemodel — wymaga klucza Freemodel; zapas: DeepSeek przez ApiDuck, potem Haiku przez Anthropic)" },
+      { id: "gpt-6.1-terra",         label: "GPT-6.1 Terra (przez ApiDuck albo Freemodel — wymaga jednego z tych kluczy; zapas: Haiku przez Anthropic)" },
     ],
     keyPlaceholder: "AIza...",
     keyHint: "aistudio.google.com/apikey",
@@ -1040,7 +1040,7 @@ const GPT_FALLBACK_MODEL = "claude-haiku-5-5";
 // v6.24: w ApiDuck model analizy (GPT-6.1 Terra albo Haiku 5.5) zastępuje DeepSeek V4.1 Flash — tańszy, czyta zdjęcia
 // (decyzja właściciela 25.11.2026). Weryfikacja Sonnetem idzie przez ApiDuck nadal jako Sonnet.
 const APIDUCK_ANALYSIS_MODEL = "deepseek-v4.1-flash";
-const aiName = (m) => isClaudeModel(m) ? "Claude" : isGptModel(m) ? "Freemodel" : "Gemini";
+const aiName = (m) => isClaudeModel(m) ? "Claude" : isGptModel(m) ? "GPT" : "Gemini";
 
 // Mocniejszy model do decyzji, w których błąd kosztuje najwięcej: weryfikacja okazji i trudne przypadki.
 // Domyślnie Gemini 2.5 Pro (jak dotąd); w Ustawieniach można wybrać tańszy model.
@@ -1065,11 +1065,14 @@ const OUTBOX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const TRANSPORT_DEFAULT_EUR = 70;                 // koszt sprowadzenia roweru do PL — odejmowany od zysku
 const AI_FETCH_TIMEOUT_MS = 180000;               // limit czasu jednego zapytania AI (myślenie modeli Pro bywa długie)
 // v6.25: DeepSeek przez ApiDuck długo „myśli” (27.11.2026: udane odpowiedzi 118 s i 159 s, jedna przerwana po 180 s,
-// choć tokeny i tak zostały policzone) — dla ApiDuck dłuższy limit. Funkcja Vercela żyje do 300 s, więc 290 s z zapasem.
+// choć tokeny i tak zostały policzone) — dla niego dłuższy limit. Funkcja Vercela żyje do 300 s, więc 290 s z zapasem.
+// v6.26: tylko dla DeepSeeka — ApiDuck jest teraz pierwszy w kolejce dla Terry i Sonneta, a przy zawieszeniu
+// 290 s czekania na każdą ofertę przed Freemodel to za dużo; Terra / Sonnet przez ApiDuck mają zwykłe 180 s.
 const APIDUCK_TIMEOUT_MS = 290000;
 // v6.25: Freemodel przy awarii odpowiada 503 dopiero po ok. 40 s (27.11.2026: 3 razy w ciągu pół godziny).
-// Po takim błędzie (5xx, przekroczony czas, brak połączenia) Freemodel jest pomijany przez 10 min — zapytania idą
-// od razu do następnego kroku kolejki. Nie dotyczy sytuacji, gdy Freemodel jest jedyną drogą (wtedy próbujemy dalej).
+// Po takim błędzie (5xx, przekroczony czas, brak połączenia) pośrednik jest pomijany przez 10 min — zapytania idą
+// od razu do następnego kroku kolejki. Nie dotyczy sytuacji, gdy to ostatni krok (wtedy próbujemy dalej).
+// v6.26: to samo dla ApiDuck (od v6.26 pierwszy w kolejce) — każdy pośrednik ma osobną przerwę.
 const FREEMODEL_PAUSE_MS = 10 * 60 * 1000;
 const RELAY_OUTAGE_RE = /HTTP 5\d\d|unavailable|overloaded|timed? ?out|TimeoutError|fetch failed|Failed to fetch|NetworkError|HTML zamiast JSON/i;
 // Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, freemodelPauseMs } skraca te czasy
@@ -1658,7 +1661,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.25 (2026-11-28)";
+const APP_VERSION = "v6.26 (2026-11-30)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1803,9 +1806,9 @@ function App() {
   });
   // Klucz Claude (Anthropic) — potrzebny, gdy model analizy albo model weryfikacji to Claude.
   const [claudeKey,      setClaudeKey]      = useState(cfg.claudeKey || "");
-  // v6.20: klucz pośrednika Freemodel (claude-n-codex.com) — przez niego idą modele Claude oprócz Haiku (np. Sonnet do weryfikacji); od v6.24 pierwszy w kolejce (patrz aiRoutes)
+  // v6.20: klucz pośrednika Freemodel (claude-n-codex.com) — przez niego idą modele Claude oprócz Haiku (np. Sonnet do weryfikacji); od v6.26 drugi w kolejce, za ApiDuck (patrz aiRoutes)
   const [freemodelKey,   setFreemodelKey]   = useState(cfg.freemodelKey || "");
-  // v6.24: klucz pośrednika ApiDuck (apiduck.servepics.com) — drugi w kolejce: Freemodel → ApiDuck → Anthropic (także Haiku, którego Freemodel nie obsługuje)
+  // v6.24: klucz pośrednika ApiDuck (apiduck.servepics.com) — od v6.26 pierwszy w kolejce: ApiDuck → Freemodel → Anthropic (także Haiku, którego Freemodel nie obsługuje)
   const [apiduckKey,     setApiduckKey]     = useState(cfg.apiduckKey || "");
   // Model do trudnych przypadków i weryfikacji okazji (dawniej na sztywno Gemini 2.5 Pro).
   const [strongModel,    setStrongModel]    = useState(() =>
@@ -1975,7 +1978,7 @@ function App() {
   const runStage2Ref = useRef(null);  // v6.4 (B1): jak runCycleRef — wykonawca AI woła najnowszą wersję runStage2  // zawsze NAJNOWSZA wersja runOneCycle — zmiana ustawień działa od następnego cyklu
   const sessionAbortRef = useRef(null); // przerywa trwające zapytania (AI, Kleinanzeigen) po kliknięciu STOP
   const groqKeyIndexRef = useRef(0); // wskaźnik round-robin do rotacji kluczy Groq między wywołaniami
-  const freemodelPauseUntilRef = useRef(0); // v6.25: do kiedy pomijać Freemodel po awarii (FREEMODEL_PAUSE_MS)
+  const relayPauseUntilRef = useRef({}); // v6.25/v6.26: { Freemodel: ms, ApiDuck: ms } — do kiedy pomijać pośrednika po awarii (FREEMODEL_PAUSE_MS)
   const groqKeyCooldownsRef = useRef({}); // { [apiKey]: timestampMs } — cooldown PER KLUCZ po dziennym limicie (TPD)
 
   // ── Gemini explicit context caching ─────────────────────────────────────────────────────
@@ -2269,26 +2272,28 @@ function App() {
     const out = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
     return ((prompt - cached - written) * pr.in + cached * pr.cached + written * (pr.write ?? pr.in) + out * pr.out) / 1e6;
   };
-  // v6.24: kolejka dróg do modelu — każdy krok tylko z wpisanym kluczem; przy błędzie (saldo, awaria, czas) następny krok:
-  //  - Sonnet i inne Claude poza Haiku: Freemodel → ApiDuck (ten sam model) → klucz Anthropic.
+  // v6.24 / v6.26: kolejka dróg do modelu — każdy krok tylko z wpisanym kluczem; przy błędzie (saldo, awaria, czas) następny krok:
+  //  - Sonnet i inne Claude poza Haiku: ApiDuck → Freemodel (ten sam model) → klucz Anthropic (v6.26: ApiDuck pierwszy).
   //  - Haiku 5.5: ApiDuck jako DeepSeek V4.1 Flash → Haiku przez klucz Anthropic (Freemodel odrzuca Haiku, test 17.11.2026).
-  //  - GPT-6.1 Terra: Freemodel → ApiDuck jako DeepSeek V4.1 Flash → Haiku 5.5 przez klucz Anthropic.
+  //  - GPT-6.1 Terra: ApiDuck (Terra) → Freemodel (Terra) → Haiku 5.5 przez klucz Anthropic (v6.26: DeepSeek już nie zastępuje Terry).
   //  - Gemini / Groq: tylko własny klucz.
   // useModel = inny model niż wybrany (zastępstwo), via = nazwa pośrednika do logu („przez Freemodel”), pusta dla klucza Anthropic.
   const aiRoutes = (model) => {
     if (provider === "groq") return geminiKey ? [{ via: "", body: { provider: "groq", apiKey: geminiKey } }] : [];
     const fm = String(freemodelKey || "").trim(), ad = String(apiduckKey || "").trim(), an = String(claudeKey || "").trim();
-    const duckSub = ad ? [{ via: "ApiDuck", useModel: APIDUCK_ANALYSIS_MODEL, body: { provider: "apiduck-openai", apiKey: ad } }] : [];
     if (isGptModel(model)) return [
+      ...(ad ? [{ via: "ApiDuck", body: { provider: "apiduck-openai", apiKey: ad } }] : []),
       ...(fm ? [{ via: "Freemodel", body: { provider: "freemodel-gpt", apiKey: fm } }] : []),
-      ...duckSub,
       ...(an ? [{ via: "", useModel: GPT_FALLBACK_MODEL, body: { provider: "anthropic", apiKey: an } }] : []),
     ];
     if (isClaudeModel(model)) {
-      const haiku = /haiku/i.test(model);
+      if (/haiku/i.test(model)) return [
+        ...(ad ? [{ via: "ApiDuck", useModel: APIDUCK_ANALYSIS_MODEL, body: { provider: "apiduck-openai", apiKey: ad } }] : []),
+        ...(an ? [{ via: "", body: { provider: "anthropic", apiKey: an } }] : []),
+      ];
       return [
-        ...(fm && !haiku ? [{ via: "Freemodel", body: { provider: "anthropic", relay: "freemodel", apiKey: fm } }] : []),
-        ...(haiku ? duckSub : ad ? [{ via: "ApiDuck", body: { provider: "anthropic", relay: "apiduck", apiKey: ad } }] : []),
+        ...(ad ? [{ via: "ApiDuck", body: { provider: "anthropic", relay: "apiduck", apiKey: ad } }] : []),
+        ...(fm ? [{ via: "Freemodel", body: { provider: "anthropic", relay: "freemodel", apiKey: fm } }] : []),
         ...(an ? [{ via: "", body: { provider: "anthropic", apiKey: an } }] : []),
       ];
     }
@@ -2298,7 +2303,7 @@ function App() {
   const hasAiRoute = (model) => aiRoutes(model).some(r => !r.useModel);
   const noAiRouteMsg = (model) => provider === "groq" ? "Brak klucza API Groq — wpisz go w Ustawieniach"
     : isClaudeModel(model) ? (/haiku/i.test(model) ? "Brak klucza Claude (Anthropic) — wpisz go w Ustawieniach" : "Brak klucza Claude (Anthropic) ani pośrednika (Freemodel / ApiDuck) — wpisz go w Ustawieniach")
-    : isGptModel(model) ? "Brak klucza Freemodel — wpisz go w Ustawieniach" : "Brak klucza API Gemini — wpisz go w Ustawieniach";
+    : isGptModel(model) ? "Brak klucza ApiDuck ani Freemodel — wpisz jeden z nich w Ustawieniach" : "Brak klucza API Gemini — wpisz go w Ustawieniach";
   // Zapytanie po kolei przez drogi z aiRoutes. STOP (przerwanie sesji) przerywa od razu, bez zapasu.
   // Zwraca { data, usedModel, viaLabel } — usedModel różni się od model, gdy odpowiedział zapas (Haiku za GPT).
   const callAiRoutes = async (model, body, opts = {}) => {
@@ -2307,11 +2312,11 @@ function App() {
     let lastErr = null, lastThrown = null;
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i], next = routes[i + 1];
-      // v6.25: Freemodel po niedawnej awarii — od razu następny krok (jeśli jest)
-      if (r.via === "Freemodel" && next && Date.now() < freemodelPauseUntilRef.current) continue;
+      // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
+      if (r.via && next && Date.now() < (relayPauseUntilRef.current[r.via] || 0)) continue;
       const usedModel = r.useModel || model;
-      // v6.25: ApiDuck (DeepSeek myśli długo) dostaje dłuższy limit czasu, chyba że wywołujący podał własny
-      const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null ? { ...opts, timeoutMs: testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) } : opts;
+      // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje dłuższy limit czasu, chyba że wywołujący podał własny
+      const routeOpts = r.via === "ApiDuck" && /^deepseek-/i.test(usedModel) && opts.timeoutMs == null ? { ...opts, timeoutMs: testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) } : opts;
       let gc = body.generationConfig || {};
       if (r.useModel) {
         // zastępstwo: poziom rozumowania GPT przeniesiony 1:1 na effort Claude (DeepSeek: pośrednik mapuje sam)
@@ -2329,11 +2334,11 @@ function App() {
       }
       if (!err) return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : "" };
       lastErr = err; lastThrown = thrown;
-      if (r.via === "Freemodel" && RELAY_OUTAGE_RE.test(String(err))) {
+      if (r.via && RELAY_OUTAGE_RE.test(String(err))) {
         const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
-        const wasPaused = Date.now() < freemodelPauseUntilRef.current;
-        freemodelPauseUntilRef.current = Date.now() + pauseMs;
-        if (!wasPaused && next) addLog(`⏸ Freemodel ma awarię — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na Freemodel)`, "error");
+        const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
+        relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [r.via]: Date.now() + pauseMs };
+        if (!wasPaused && next) addLog(`⏸ ${r.via} ma awarię — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na ${r.via})`, "error");
       }
       if (!next) break;
       const who = r.via || "Klucz Anthropic";
@@ -2461,7 +2466,7 @@ function App() {
           }
         : { temperature: 0.3, maxOutputTokens: 600, responseMimeType: "application/json", ...overrides },
     };
-    // v6.24: kolejka Freemodel → ApiDuck → Anthropic (GPT: zapas Haiku przez Anthropic) — patrz aiRoutes
+    // v6.26: kolejka ApiDuck → Freemodel → Anthropic (GPT: zapas Haiku przez Anthropic) — patrz aiRoutes
     const { data, usedModel, viaLabel } = await callAiRoutes(model, proxyBody, { session: true });
     if (provider === "groq") {
       const choice = data?.choices?.[0];
@@ -2521,7 +2526,7 @@ function App() {
         const est = estimateCallCostUsd(geminiModel, JSON.stringify(messages).length, !isGeminiModel(geminiModel) ? 16000 : 8192, 0);
         if (!budgetAllows(est)) throw new Error(`Budżet AI na ten miesiąc wyczerpany (${(aiSpendRef.current.usd * USD_PLN_RATE).toFixed(2)} z ${aiBudgetPln} zł) — zwiększ go w Ustawieniach`);
       }
-      // v6.24: czat tą samą kolejką co analiza (Freemodel → ApiDuck → Anthropic)
+      // v6.24: czat tą samą kolejką co analiza (od v6.26 ApiDuck → Freemodel → Anthropic)
       const { data, usedModel } = await callAiRoutes(geminiModel, {
         model: geminiModel,
         messages,
@@ -6063,7 +6068,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   ...(isClaudeModel(geminiModel) || isClaudeModel(strongModel) || claudeKey
                     ? [["Claude API", claudeKey ? "✅ OK" : "❌ Brak", claudeKey ? "#22c55e" : "#f87171"]] : []),
                   ...(provider !== "groq" && (String(freemodelKey || "").trim() || isGptModel(geminiModel)) ? [["Freemodel", String(freemodelKey || "").trim() ? "✅ klucz wpisany" : "❌ Brak", String(freemodelKey || "").trim() ? "#22c55e" : "#f87171"]] : []),
-                  ...(provider !== "groq" && String(apiduckKey || "").trim() ? [["ApiDuck", "✅ klucz wpisany (analiza: DeepSeek)", "#22c55e"]] : []),
+                  ...(provider !== "groq" && String(apiduckKey || "").trim() ? [["ApiDuck", `✅ klucz wpisany (analiza: ${isGptModel(geminiModel) ? "GPT-6.1 Terra" : /haiku/i.test(geminiModel) ? "DeepSeek" : "—"})`, "#22c55e"]] : []),
                   ["Discord",       discordWebhook ? "✅ OK" : "❌ Brak", discordWebhook ? "#22c55e" : "#f87171"],
                   ["AI (miesiąc)", `${(aiSpend.usd * USD_PLN_RATE).toFixed(0)} / ${aiBudgetPln} zł`, aiSpend.usd * USD_PLN_RATE >= aiBudgetPln ? "#f87171" : "#94a3b8"],
                   ["Aktywne modele",`${selectedBikes.length}/${BIKE_MODELS.length}`, "#f59e0b"],
@@ -6431,7 +6436,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <input type="password" placeholder="sk-ant-..."
                     value={claudeKey} onChange={e => setClaudeKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Potrzebny, gdy wybierzesz model Claude albo GPT — ostatni w kolejce (zapas za Freemodel i ApiDuck). Haiku jako model analizy wymaga tego klucza.
+                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Potrzebny, gdy wybierzesz model Claude albo GPT — ostatni w kolejce (zapas za ApiDuck i Freemodel). Haiku jako model analizy wymaga tego klucza.
                   </div>
                 </div>
               )}
@@ -6439,12 +6444,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {provider !== "groq" && (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                    Klucz Freemodel (claude-n-codex.com){isGptModel(geminiModel) ? " *" : " (opcjonalne)"}
+                    Klucz Freemodel (claude-n-codex.com) (opcjonalne)
                   </label>
                   <input type="password" placeholder="sk-myapi_..."
                     value={freemodelKey} onChange={e => setFreemodelKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Pierwszy w kolejce: Freemodel → ApiDuck → klucz Anthropic. Gdy wpisany — model analizy GPT-6.1 Terra i weryfikacja Sonnetem idą najpierw przez Freemodel (Haiku Freemodel odrzuca). Gdy Freemodel nie odpowie albo skończy się saldo, zapytanie automatycznie idzie dalej w kolejce. GPT-6.1 Terra działa tylko przez Freemodel (zapas: DeepSeek przez ApiDuck, potem Haiku przez klucz Anthropic).
+                    Drugi w kolejce: ApiDuck → Freemodel → klucz Anthropic. Model analizy GPT-6.1 Terra i weryfikacja Sonnetem idą przez Freemodel, gdy ApiDuck nie odpowie, skończy się saldo albo klucza ApiDuck nie ma (Haiku Freemodel odrzuca). Gdy Freemodel też zawiedzie, zapytanie idzie przez klucz Anthropic (za GPT — Haiku).
                   </div>
                 </div>
               )}
@@ -6452,12 +6457,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {provider !== "groq" && (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                    Klucz ApiDuck (apiduck.servepics.com) (opcjonalne)
+                    Klucz ApiDuck (apiduck.servepics.com){isGptModel(geminiModel) && !String(freemodelKey || "").trim() ? " *" : " (opcjonalne)"}
                   </label>
                   <input type="password" placeholder="klucz z panelu ApiDuck"
                     value={apiduckKey} onChange={e => setApiduckKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Drugi w kolejce: po Freemodel, przed kluczem Anthropic. Analiza ogłoszeń (GPT-6.1 Terra albo Haiku) idzie przez ApiDuck jako DeepSeek V4.1 Flash (tańszy, czyta zdjęcia); weryfikacja okazji — jako Sonnet. Gdy ApiDuck nie odpowie albo skończy się saldo, zapytanie automatycznie idzie przez klucz Anthropic. Saldo i log zapytań: apiduck.servepics.com.
+                    Pierwszy w kolejce: ApiDuck → Freemodel → klucz Anthropic. Analiza GPT-6.1 Terra idzie przez ApiDuck jako Terra, weryfikacja okazji — jako Sonnet; przy Haiku jako modelu analizy ApiDuck liczy DeepSeekiem V4.1 Flash. Gdy ApiDuck nie odpowie albo skończy się saldo, zapytanie automatycznie idzie dalej w kolejce. Saldo i log zapytań: apiduck.servepics.com.
                   </div>
                 </div>
               )}
