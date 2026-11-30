@@ -30,43 +30,44 @@ const twoPhase = async (opts, after) => {
 };
 const ok = (b) => b.action ? {} : geminiResp(analysisJson());
 
-await test("GPT: wszystko działa — analiza GPT przez Freemodel, weryfikacja Sonnetem przez Freemodel", async () => {
+// v6.26: kolejka GPT-6.1 Terra to ApiDuck (Terra) → Freemodel (Terra) → Anthropic (Haiku); Sonnet ApiDuck → Freemodel → Anthropic.
+await test("GPT: wszystko działa — analiza Terrą przez ApiDuck, weryfikacja Sonnetem przez ApiDuck", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: ok } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const g = genReqs(app.st);
-    assert.ok(g.filter(b => !isVer(b)).every(b => hop(b) === "freemodel:gpt-6.1-terra"), `analiza: ${g.filter(b => !isVer(b)).map(hop).join(", ")}`);
-    assert.deepEqual(g.filter(isVer).map(hop), ["freemodel:claude-sonnet-5-5"]);
-    assert.ok(!g.some(isDuck), "bez ApiDuck, gdy Freemodel działa");
-    await app.waitLog(/💲 gpt-6\.1-terra przez Freemodel \[analiza\]/);
+    assert.ok(g.filter(b => !isVer(b)).every(b => hop(b) === "apiduck:gpt-6.1-terra"), `analiza: ${g.filter(b => !isVer(b)).map(hop).join(", ")}`);
+    assert.deepEqual(g.filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5"]);
+    assert.ok(!g.some(isFm), "bez Freemodel, gdy ApiDuck działa");
+    const a = g.find(b => !isVer(b) && ofB(b));
+    assert.equal(a.provider, "apiduck-openai"); assert.equal(a.apiKey, "duck_test", "klucz ApiDuck przycięty ze spacji");
+    assert.equal(a.generationConfig.reasoningEffort, "medium");
+    assert.ok(Array.isArray(a.imageUrls) && a.imageUrls.length > 0, "zdjęcia także przez ApiDuck");
+    await app.waitLog(/💲 gpt-6\.1-terra przez ApiDuck \[analiza\]/);
   });
 });
 
-await test("GPT: błąd Freemodel → analiza DeepSeekiem przez ApiDuck, weryfikacja Sonnetem przez ApiDuck", async () => {
-  await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isFm(b) ? ERR("Freemodel") : geminiResp(analysisJson()) } }, async (app) => {
+await test("GPT: błąd ApiDuck → Terra przez Freemodel, weryfikacja Sonnetem przez Freemodel", async () => {
+  await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 2).map(hop), ["freemodel:gpt-6.1-terra", `apiduck:${DS}`]);
-    assert.equal(a[1].provider, "apiduck-openai"); assert.equal(a[1].apiKey, "duck_test", "klucz ApiDuck przycięty ze spacji");
-    assert.equal(a[1].generationConfig.reasoningEffort, "medium");
-    assert.ok(Array.isArray(a[1].imageUrls) && a[1].imageUrls.length > 0, "zdjęcia także do DeepSeeka");
+    assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra"]);
+    assert.ok(!genReqs(app.st).some(b => b.model === DS), "DeepSeek nie zastępuje już Terry");
     const v = genReqs(app.st).filter(isVer);
-    assert.deepEqual(v.map(hop), ["freemodel:claude-sonnet-5-5", "apiduck:claude-sonnet-5-5"], "weryfikacja zostaje na Sonnecie");
-    assert.equal(v[1].provider, "anthropic");
-    await app.waitLog(/Freemodel nie odpowiedział \(Freemodel HTTP 402.*ponawiam przez deepseek-v4\.1-flash \(ApiDuck\)/);
-    await app.waitLog(/💲 deepseek-v4\.1-flash przez ApiDuck \[analiza\]/);
-    await app.waitLog(/💲 claude-sonnet-5-5 przez ApiDuck \[weryfikacja\]/);
+    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "freemodel:claude-sonnet-5-5"]);
+    await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam gpt-6\.1-terra przez Freemodel/);
+    await app.waitLog(/💲 gpt-6\.1-terra przez Freemodel \[analiza\]/);
+    await app.waitLog(/💲 claude-sonnet-5-5 przez Freemodel \[weryfikacja\]/);
   });
 });
 
-await test("GPT: Freemodel i ApiDuck nie działają → Haiku przez klucz Anthropic, Sonnet przez klucz Anthropic", async () => {
+await test("GPT: ApiDuck i Freemodel nie działają → Haiku przez klucz Anthropic, Sonnet przez klucz Anthropic", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }),
-    ai: (b) => b.action ? {} : isFm(b) ? ERR("Freemodel") : isDuck(b) ? ERR("ApiDuck", 503) : geminiResp(analysisJson()) } }, async (app) => {
+    ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : isFm(b) ? ERR("Freemodel", 503) : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 3).map(hop), ["freemodel:gpt-6.1-terra", `apiduck:${DS}`, "anthropic:claude-haiku-5-5"]);
+    assert.deepEqual(a.slice(0, 3).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra", "anthropic:claude-haiku-5-5"]);
     assert.equal(a[2].apiKey, "sk-ant-test"); assert.equal(a[2].generationConfig.claudeEffort, "medium");
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["freemodel:claude-sonnet-5-5", "apiduck:claude-sonnet-5-5", "anthropic:claude-sonnet-5-5"]);
-    await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 503.*ponawiam przez claude-haiku-5-5 \(klucz Anthropic\)/);
+    await app.waitLog(/Freemodel nie odpowiedział \(Freemodel HTTP 503.*ponawiam przez claude-haiku-5-5 \(klucz Anthropic\)/);
     await app.waitLog(/💲 claude-haiku-5-5 \[analiza\]/);
   });
 });
@@ -96,8 +97,8 @@ await test("Bez klucza ApiDuck — kolejka jak w v6.23 (Haiku przez Anthropic, S
   });
 });
 
-await test("Start: sam ApiDuck nie wystarcza — Haiku wymaga klucza Anthropic, GPT klucza Freemodel", async () => {
-  for (const cfg of [{ ...CFG, claudeKey: "", freemodelKey: "" }, { ...GPT, freemodelKey: "" }]) {
+await test("Start: sam ApiDuck nie wystarcza dla Haiku (wymaga klucza Anthropic); GPT bez ApiDuck i Freemodel się nie uruchomi", async () => {
+  for (const cfg of [{ ...CFG, claudeKey: "", freemodelKey: "" }, { ...GPT, freemodelKey: "", apiduckKey: "" }]) {
     const app = await openApp({ cfg, world: { search: () => [], ai: () => ({}) } });
     try {
       await app.start();
@@ -114,20 +115,27 @@ await test("Sonnet do weryfikacji wystarczy przez ApiDuck (bez Freemodel i Anthr
   finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 });
 
-await test("GPT bez klucza Anthropic: Freemodel i ApiDuck nie działają → błąd z nazwą ApiDuck", async () => {
-  await twoPhase({ cfg: { ...GPT, claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : ERR(isFm(b) ? "Freemodel" : "ApiDuck") } }, async (app) => {
-    await app.waitLog(/ApiDuck: ApiDuck HTTP 402.*brak klucza Anthropic na zapas — Haiku/, 20000);
+await test("Start: GPT działa z samym kluczem ApiDuck (bez Freemodel i Anthropic)", async () => {
+  await twoPhase({ cfg: { ...GPT, freemodelKey: "", claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: ok } }, async (app) => {
+    await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
+    assert.ok(genReqs(app.st).every(isDuck));
   });
 });
 
-await test("Czat na GPT: Freemodel, przy błędzie DeepSeek przez ApiDuck", async () => {
-  const app = await openApp({ cfg: GPT, world: { search: () => [], ai: (b) => isFm(b) ? ERR("Freemodel") : geminiResp("Odpowiedź DeepSeek") } });
+await test("GPT bez klucza Anthropic: ApiDuck i Freemodel nie działają → błąd z nazwą Freemodel", async () => {
+  await twoPhase({ cfg: { ...GPT, claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : ERR(isFm(b) ? "Freemodel" : "ApiDuck") } }, async (app) => {
+    await app.waitLog(/Freemodel: Freemodel HTTP 402.*brak klucza Anthropic na zapas — Haiku/, 20000);
+  });
+});
+
+await test("Czat na GPT: ApiDuck, przy błędzie Terra przez Freemodel", async () => {
+  const app = await openApp({ cfg: GPT, world: { search: () => [], ai: (b) => isDuck(b) ? ERR("ApiDuck") : geminiResp("Odpowiedź DeepSeek") } });
   try {
     await app.page.getByRole("button", { name: /Chat AI/ }).click();
     await app.page.locator("textarea, input[type=text]").last().fill("Test");
     await app.page.keyboard.press("Enter");
     await app.page.getByText("Odpowiedź DeepSeek").waitFor({ timeout: 8000 });
-    assert.deepEqual(app.st.aiReqs.filter(b => !b.action).map(hop), ["freemodel:gpt-6.1-terra", `apiduck:${DS}`]);
+    assert.deepEqual(app.st.aiReqs.filter(b => !b.action).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra"]);
   } finally { await app.close(); }
 });
 
