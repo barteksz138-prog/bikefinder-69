@@ -1069,13 +1069,16 @@ const AI_FETCH_TIMEOUT_MS = 180000;               // limit czasu jednego zapytan
 // v6.26: tylko dla DeepSeeka — ApiDuck jest teraz pierwszy w kolejce dla Terry i Sonneta, a przy zawieszeniu
 // 290 s czekania na każdą ofertę przed Freemodel to za dużo; Terra / Sonnet przez ApiDuck mają zwykłe 180 s.
 const APIDUCK_TIMEOUT_MS = 290000;
+// v6.27 (decyzja właściciela 2.12.2026): Terra / Sonnet przez ApiDuck czasem nie mieszczą się w 180 s
+// (test 30.11.2026: do 130 s przy kilku zapytaniach naraz) — dla nich 240 s; pozostałe drogi bez zmian (180 s).
+const APIDUCK_RELAY_TIMEOUT_MS = 240000;
 // v6.25: Freemodel przy awarii odpowiada 503 dopiero po ok. 40 s (27.11.2026: 3 razy w ciągu pół godziny).
 // Po takim błędzie (5xx, przekroczony czas, brak połączenia) pośrednik jest pomijany przez 10 min — zapytania idą
 // od razu do następnego kroku kolejki. Nie dotyczy sytuacji, gdy to ostatni krok (wtedy próbujemy dalej).
 // v6.26: to samo dla ApiDuck (od v6.26 pierwszy w kolejce) — każdy pośrednik ma osobną przerwę.
 const FREEMODEL_PAUSE_MS = 10 * 60 * 1000;
 const RELAY_OUTAGE_RE = /HTTP 5\d\d|unavailable|overloaded|timed? ?out|TimeoutError|fetch failed|Failed to fetch|NetworkError|HTML zamiast JSON/i;
-// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, freemodelPauseMs } skraca te czasy
+// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, apiduckRelayTimeoutMs, freemodelPauseMs } skraca te czasy
 const testOverride = (k, v) => { try { const t = typeof window !== "undefined" && window.__DDF_TEST; return t && Number(t[k]) > 0 ? Number(t[k]) : v; } catch { return v; } };
 const SCRAPE_TIMEOUT_MS = 30000;
 const DISCORD_TIMEOUT_MS = 20000;
@@ -1661,7 +1664,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.26 (2026-11-30)";
+const APP_VERSION = "v6.27 (2026-12-02)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2315,8 +2318,10 @@ function App() {
       // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
       if (r.via && next && Date.now() < (relayPauseUntilRef.current[r.via] || 0)) continue;
       const usedModel = r.useModel || model;
-      // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje dłuższy limit czasu, chyba że wywołujący podał własny
-      const routeOpts = r.via === "ApiDuck" && /^deepseek-/i.test(usedModel) && opts.timeoutMs == null ? { ...opts, timeoutMs: testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) } : opts;
+      // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
+      const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
+        ? { ...opts, timeoutMs: /^deepseek-/i.test(usedModel) ? testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) : testOverride("apiduckRelayTimeoutMs", APIDUCK_RELAY_TIMEOUT_MS) }
+        : opts;
       let gc = body.generationConfig || {};
       if (r.useModel) {
         // zastępstwo: poziom rozumowania GPT przeniesiony 1:1 na effort Claude (DeepSeek: pośrednik mapuje sam)
