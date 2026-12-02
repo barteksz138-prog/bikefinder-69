@@ -82,11 +82,20 @@ await test("DeepSeek przez ApiDuck ma własny (dłuższy) limit czasu — po jeg
   });
 });
 
-await test("Terra przez ApiDuck ma zwykły limit czasu (dłuższy tylko dla DeepSeeka)", async () => {
-  await twoPhase({ cfg: GPT, testCfg: { apiduckTimeoutMs: 800 },
+// v6.27: Terra / Sonnet przez ApiDuck mają własny limit (240 s, tu skrócony) — niezależny od limitu DeepSeeka
+await test("Terra przez ApiDuck: własny limit czasu (240 s) — limit DeepSeeka jej nie dotyczy", async () => {
+  await twoPhase({ cfg: GPT, testCfg: { apiduckTimeoutMs: 800, apiduckRelayTimeoutMs: 3000 },
     world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 1500, __json: ok() } : ok() } }, async (app) => {
     await app.waitLog(/💲 gpt-6\.1-terra przez ApiDuck \[analiza\]/, 30000);
     assert.equal(await app.countLogs(/signal timed out/), 0);
+  });
+});
+
+await test("Terra przez ApiDuck: po przekroczeniu limitu → Terra przez Freemodel (log podaje limit)", async () => {
+  await twoPhase({ cfg: GPT, testCfg: { apiduckRelayTimeoutMs: 1000, freemodelPauseMs: 1 },
+    world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
+    await app.waitLog(/ApiDuck nie odpowiedział \(signal timed out po 1 s\) — ponawiam gpt-6\.1-terra przez Freemodel/, 30000);
+    await app.waitLog(/💲 gpt-6\.1-terra przez Freemodel \[analiza\]/, 30000);
   });
 });
 
