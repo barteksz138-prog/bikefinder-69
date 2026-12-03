@@ -2,6 +2,7 @@ import { openApp, closeBrowser, analysisJson, geminiResp } from "./harness.mjs";
 import assert from "node:assert/strict";
 // v6.20: klucz Freemodel (claude-n-codex.com) — modele Claude oprócz Haiku idą przez Freemodel,
 // Haiku zawsze przez klucz Anthropic; błąd Freemodel → to samo zapytanie przez klucz Anthropic.
+// v6.29: Freemodel ostatni w kolejce — Sonnet najpierw przez klucz Anthropic, Freemodel dopiero przy jego błędzie.
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
 const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI");
 const genReqs = (st) => st.aiReqs.filter(b => !b.action);
@@ -18,7 +19,7 @@ const twoPhase = async (opts, after) => {
   try { await after(app); } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 };
 
-await test("Haiku przez Anthropic, weryfikacja Sonnetem przez Freemodel", async () => {
+await test("v6.29: Haiku i weryfikacja Sonnetem przez klucz Anthropic (Freemodel tylko zapasem)", async () => {
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const g = genReqs(app.st);
@@ -27,22 +28,22 @@ await test("Haiku przez Anthropic, weryfikacja Sonnetem przez Freemodel", async 
     const v = g.filter(isVer);
     assert.equal(v.length, 1, "jedno zapytanie weryfikacji");
     assert.equal(v[0].model, "claude-sonnet-5-5"); assert.equal(v[0].provider, "anthropic");
-    assert.equal(v[0].relay, "freemodel"); assert.equal(v[0].apiKey, "sk-myapi_test");
-    await app.waitLog(/💲 claude-sonnet-5-5 przez Freemodel \[weryfikacja\]/);
+    assert.ok(!v[0].relay, "Sonnet bez pośrednika"); assert.equal(v[0].apiKey, "sk-ant-test");
+    await app.waitLog(/💲 claude-sonnet-5-5 \[weryfikacja\]/);
   });
 });
 
-await test("Błąd Freemodel → weryfikacja przez klucz Anthropic, okazja nadal wysłana", async () => {
+await test("v6.29: błąd klucza Anthropic przy weryfikacji → Sonnet przez Freemodel, okazja nadal wysłana", async () => {
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }),
-    ai: (b) => b.action ? {} : b.relay === "freemodel"
-      ? { __status: 402, __json: { error: { message: "Freemodel HTTP 402 : insufficient balance", code: 402 } } }
+    ai: (b) => b.action ? {} : (isVer(b) && !b.relay)
+      ? { __status: 400, __json: { error: { message: "Claude HTTP 400 invalid_request_error: Your credit balance is too low", code: 400 } } }
       : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const v = genReqs(app.st).filter(isVer);
-    assert.equal(v.length, 2, `Freemodel + zapas: ${v.map(b => b.relay || "anthropic").join(", ")}`);
-    assert.equal(v[0].relay, "freemodel");
-    assert.ok(!v[1].relay); assert.equal(v[1].apiKey, "sk-ant-test"); assert.equal(v[1].model, "claude-sonnet-5-5");
-    await app.waitLog(/Freemodel nie odpowiedział \(Freemodel HTTP 402.*ponawiam claude-sonnet-5-5 przez klucz Anthropic/);
+    assert.equal(v.length, 2, `Anthropic + zapas: ${v.map(b => b.relay || "anthropic").join(", ")}`);
+    assert.ok(!v[0].relay); assert.equal(v[0].apiKey, "sk-ant-test");
+    assert.equal(v[1].relay, "freemodel"); assert.equal(v[1].apiKey, "sk-myapi_test"); assert.equal(v[1].model, "claude-sonnet-5-5");
+    await app.waitLog(/Klucz Anthropic nie odpowiedział \(.*credit balance.*ponawiam claude-sonnet-5-5 przez Freemodel/);
   });
 });
 

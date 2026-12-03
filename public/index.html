@@ -977,7 +977,7 @@ const PROVIDERS = {
       { id: "gemini-flash-latest",   label: "Gemini 3.5 Flash (najnowszy, droższy)" },
       { id: "gemini-2.5-pro",        label: "Gemini 2.5 Pro" },
       { id: "claude-haiku-5-5",      label: "Claude Haiku 5.5 (Anthropic — tańszy, wymaga klucza Claude)" },
-      { id: "gpt-6.1-terra",         label: "GPT-6.1 Terra (przez ApiDuck albo Freemodel — wymaga jednego z tych kluczy; zapas: Haiku przez Anthropic)" },
+      { id: "gpt-6.1-terra",         label: "GPT-6.1 Terra (przez ApiDuck, CheapDev albo Freemodel — wymaga jednego z tych kluczy; zapas: Haiku przez Anthropic)" },
     ],
     keyPlaceholder: "AIza...",
     keyHint: "aistudio.google.com/apikey",
@@ -1669,7 +1669,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.28 (2026-12-03)";
+const APP_VERSION = "v6.29 (2026-12-03)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1818,6 +1818,8 @@ function App() {
   const [freemodelKey,   setFreemodelKey]   = useState(cfg.freemodelKey || "");
   // v6.24: klucz pośrednika ApiDuck (apiduck.servepics.com) — od v6.26 pierwszy w kolejce: ApiDuck → Freemodel → Anthropic (także Haiku, którego Freemodel nie obsługuje)
   const [apiduckKey,     setApiduckKey]     = useState(cfg.apiduckKey || "");
+  // v6.29: klucz pośrednika CheapDev (cheapdev.ru, klucz cd-…) — drugi w kolejce: ApiDuck → CheapDev → Anthropic → Freemodel
+  const [cheapdevKey,    setCheapdevKey]    = useState(cfg.cheapdevKey || "");
   // Model do trudnych przypadków i weryfikacji okazji (dawniej na sztywno Gemini 2.5 Pro).
   const [strongModel,    setStrongModel]    = useState(() =>
     STRONG_MODELS.some(m => m.id === cfg.strongModel) ? cfg.strongModel : STRONG_GEMINI_MODEL);
@@ -2229,7 +2231,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { geminiKey, claudeKey, freemodelKey, apiduckKey, strongModel, geminiModel, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
+    const data = { geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel, geminiModel, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2239,7 +2241,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [geminiKey, claudeKey, freemodelKey, apiduckKey, strongModel, geminiModel, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel, geminiModel, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -2280,29 +2282,33 @@ function App() {
     const out = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
     return ((prompt - cached - written) * pr.in + cached * pr.cached + written * (pr.write ?? pr.in) + out * pr.out) / 1e6;
   };
-  // v6.24 / v6.26: kolejka dróg do modelu — każdy krok tylko z wpisanym kluczem; przy błędzie (saldo, awaria, czas) następny krok:
-  //  - Sonnet i inne Claude poza Haiku: ApiDuck → Freemodel (ten sam model) → klucz Anthropic (v6.26: ApiDuck pierwszy).
-  //  - Haiku 5.5: ApiDuck jako DeepSeek V4.1 Flash → Haiku przez klucz Anthropic (Freemodel odrzuca Haiku, test 17.11.2026).
-  //  - GPT-6.1 Terra: ApiDuck (Terra) → Freemodel (Terra) → Haiku 5.5 przez klucz Anthropic (v6.26: DeepSeek już nie zastępuje Terry).
+  // v6.24 / v6.26 / v6.29: kolejka dróg do modelu — każdy krok tylko z wpisanym kluczem; przy błędzie (saldo, awaria, czas) następny krok.
+  // v6.29 (decyzja właściciela 3.12.2026): CheapDev na miejscu Freemodel, Freemodel dopiero za kluczem Anthropic:
+  //  - Sonnet i inne Claude poza Haiku: ApiDuck → CheapDev → klucz Anthropic → Freemodel (wszędzie ten sam model).
+  //  - Haiku 5.5: ApiDuck jako DeepSeek V4.1 Flash → CheapDev (Haiku) → Haiku przez klucz Anthropic (Freemodel odrzuca Haiku).
+  //  - GPT-6.1 Terra: ApiDuck (Terra) → CheapDev (Terra) → Haiku 5.5 przez klucz Anthropic → Freemodel (Terra).
   //  - Gemini / Groq: tylko własny klucz.
-  // useModel = inny model niż wybrany (zastępstwo), via = nazwa pośrednika do logu („przez Freemodel”), pusta dla klucza Anthropic.
+  // useModel = inny model niż wybrany (zastępstwo), via = nazwa pośrednika do logu („przez CheapDev”), pusta dla klucza Anthropic.
   const aiRoutes = (model) => {
     if (provider === "groq") return geminiKey ? [{ via: "", body: { provider: "groq", apiKey: geminiKey } }] : [];
-    const fm = String(freemodelKey || "").trim(), ad = String(apiduckKey || "").trim(), an = String(claudeKey || "").trim();
+    const fm = String(freemodelKey || "").trim(), ad = String(apiduckKey || "").trim(), an = String(claudeKey || "").trim(), cd = String(cheapdevKey || "").trim();
     if (isGptModel(model)) return [
       ...(ad ? [{ via: "ApiDuck", body: { provider: "apiduck-openai", apiKey: ad } }] : []),
-      ...(fm ? [{ via: "Freemodel", body: { provider: "freemodel-gpt", apiKey: fm } }] : []),
+      ...(cd ? [{ via: "CheapDev", body: { provider: "cheapdev-openai", apiKey: cd } }] : []),
       ...(an ? [{ via: "", useModel: GPT_FALLBACK_MODEL, body: { provider: "anthropic", apiKey: an } }] : []),
+      ...(fm ? [{ via: "Freemodel", body: { provider: "freemodel-gpt", apiKey: fm } }] : []),
     ];
     if (isClaudeModel(model)) {
       if (/haiku/i.test(model)) return [
         ...(ad ? [{ via: "ApiDuck", useModel: APIDUCK_ANALYSIS_MODEL, body: { provider: "apiduck-openai", apiKey: ad } }] : []),
+        ...(cd ? [{ via: "CheapDev", body: { provider: "anthropic", relay: "cheapdev", apiKey: cd } }] : []),
         ...(an ? [{ via: "", body: { provider: "anthropic", apiKey: an } }] : []),
       ];
       return [
         ...(ad ? [{ via: "ApiDuck", body: { provider: "anthropic", relay: "apiduck", apiKey: ad } }] : []),
-        ...(fm ? [{ via: "Freemodel", body: { provider: "anthropic", relay: "freemodel", apiKey: fm } }] : []),
+        ...(cd ? [{ via: "CheapDev", body: { provider: "anthropic", relay: "cheapdev", apiKey: cd } }] : []),
         ...(an ? [{ via: "", body: { provider: "anthropic", apiKey: an } }] : []),
+        ...(fm ? [{ via: "Freemodel", body: { provider: "anthropic", relay: "freemodel", apiKey: fm } }] : []),
       ];
     }
     return geminiKey ? [{ via: "", body: { provider: "gemini", apiKey: geminiKey } }] : [];
@@ -2310,8 +2316,8 @@ function App() {
   // Czy wybrany model jest osiągalny — same zastępstwa (DeepSeek, Haiku za GPT) nie wystarczają do startu
   const hasAiRoute = (model) => aiRoutes(model).some(r => !r.useModel);
   const noAiRouteMsg = (model) => provider === "groq" ? "Brak klucza API Groq — wpisz go w Ustawieniach"
-    : isClaudeModel(model) ? (/haiku/i.test(model) ? "Brak klucza Claude (Anthropic) — wpisz go w Ustawieniach" : "Brak klucza Claude (Anthropic) ani pośrednika (Freemodel / ApiDuck) — wpisz go w Ustawieniach")
-    : isGptModel(model) ? "Brak klucza ApiDuck ani Freemodel — wpisz jeden z nich w Ustawieniach" : "Brak klucza API Gemini — wpisz go w Ustawieniach";
+    : isClaudeModel(model) ? (/haiku/i.test(model) ? "Brak klucza Claude (Anthropic) — wpisz go w Ustawieniach" : "Brak klucza Claude (Anthropic) ani pośrednika (ApiDuck / CheapDev / Freemodel) — wpisz go w Ustawieniach")
+    : isGptModel(model) ? "Brak klucza ApiDuck, CheapDev ani Freemodel — wpisz jeden z nich w Ustawieniach" : "Brak klucza API Gemini — wpisz go w Ustawieniach";
   // Zapytanie po kolei przez drogi z aiRoutes. STOP (przerwanie sesji) przerywa od razu, bez zapasu.
   // Zwraca { data, usedModel, viaLabel } — usedModel różni się od model, gdy odpowiedział zapas (Haiku za GPT).
   const callAiRoutes = async (model, body, opts = {}) => {
@@ -2369,7 +2375,7 @@ function App() {
       addLog(`⚠️ ${who} nie odpowiedział (${String(err).slice(0, 160)}) — ponawiam ${nextDesc}`, "error");
     }
     const last = routes[routes.length - 1];
-    if (last.via) throw new Error(`${last.via}: ${lastErr} (brak klucza Anthropic na zapas${isGptModel(model) ? " — Haiku" : ""})`);
+    if (last.via) throw new Error(`${last.via}: ${lastErr}${routes.some(r => !r.via) ? "" : ` (brak klucza Anthropic na zapas${isGptModel(model) ? " — Haiku" : ""})`}`);
     // Bezpośredni klucz: błąd jak dawniej (oryginalny wyjątek zachowuje np. TimeoutError dla ponawiania)
     throw lastThrown || new Error(lastErr);
   };
@@ -6105,6 +6111,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   ...(isClaudeModel(geminiModel) || isClaudeModel(strongModel) || claudeKey
                     ? [["Claude API", claudeKey ? "✅ OK" : "❌ Brak", claudeKey ? "#22c55e" : "#f87171"]] : []),
                   ...(provider !== "groq" && (String(freemodelKey || "").trim() || isGptModel(geminiModel)) ? [["Freemodel", String(freemodelKey || "").trim() ? "✅ klucz wpisany" : "❌ Brak", String(freemodelKey || "").trim() ? "#22c55e" : "#f87171"]] : []),
+                  ...(provider !== "groq" && String(cheapdevKey || "").trim() ? [["CheapDev", "✅ klucz wpisany", "#22c55e"]] : []),
                   ...(provider !== "groq" && String(apiduckKey || "").trim() ? [["ApiDuck", `✅ klucz wpisany (analiza: ${isGptModel(geminiModel) ? "GPT-6.1 Terra" : /haiku/i.test(geminiModel) ? "DeepSeek" : "—"})`, "#22c55e"]] : []),
                   ["Discord",       discordWebhook ? "✅ OK" : "❌ Brak", discordWebhook ? "#22c55e" : "#f87171"],
                   ["AI (miesiąc)", `${(aiSpend.usd * USD_PLN_RATE).toFixed(0)} / ${aiBudgetPln} zł`, aiSpend.usd * USD_PLN_RATE >= aiBudgetPln ? "#f87171" : "#94a3b8"],
@@ -6473,7 +6480,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <input type="password" placeholder="sk-ant-..."
                     value={claudeKey} onChange={e => setClaudeKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Potrzebny, gdy wybierzesz model Claude albo GPT — ostatni w kolejce (zapas za ApiDuck i Freemodel). Haiku jako model analizy wymaga tego klucza.
+                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Trzeci w kolejce: ApiDuck → CheapDev → klucz Anthropic → Freemodel (za GPT — Haiku).
                   </div>
                 </div>
               )}
@@ -6486,7 +6493,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <input type="password" placeholder="sk-myapi_..."
                     value={freemodelKey} onChange={e => setFreemodelKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Drugi w kolejce: ApiDuck → Freemodel → klucz Anthropic. Model analizy GPT-6.1 Terra i weryfikacja Sonnetem idą przez Freemodel, gdy ApiDuck nie odpowie, skończy się saldo albo klucza ApiDuck nie ma (Haiku Freemodel odrzuca). Gdy Freemodel też zawiedzie, zapytanie idzie przez klucz Anthropic (za GPT — Haiku).
+                    Ostatni w kolejce (v6.29): ApiDuck → CheapDev → klucz Anthropic → Freemodel — używany dopiero, gdy zawiedzie też klucz Anthropic (Haiku Freemodel odrzuca). Uwaga: Freemodel ignoruje poziom myślenia GPT — Terra myśli tam długo (1–7 min) i drogo.
                   </div>
                 </div>
               )}
@@ -6494,12 +6501,25 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {provider !== "groq" && (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                    Klucz ApiDuck (apiduck.servepics.com){isGptModel(geminiModel) && !String(freemodelKey || "").trim() ? " *" : " (opcjonalne)"}
+                    Klucz ApiDuck (apiduck.servepics.com){isGptModel(geminiModel) && !String(freemodelKey || "").trim() && !String(cheapdevKey || "").trim() ? " *" : " (opcjonalne)"}
                   </label>
                   <input type="password" placeholder="klucz z panelu ApiDuck"
                     value={apiduckKey} onChange={e => setApiduckKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Pierwszy w kolejce: ApiDuck → Freemodel → klucz Anthropic. Analiza GPT-6.1 Terra idzie przez ApiDuck jako Terra, weryfikacja okazji — jako Sonnet; przy Haiku jako modelu analizy ApiDuck liczy DeepSeekiem V4.1 Flash. Gdy ApiDuck nie odpowie albo skończy się saldo, zapytanie automatycznie idzie dalej w kolejce. Saldo i log zapytań: apiduck.servepics.com.
+                    Pierwszy w kolejce: ApiDuck → CheapDev → klucz Anthropic → Freemodel. Analiza GPT-6.1 Terra idzie przez ApiDuck jako Terra, weryfikacja okazji — jako Sonnet; przy Haiku jako modelu analizy ApiDuck liczy DeepSeekiem V4.1 Flash. Gdy ApiDuck nie odpowie albo skończy się saldo, zapytanie automatycznie idzie dalej w kolejce. Saldo i log zapytań: apiduck.servepics.com.
+                  </div>
+                </div>
+              )}
+
+              {provider !== "groq" && (
+                <div style={{ marginBottom: 14 }}>
+                  <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
+                    Klucz CheapDev (cheapdev.ru) (opcjonalne)
+                  </label>
+                  <input type="password" placeholder="cd-..."
+                    value={cheapdevKey} onChange={e => setCheapdevKey(e.target.value)} />
+                  <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
+                    Drugi w kolejce (v6.29): ApiDuck → CheapDev → klucz Anthropic → Freemodel. Te same modele co ApiDuck: analiza GPT-6.1 Terra, weryfikacja Sonnetem, przy Haiku jako modelu analizy — Haiku. Także dla ofert odłożonych po błędzie ApiDucka. Klucz: cheapdev.ru/cabinet → „Ключи”.
                   </div>
                 </div>
               )}
