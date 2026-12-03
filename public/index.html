@@ -1073,17 +1073,15 @@ const APIDUCK_TIMEOUT_MS = 290000;
 // v6.28 (decyzja właściciela 3.12.2026): 290 s jak DeepSeek. 3.12.2026 ApiDuck trzymał zapytania w kolejce 3–5 min
 // (samo liczenie 10–14 s) — odpowiedź po 240 s przepadała, a ApiDuck i tak ją rozliczał. Więcej się nie da: funkcja Vercela żyje 300 s.
 const APIDUCK_RELAY_TIMEOUT_MS = 290000;
-// v6.28: analiza oferty, której ApiDuck nie obsłużył (brak odpowiedzi w czasie, 5xx, brak połączenia), jest odkładana
-// na co najmniej 10 min — skaner bierze następną ofertę (dalej przez ApiDuck). Przy powrocie ta oferta idzie od razu
-// przez następne kroki kolejki (Freemodel → klucz Anthropic), bez ApiDucka. Zamiast 10-min przerwy dla całego ApiDucka.
-const APIDUCK_DEFER_MS = 10 * 60 * 1000;
 // v6.25: Freemodel przy awarii odpowiada 503 dopiero po ok. 40 s (27.11.2026: 3 razy w ciągu pół godziny).
 // Po takim błędzie (5xx, przekroczony czas, brak połączenia) pośrednik jest pomijany przez 10 min — zapytania idą
 // od razu do następnego kroku kolejki. Nie dotyczy sytuacji, gdy to ostatni krok (wtedy próbujemy dalej).
 // v6.26: to samo dla ApiDuck (od v6.26 pierwszy w kolejce) — każdy pośrednik ma osobną przerwę.
+// v6.30: odkładanie oferty po błędzie ApiDucka (v6.28) usunięte — ta sama oferta idzie od razu do następnego kroku,
+// a ApiDuck (jak każdy pośrednik) jest pomijany przez 10 min.
 const FREEMODEL_PAUSE_MS = 10 * 60 * 1000;
 const RELAY_OUTAGE_RE = /HTTP 5\d\d|unavailable|overloaded|timed? ?out|TimeoutError|brak odpowiedzi w|fetch failed|Failed to fetch|NetworkError|HTML zamiast JSON/i;
-// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, apiduckRelayTimeoutMs, freemodelPauseMs, apiduckDeferMs } skraca te czasy
+// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, apiduckRelayTimeoutMs, freemodelPauseMs } skraca te czasy
 const testOverride = (k, v) => { try { const t = typeof window !== "undefined" && window.__DDF_TEST; return t && Number(t[k]) > 0 ? Number(t[k]) : v; } catch { return v; } };
 const SCRAPE_TIMEOUT_MS = 30000;
 const DISCORD_TIMEOUT_MS = 20000;
@@ -1669,7 +1667,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.29 (2026-12-03)";
+const APP_VERSION = "v6.30 (2026-12-03)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2328,8 +2326,6 @@ function App() {
       const r = routes[i], next = routes[i + 1];
       // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
       if (r.via && next && Date.now() < (relayPauseUntilRef.current[r.via] || 0)) continue;
-      // v6.28: oferta odłożona po błędzie ApiDucka — przy powrocie od razu następny krok kolejki
-      if (opts.skipApiDuck && r.via === "ApiDuck" && next) continue;
       const usedModel = r.useModel || model;
       // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
       const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
@@ -2357,16 +2353,12 @@ function App() {
       }
       if (!err) return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : "" };
       lastErr = err; lastThrown = thrown;
-      // v6.28: analiza oferty — błąd ApiDucka (czas / 5xx / połączenie) → oferta odkładana, bez przechodzenia do zapasu
-      if (opts.deferApiDuck && r.via === "ApiDuck" && next && RELAY_OUTAGE_RE.test(String(err))) {
-        throw Object.assign(new Error(`ApiDuck: ${String(err).slice(0, 200)}`), { apiduckDefer: true });
-      }
-      // v6.28: przerwa dla całego pośrednika tylko dla Freemodel (ApiDuck — odkładanie oferty, patrz wyżej)
-      if (r.via && r.via !== "ApiDuck" && RELAY_OUTAGE_RE.test(String(err))) {
+      // v6.30: przerwa 10 min po awarii dla każdego pośrednika (ApiDuck, CheapDev, Freemodel)
+      if (r.via && RELAY_OUTAGE_RE.test(String(err))) {
         const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
         relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [r.via]: Date.now() + pauseMs };
-        if (!wasPaused && next) addLog(`⏸ ${r.via} ma awarię — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na ${r.via})`, "error");
+        if (!wasPaused && next) addLog(`⏸ ${r.via} ${timedOut ? "nie odpowiada w czasie" : "ma awarię"} — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na ${r.via})`, "error");
       }
       if (!next) break;
       const who = r.via || "Klucz Anthropic";
@@ -4028,7 +4020,6 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
 
         } catch (e) {
           if (e?.budget) return { _budget: true, reason: e.message };   // twardy limit budżetu — nic nie wysłano
-          if (e?.apiduckDefer) return { _apiduckDefer: true, reason: e.message }; // v6.28: oferta do odłożenia (bez ponawiania tutaj)
           if (!runningRef.current) return { _aborted: true };          // STOP przerwał zapytanie
           const msg = e.message || "";
           // Zapisany cache Gemini wygasł / został usunięty po stronie Google — zapomnij go i ponów z pełnym promptem
@@ -4149,7 +4140,6 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     if (photoUrls.length > 0 && weakDesc) addLog(`📷 Słaby opis (${descForWeak.length} znaków) — zdjęcia są głównym źródłem informacji — ${listing.title}`, "info");
     current = await attemptAnalysis(firstOv, { ...firstOpts, images: photoUrls.length > 0 ? photoUrls : null, routeMode });
     if (!current) return null; // twardy błąd (quota/parsing) — już zalogowany wyżej
-    if (current._apiduckDefer) return current; // v6.28: ApiDuck nie obsłużył — oferta odkładana na ≥10 min
     if (current._aborted || current._budget || current._fatal) return current; // STOP, budżet albo krytyczny błąd — oferta zostaje w kolejce
     let photosSeen = photoUrls.length;
     noteConflict(current);
@@ -5171,9 +5161,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const resume = job.firstResult && job.firstResultKey === cKey ? job.firstResult : null;
         if (job.firstResult && !resume) { delete job.firstResult; delete job.firstResultKey; }
         setAiStatus({ phase: "ai", title: listing.title });
-        // v6.28: oferta odłożona po błędzie ApiDucka → teraz bez ApiDucka (Freemodel → klucz Anthropic); inaczej błąd ApiDucka ją odkłada
-        const routeMode = job.apiduckFailedAt ? { skipApiDuck: true } : { deferApiDuck: true };
-        const analysis = await analyzeWithGemini(listing, groqType, resume, routeMode);
+        const analysis = await analyzeWithGemini(listing, groqType, resume);
         touchActivity();
         // v6.3: w trakcie analizy pętla zbierania zmieniła ofertę (nowy tytuł → ocena od początku) albo usunęła ją z kolejki
         if (!analysis?._aborted && (pendingRef.current.get(listing.listingId) !== job || job.stage !== "analyze" || (job.rev || 0) !== revAtStart)) {
@@ -5184,16 +5172,6 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           job.firstResult = analysis._first; job.firstResultKey = cKey; persistPending();
         }
         if (analysis?._aborted) return; // STOP — oferta zostaje w kolejce
-        if (analysis?._apiduckDefer) {
-          // v6.28: ApiDuck nie obsłużył oferty — odkładamy ją na ≥10 min i bierzemy następną (bez zużywania prób i limitu cyklu)
-          const deferMs = testOverride("apiduckDeferMs", APIDUCK_DEFER_MS);
-          job.apiduckFailedAt = Date.now();
-          job.nextAttemptAt = Date.now() + deferMs;
-          cb.analyses = Math.max(0, cb.analyses - 1);
-          persistPending();
-          addLog(`⏭ ${analysis.reason.slice(0, 160)} — odkładam ofertę na ${Math.round(deferMs / 60000)} min i biorę następną; przy powrocie pójdzie przez ${(() => { const nx = aiRoutes(geminiModel).find(r => r.via !== "ApiDuck"); return nx ? (nx.via || "klucz Anthropic") : "ApiDuck"; })()} — ${listing.title}`, "error");
-          continue;
-        }
         if (analysis?._budget) {
           cb.halted = true; aiStalledRef.current = true;
           addLog(`💰 ${analysis.reason || "Budżet AI wyczerpany"} — wstrzymuję analizy. ${pendingRef.current.size} ofert czeka w kolejce: zwiększ budżet w Ustawieniach albo poczekaj do 1. dnia miesiąca`, "error");

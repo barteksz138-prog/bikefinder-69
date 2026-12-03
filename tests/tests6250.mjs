@@ -31,58 +31,46 @@ const twoPhase = async ({ cfg, world, testCfg }, after) => {
   try { await after(app); } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 };
 
-// v6.28: błąd ApiDucka (czas / 5xx / połączenie) przy ANALIZIE → oferta odkładana na ≥10 min, bez przechodzenia do zapasu;
-// przy powrocie oferta idzie od razu przez Freemodel (Terra); przerwa dla całego ApiDucka zniesiona (zostaje tylko dla Freemodel)
+// v6.30: odkładanie oferty (v6.28) usunięte — błąd ApiDucka (czas / 5xx / połączenie) → ta sama oferta od razu do następnego
+// kroku (CheapDev), a ApiDuck pomijany przez 10 min (jak każdy pośrednik); błąd salda (402) nie włącza przerwy
 const DUCK503 = { __status: 503, __json: { error: { message: "ApiDuck HTTP 503 server_error: upstream unavailable", code: 503 } } };
 const DUCK402 = { __status: 402, __json: { error: { message: "ApiDuck HTTP 402 billing_error: insufficient balance", code: 402 } } };
 const HREF = (id) => `https://www.kleinanzeigen.de/s-anzeige/x/${id}-217-1234`;
 const pendingJob = (extra) => ({ listing: { listingId: B.id, title: B.title, price: B.price, href: HREF(B.id), desc: "", bike: "Canyon Torque" },
   source: "new", stage: "analyze", groqType: "full", attempts: 0, addedAt: Date.now(), nextAttemptAt: 0, ...extra });
-const readPending = async (app) => JSON.parse((await app.ls("ddf_pending")) || "[]");
 
-await test("ApiDuck 503 przy analizie → oferta odłożona na 10 min, bez Freemodel; bez przerwy dla całego ApiDucka", async () => {
+await test("v6.30: ApiDuck 503 przy analizie → ta sama oferta od razu przez CheapDev, ApiDuck pomijany 10 min (weryfikacja też od razu CheapDev)", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK503 : ok() } }, async (app) => {
-    await app.waitLog(/⏭ ApiDuck: ApiDuck HTTP 503.* — odkładam ofertę na 10 min i biorę następną; przy powrocie pójdzie przez CheapDev — Canyon Torque AL 6 2021/, 20000);
-    const a = genReqs(app.st).filter(b => ofB(b));
-    assert.deepEqual(a.map(hop), ["apiduck:gpt-6.1-terra"], "bez przejścia do Freemodel / Anthropic w tej próbie");
-    const job = (await readPending(app)).find(j => j.listing.listingId === B.id);
-    assert.ok(job?.apiduckFailedAt > 0 && job.nextAttemptAt > Date.now() + 9 * 60e3, "zadanie odłożone o ≥10 min z flagą");
-    assert.equal(job.attempts || 0, 0, "odłożenie nie zużywa prób");
-    assert.equal(await app.countLogs(/⏸ ApiDuck/), 0, "bez przerwy dla całego ApiDucka");
+    await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
+    const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
+    assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra"]);
+    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["cheapdev:claude-sonnet-5-5"], "ApiDuck w przerwie");
+    assert.equal(await app.countLogs(/⏸ ApiDuck ma awarię/), 1);
+    assert.equal(await app.countLogs(/odkładam ofertę/), 0, "bez odkładania");
   });
 });
 
-await test("ApiDuck: brak odpowiedzi w czasie przy analizie → komunikat o kolejce i odłożenie oferty", async () => {
+await test("v6.30: ApiDuck — brak odpowiedzi w czasie → od razu CheapDev, komunikat bez słowa „awaria”", async () => {
   await twoPhase({ cfg: GPT, testCfg: { apiduckRelayTimeoutMs: 1000 },
     world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
-    await app.waitLog(/⏭ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — odkładam ofertę na 10 min/, 30000);
-    assert.equal(genReqs(app.st).filter(b => ofB(b) && isCd(b)).length, 0);
+    await app.waitLog(/⏳ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — ponawiam gpt-6\.1-terra przez CheapDev/, 30000);
+    await app.waitLog(/⏸ ApiDuck nie odpowiada w czasie/, 10000);
+    await app.waitUntil(() => genReqs(app.st).some(b => ofB(b) && isCd(b)), 10000, "CheapDev");
     assert.equal(await app.countLogs(/awari/), 0, "przekroczenie czasu ApiDucka to nie „awaria”");
   });
 });
 
-await test("Powrót odłożonej oferty → analiza od razu przez CheapDev (Terra), bez ApiDucka; weryfikacja nadal najpierw ApiDuck", async () => {
+await test("Stara odłożona oferta (pole apiduckFailedAt z v6.28) — zwykła kolejka, najpierw ApiDuck", async () => {
   const app = await openApp({ cfg: GPT, ls: { ddf_pending: [pendingJob({ apiduckFailedAt: Date.now() - 11 * 60e3 })] },
     world: { search: () => [A], detail: () => ({ desc: GOOD, images: 2, price: B.price }), ai: (b) => b.action ? {} : ok() } });
   try {
     await app.start();
     await app.waitUntil(() => app.st.discord.length >= 1, 30000, "okazja");
-    const a = genReqs(app.st).filter(b => !isVer(b));
-    assert.ok(a.length >= 1 && a.every(isCd), `analiza: ${a.map(hop).join(", ")}`);
-    assert.equal(hop(a[0]), "cheapdev:gpt-6.1-terra");
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5"]);
+    assert.equal(hop(genReqs(app.st).filter(b => !isVer(b))[0]), "apiduck:gpt-6.1-terra");
   } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 });
 
-await test("Weryfikacja: ApiDuck 503 → od razu CheapDev (bez odkładania), bez przerwy dla ApiDucka", async () => {
-  await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : (isDuck(b) && isVer(b)) ? DUCK503 : ok() } }, async (app) => {
-    await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5", "cheapdev:claude-sonnet-5-5"]);
-    assert.equal(await app.countLogs(/⏭|⏸ ApiDuck/), 0);
-  });
-});
-
-await test("ApiDuck 402 (saldo) przy analizie → bez odkładania, od razu CheapDev", async () => {
+await test("ApiDuck 402 (saldo) przy analizie → od razu CheapDev, bez przerwy", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK402 : ok() } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     assert.deepEqual(genReqs(app.st).filter(b => !isVer(b) && ofB(b)).slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra"]);
@@ -90,7 +78,7 @@ await test("ApiDuck 402 (saldo) przy analizie → bez odkładania, od razu Cheap
   });
 });
 
-await test("Freemodel 503 (drugi w kolejce) → przerwa tylko dla CheapDev", async () => {
+await test("CheapDev 503 (drugi w kolejce) → przerwa tylko dla CheapDev", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK402 : isCd(b) ? FM503 : ok() } }, async (app) => {
     await app.waitLog(/⏸ CheapDev ma awarię/, 20000);
     assert.equal(await app.countLogs(/⏸ ApiDuck/), 0);
@@ -105,10 +93,11 @@ await test("CheapDev jako jedyna droga (bez ApiDuck i Anthropic) — przerwa go 
   });
 });
 
-await test("DeepSeek przez ApiDuck (Haiku jako model analizy): brak odpowiedzi w czasie → oferta odłożona, przy powrocie CheapDev (Haiku)", async () => {
+await test("DeepSeek przez ApiDuck (Haiku jako model analizy): brak odpowiedzi w czasie → od razu Haiku przez CheapDev", async () => {
   await twoPhase({ cfg: CFG, testCfg: { apiduckTimeoutMs: 800 },
     world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
-    await app.waitLog(/⏭ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — odkładam ofertę na 10 min i biorę następną; przy powrocie pójdzie przez CheapDev/, 30000);
+    await app.waitLog(/⏳ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — ponawiam claude-haiku-5-5 przez CheapDev/, 30000);
+    await app.waitUntil(() => genReqs(app.st).some(b => ofB(b) && hop(b) === "cheapdev:claude-haiku-5-5"), 10000, "Haiku przez CheapDev");
   });
 });
 
