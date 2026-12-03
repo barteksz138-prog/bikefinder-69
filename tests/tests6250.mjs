@@ -30,39 +30,69 @@ const twoPhase = async ({ cfg, world, testCfg }, after) => {
   try { await after(app); } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 };
 
-// v6.26: ApiDuck jest pierwszy — przerwa po awarii działa dla każdego pośrednika osobno
+// v6.28: błąd ApiDucka (czas / 5xx / połączenie) przy ANALIZIE → oferta odkładana na ≥10 min, bez przechodzenia do zapasu;
+// przy powrocie oferta idzie od razu przez Freemodel (Terra); przerwa dla całego ApiDucka zniesiona (zostaje tylko dla Freemodel)
 const DUCK503 = { __status: 503, __json: { error: { message: "ApiDuck HTTP 503 server_error: upstream unavailable", code: 503 } } };
-await test("ApiDuck 503 → przerwa: weryfikacja tej samej oferty idzie od razu przez Freemodel, bez czekania na ApiDuck", async () => {
+const DUCK402 = { __status: 402, __json: { error: { message: "ApiDuck HTTP 402 billing_error: insufficient balance", code: 402 } } };
+const HREF = (id) => `https://www.kleinanzeigen.de/s-anzeige/x/${id}-217-1234`;
+const pendingJob = (extra) => ({ listing: { listingId: B.id, title: B.title, price: B.price, href: HREF(B.id), desc: "", bike: "Canyon Torque" },
+  source: "new", stage: "analyze", groqType: "full", attempts: 0, addedAt: Date.now(), nextAttemptAt: 0, ...extra });
+const readPending = async (app) => JSON.parse((await app.ls("ddf_pending")) || "[]");
+
+await test("ApiDuck 503 przy analizie → oferta odłożona na 10 min, bez Freemodel; bez przerwy dla całego ApiDucka", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK503 : ok() } }, async (app) => {
+    await app.waitLog(/⏭ ApiDuck: ApiDuck HTTP 503.* — odkładam ofertę na 10 min i biorę następną; przy powrocie pójdzie przez Freemodel — Canyon Torque AL 6 2021/, 20000);
+    const a = genReqs(app.st).filter(b => ofB(b));
+    assert.deepEqual(a.map(hop), ["apiduck:gpt-6.1-terra"], "bez przejścia do Freemodel / Anthropic w tej próbie");
+    const job = (await readPending(app)).find(j => j.listing.listingId === B.id);
+    assert.ok(job?.apiduckFailedAt > 0 && job.nextAttemptAt > Date.now() + 9 * 60e3, "zadanie odłożone o ≥10 min z flagą");
+    assert.equal(job.attempts || 0, 0, "odłożenie nie zużywa prób");
+    assert.equal(await app.countLogs(/⏸ ApiDuck/), 0, "bez przerwy dla całego ApiDucka");
+  });
+});
+
+await test("ApiDuck: brak odpowiedzi w czasie przy analizie → komunikat o kolejce i odłożenie oferty", async () => {
+  await twoPhase({ cfg: GPT, testCfg: { apiduckRelayTimeoutMs: 1000 },
+    world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
+    await app.waitLog(/⏭ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — odkładam ofertę na 10 min/, 30000);
+    assert.equal(genReqs(app.st).filter(b => ofB(b) && isFm(b)).length, 0);
+    assert.equal(await app.countLogs(/awari/), 0, "przekroczenie czasu ApiDucka to nie „awaria”");
+  });
+});
+
+await test("Powrót odłożonej oferty → analiza od razu przez Freemodel (Terra), bez ApiDucka; weryfikacja nadal najpierw ApiDuck", async () => {
+  const app = await openApp({ cfg: GPT, ls: { ddf_pending: [pendingJob({ apiduckFailedAt: Date.now() - 11 * 60e3 })] },
+    world: { search: () => [A], detail: () => ({ desc: GOOD, images: 2, price: B.price }), ai: (b) => b.action ? {} : ok() } });
+  try {
+    await app.start();
+    await app.waitUntil(() => app.st.discord.length >= 1, 30000, "okazja");
+    const a = genReqs(app.st).filter(b => !isVer(b));
+    assert.ok(a.length >= 1 && a.every(isFm), `analiza: ${a.map(hop).join(", ")}`);
+    assert.equal(hop(a[0]), "freemodel:gpt-6.1-terra");
+    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5"]);
+  } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
+});
+
+await test("Weryfikacja: ApiDuck 503 → od razu Freemodel (bez odkładania), bez przerwy dla ApiDucka", async () => {
+  await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : (isDuck(b) && isVer(b)) ? DUCK503 : ok() } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
-    const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra"]);
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["freemodel:claude-sonnet-5-5"], "ApiDuck pominięty w czasie przerwy");
-    await app.waitLog(/⏸ ApiDuck ma awarię — przez 10 min/);
-    assert.equal(await app.countLogs(/⏸ ApiDuck ma awarię/), 1);
+    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5", "freemodel:claude-sonnet-5-5"]);
+    assert.equal(await app.countLogs(/⏭|⏸ ApiDuck/), 0);
   });
 });
 
-await test("Freemodel 503 (drugi w kolejce) → przerwa tylko dla Freemodel, ApiDuck dalej pytany", async () => {
-  await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : (isDuck(b) || isFm(b)) ? (isDuck(b) ? DUCK503 : FM503) : ok() } }, async (app) => {
-    await app.waitLog(/⏸ Freemodel ma awarię/, 20000);
-    await app.waitLog(/⏸ ApiDuck ma awarię/, 20000);
-  });
-});
-
-await test("ApiDuck 402 (saldo) nie włącza przerwy — weryfikacja nadal najpierw przez ApiDuck", async () => {
-  const DUCK402 = { __status: 402, __json: { error: { message: "ApiDuck HTTP 402 billing_error: insufficient balance", code: 402 } } };
+await test("ApiDuck 402 (saldo) przy analizie → bez odkładania, od razu Freemodel", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK402 : ok() } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5", "freemodel:claude-sonnet-5-5"]);
-    assert.equal(await app.countLogs(/⏸/), 0);
+    assert.deepEqual(genReqs(app.st).filter(b => !isVer(b) && ofB(b)).slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra"]);
+    assert.equal(await app.countLogs(/⏭|⏸/), 0);
   });
 });
 
-await test("Po końcu przerwy ApiDuck znów jest pytany pierwszy", async () => {
-  await twoPhase({ cfg: GPT, testCfg: { freemodelPauseMs: 1 }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK503 : ok() } }, async (app) => {
-    await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["apiduck:claude-sonnet-5-5", "freemodel:claude-sonnet-5-5"]);
+await test("Freemodel 503 (drugi w kolejce) → przerwa tylko dla Freemodel", async () => {
+  await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? DUCK402 : isFm(b) ? FM503 : ok() } }, async (app) => {
+    await app.waitLog(/⏸ Freemodel ma awarię/, 20000);
+    assert.equal(await app.countLogs(/⏸ ApiDuck/), 0);
   });
 });
 
@@ -74,16 +104,15 @@ await test("Freemodel jako jedyna droga (bez ApiDuck i Anthropic) — przerwa go
   });
 });
 
-await test("DeepSeek przez ApiDuck ma własny (dłuższy) limit czasu — po jego przekroczeniu zapas przez klucz Anthropic", async () => {
+await test("DeepSeek przez ApiDuck (Haiku jako model analizy): brak odpowiedzi w czasie → oferta odłożona, przy powrocie klucz Anthropic", async () => {
   await twoPhase({ cfg: CFG, testCfg: { apiduckTimeoutMs: 800 },
-    world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : { __delay: 1200, __json: ok() } } }, async (app) => {
-    await app.waitLog(/ApiDuck nie odpowiedział \(signal timed out po 1 s\) — ponawiam claude-haiku-5-5 przez klucz Anthropic/, 30000);
-    await app.waitLog(/💲 claude-haiku-5-5 \[analiza\]/, 30000); // Anthropic odpowiada po 1,2 s — limit ApiDuck go nie dotyczy
+    world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
+    await app.waitLog(/⏭ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — odkładam ofertę na 10 min i biorę następną; przy powrocie pójdzie przez klucz Anthropic/, 30000);
   });
 });
 
 // v6.27: Terra / Sonnet przez ApiDuck mają własny limit (240 s, tu skrócony) — niezależny od limitu DeepSeeka
-await test("Terra przez ApiDuck: własny limit czasu (240 s) — limit DeepSeeka jej nie dotyczy", async () => {
+await test("Terra przez ApiDuck: własny limit czasu (290 s) — limit DeepSeeka jej nie dotyczy", async () => {
   await twoPhase({ cfg: GPT, testCfg: { apiduckTimeoutMs: 800, apiduckRelayTimeoutMs: 3000 },
     world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 1500, __json: ok() } : ok() } }, async (app) => {
     await app.waitLog(/💲 gpt-6\.1-terra przez ApiDuck \[analiza\]/, 30000);
@@ -91,13 +120,6 @@ await test("Terra przez ApiDuck: własny limit czasu (240 s) — limit DeepSeeka
   });
 });
 
-await test("Terra przez ApiDuck: po przekroczeniu limitu → Terra przez Freemodel (log podaje limit)", async () => {
-  await twoPhase({ cfg: GPT, testCfg: { apiduckRelayTimeoutMs: 1000, freemodelPauseMs: 1 },
-    world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
-    await app.waitLog(/ApiDuck nie odpowiedział \(signal timed out po 1 s\) — ponawiam gpt-6\.1-terra przez Freemodel/, 30000);
-    await app.waitLog(/💲 gpt-6\.1-terra przez Freemodel \[analiza\]/, 30000);
-  });
-});
 
 await closeBrowser();
 console.log(results.join("\n"));
