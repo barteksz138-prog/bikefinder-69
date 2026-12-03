@@ -121,10 +121,12 @@ const CLAUDE_ENDPOINTS = {
   anthropic: "https://api.anthropic.com/v1/messages",
   freemodel: "https://claude-n-codex.com:8443/v1/messages",
   apiduck: "https://apiduck.servepics.com/v1/messages",
+  // v6.29: CheapDev (cheapdev.ru) — format Anthropic (ich instalator: ANTHROPIC_BASE_URL=https://cheapdev.ru, ANTHROPIC_AUTH_TOKEN → Bearer)
+  cheapdev: "https://cheapdev.ru/v1/messages",
 };
-const RELAY_LABELS = { anthropic: "Claude", freemodel: "Freemodel", apiduck: "ApiDuck" };
+const RELAY_LABELS = { anthropic: "Claude", freemodel: "Freemodel", apiduck: "ApiDuck", cheapdev: "CheapDev" };
 // Pośrednicy z kluczem jako Bearer (ApiDuck); x-api-key wysyłamy zawsze — Anthropic i Freemodel czytają tylko ten nagłówek
-const BEARER_RELAYS = new Set(["apiduck"]);
+const BEARER_RELAYS = new Set(["apiduck", "cheapdev"]);
 // Komunikat błędu niezależnie od kształtu odpowiedzi pośrednika ({error:{message}}, {error:"..."}, {message})
 const errorText = (data) => {
   const e = data?.error;
@@ -225,6 +227,8 @@ const callClaude = async ({ model, apiKey, contents, generationConfig, relay = "
 const OPENAI_RELAYS = {
   "freemodel-gpt":   { url: "https://claude-n-codex.com:8443/v1/chat/completions", label: "Freemodel", models: /^gpt-[a-z0-9.\-]+$/i },
   "apiduck-openai":  { url: "https://apiduck.servepics.com/v1/chat/completions",    label: "ApiDuck",   models: /^(gpt|deepseek)-[a-z0-9.\-]+$/i },
+  // v6.29: CheapDev — format OpenAI pod https://cheapdev.ru/v1 (klucz cd-… jako Bearer), GPT i DeepSeek
+  "cheapdev-openai": { url: "https://cheapdev.ru/v1/chat/completions",               label: "CheapDev",  models: /^(gpt|deepseek)-[a-z0-9.\-]+$/i },
 };
 const GPT_EFFORTS = ["low", "medium", "high"];
 // DeepSeek (dokumentacja API, 11.2026): reasoning_effort przyjmuje tylko "low" / "high" / "max" (domyślnie high),

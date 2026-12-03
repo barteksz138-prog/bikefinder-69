@@ -1,6 +1,7 @@
 import { openApp, closeBrowser, analysisJson, geminiResp } from "./harness.mjs";
 import assert from "node:assert/strict";
 // v6.21: model analizy GPT-6.1 Terra przez Freemodel (format OpenAI w pośredniku); zapas przy błędzie — Haiku przez klucz Anthropic.
+// v6.29: Freemodel ostatni w kolejce (za kluczem Anthropic) — testy „przez Freemodel” bez klucza Anthropic.
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
 const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI");
 const genReqs = (st) => st.aiReqs.filter(b => !b.action);
@@ -17,8 +18,8 @@ const twoPhase = async (opts, after) => {
   try { await after(app); } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 };
 
-await test("Analiza GPT-6.1 Terra przez Freemodel, weryfikacja Sonnetem (też przez Freemodel)", async () => {
-  await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : geminiResp(analysisJson()) } }, async (app) => {
+await test("Analiza GPT-6.1 Terra przez Freemodel, weryfikacja Sonnetem (też przez Freemodel) — bez klucza Anthropic", async () => {
+  await twoPhase({ cfg: { ...CFG, claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const g = genReqs(app.st);
     const first = g.find(b => !isVer(b));
@@ -33,19 +34,17 @@ await test("Analiza GPT-6.1 Terra przez Freemodel, weryfikacja Sonnetem (też pr
   });
 });
 
-await test("Błąd Freemodel przy GPT → ta sama analiza przez Haiku (klucz Anthropic), okazja wysłana", async () => {
+await test("v6.29: GPT z kluczami Anthropic i Freemodel → najpierw Haiku (Anthropic); jego błąd → Terra przez Freemodel", async () => {
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }),
-    ai: (b) => b.action ? {} : (b.provider === "freemodel-gpt" || b.relay === "freemodel")
-      ? { __status: 402, __json: { error: { message: "Freemodel HTTP 402 billing_error: insufficient balance", code: 402 } } }
+    ai: (b) => b.action ? {} : (!isVer(b) && b.provider === "anthropic" && !b.relay)
+      ? { __status: 400, __json: { error: { message: "Claude HTTP 400 invalid_request_error: Your credit balance is too low", code: 400 } } }
       : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
-    const g = genReqs(app.st).filter(b => !isVer(b));
-    const fb = g.find(b => b.model === "claude-haiku-5-5");
-    assert.ok(fb, `zapas Haiku: ${g.map(b => b.model).join(", ")}`);
-    assert.equal(fb.provider, "anthropic"); assert.equal(fb.apiKey, "sk-ant-test"); assert.equal(fb.generationConfig.claudeEffort, "medium");
-    assert.ok(promptOf(fb).includes("Canyon Torque AL 6 2021"), "ten sam prompt");
-    await app.waitLog(/Freemodel nie odpowiedział \(Freemodel HTTP 402.*ponawiam przez claude-haiku-5-5/);
-    await app.waitLog(/💲 claude-haiku-5-5 \[analiza\]/);
+    const g = genReqs(app.st).filter(b => !isVer(b) && promptOf(b).includes("Canyon Torque AL 6 2021"));
+    assert.deepEqual(g.slice(0, 2).map(b => `${b.provider}:${b.model}`), ["anthropic:claude-haiku-5-5", "freemodel-gpt:gpt-6.1-terra"]);
+    assert.equal(g[0].apiKey, "sk-ant-test"); assert.equal(g[0].generationConfig.claudeEffort, "medium");
+    await app.waitLog(/Klucz Anthropic nie odpowiedział \(.*credit balance.*ponawiam gpt-6\.1-terra przez Freemodel/);
+    await app.waitLog(/💲 gpt-6\.1-terra przez Freemodel \[analiza\]/);
   });
 });
 
@@ -58,8 +57,8 @@ await test("GPT bez klucza Freemodel — start zablokowany", async () => {
   } finally { await app.close(); }
 });
 
-await test("Czat na modelu GPT idzie przez Freemodel", async () => {
-  const app = await openApp({ cfg: CFG, world: { search: () => [], ai: (b) => geminiResp("Odpowiedź GPT") } });
+await test("Czat na modelu GPT idzie przez Freemodel (bez klucza Anthropic)", async () => {
+  const app = await openApp({ cfg: { ...CFG, claudeKey: "" }, world: { search: () => [], ai: (b) => geminiResp("Odpowiedź GPT") } });
   try {
     await app.page.getByRole("button", { name: /Chat AI/ }).click();
     await app.page.locator("textarea, input[type=text]").last().fill("Test");

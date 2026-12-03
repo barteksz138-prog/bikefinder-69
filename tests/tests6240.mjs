@@ -9,15 +9,16 @@ const DS = "deepseek-v4.1-flash";
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
 const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI");
 const genReqs = (st) => st.aiReqs.filter(b => !b.action);
-const routeOf = (b) => b.relay || (b.provider === "apiduck-openai" ? "apiduck" : b.provider === "freemodel-gpt" ? "freemodel" : "anthropic");
+const routeOf = (b) => b.relay || (b.provider === "apiduck-openai" ? "apiduck" : b.provider === "freemodel-gpt" ? "freemodel" : b.provider === "cheapdev-openai" ? "cheapdev" : "anthropic");
 const hop = (b) => `${routeOf(b)}:${b.model}`;
 const isDuck = (b) => b.relay === "apiduck" || b.provider === "apiduck-openai";
 const isFm = (b) => b.relay === "freemodel" || b.provider === "freemodel-gpt";
+const isCd = (b) => b.relay === "cheapdev" || b.provider === "cheapdev-openai"; // v6.29: CheapDev na miejscu Freemodel
 const A = { id: "1000000001", title: "Canyon Torque AL alt", price: 1000 };
 const B = { id: "2000006241", title: "Canyon Torque AL 6 2021 L", price: 900 };
 const ofB = (b) => promptOf(b).includes("Canyon Torque AL 6 2021");
 const GOOD = "Sehr gepflegtes Canyon Torque AL 6, Fox 38 Performance, Float X2, SRAM GX Eagle, Code R Bremsen, Größe L, regelmäßig gewartet, Rechnung vorhanden, kleine Kratzer am Rahmen, sonst top. Abholung in Berlin.";
-const CFG = { geminiModel: "claude-haiku-5-5", strongModel: "claude-sonnet-5-5", claudeKey: "sk-ant-test", freemodelKey: "sk-myapi_test", apiduckKey: " duck_test " };
+const CFG = { geminiModel: "claude-haiku-5-5", strongModel: "claude-sonnet-5-5", claudeKey: "sk-ant-test", freemodelKey: "sk-myapi_test", apiduckKey: " duck_test ", cheapdevKey: "cd-test" };
 const GPT = { ...CFG, geminiModel: "gpt-6.1-terra" };
 const ERR = (who, code = 402) => ({ __status: code, __json: { error: { message: `${who} HTTP ${code} billing_error: insufficient balance`, code } } });
 const results = [];
@@ -46,33 +47,33 @@ await test("GPT: wszystko działa — analiza Terrą przez ApiDuck, weryfikacja 
   });
 });
 
-await test("GPT: błąd ApiDuck → Terra przez Freemodel, weryfikacja Sonnetem przez Freemodel", async () => {
+await test("GPT: błąd ApiDuck → Terra przez CheapDev, weryfikacja Sonnetem przez CheapDev", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra"]);
+    assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra"]);
     assert.ok(!genReqs(app.st).some(b => b.model === DS), "DeepSeek nie zastępuje już Terry");
     const v = genReqs(app.st).filter(isVer);
-    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "freemodel:claude-sonnet-5-5"]);
-    await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam gpt-6\.1-terra przez Freemodel/);
-    await app.waitLog(/💲 gpt-6\.1-terra przez Freemodel \[analiza\]/);
-    await app.waitLog(/💲 claude-sonnet-5-5 przez Freemodel \[weryfikacja\]/);
+    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "cheapdev:claude-sonnet-5-5"]);
+    await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam gpt-6\.1-terra przez CheapDev/);
+    await app.waitLog(/💲 gpt-6\.1-terra przez CheapDev \[analiza\]/);
+    await app.waitLog(/💲 claude-sonnet-5-5 przez CheapDev \[weryfikacja\]/);
   });
 });
 
 await test("GPT: ApiDuck i Freemodel nie działają → Haiku przez klucz Anthropic, Sonnet przez klucz Anthropic", async () => {
   await twoPhase({ cfg: GPT, world: { detail: () => ({ desc: GOOD }),
-    ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : isFm(b) ? ERR("Freemodel", 503) : geminiResp(analysisJson()) } }, async (app) => {
+    ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : isCd(b) ? ERR("CheapDev", 503) : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 3).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra", "anthropic:claude-haiku-5-5"]);
+    assert.deepEqual(a.slice(0, 3).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra", "anthropic:claude-haiku-5-5"]);
     assert.equal(a[2].apiKey, "sk-ant-test"); assert.equal(a[2].generationConfig.claudeEffort, "medium");
-    await app.waitLog(/Freemodel nie odpowiedział \(Freemodel HTTP 503.*ponawiam przez claude-haiku-5-5 \(klucz Anthropic\)/);
+    await app.waitLog(/CheapDev nie odpowiedział \(CheapDev HTTP 503.*ponawiam przez claude-haiku-5-5 \(klucz Anthropic\)/);
     await app.waitLog(/💲 claude-haiku-5-5 \[analiza\]/);
   });
 });
 
-await test("Haiku jako model analizy: najpierw DeepSeek przez ApiDuck (bez Freemodel), przy błędzie Haiku przez Anthropic", async () => {
+await test("Haiku jako model analizy: najpierw DeepSeek przez ApiDuck (bez Freemodel), przy błędzie Haiku przez CheapDev, potem Anthropic", async () => {
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: ok } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b));
@@ -82,23 +83,23 @@ await test("Haiku jako model analizy: najpierw DeepSeek przez ApiDuck (bez Freem
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 2).map(hop), [`apiduck:${DS}`, "anthropic:claude-haiku-5-5"]);
-    await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam claude-haiku-5-5 przez klucz Anthropic/);
+    assert.deepEqual(a.slice(0, 2).map(hop), [`apiduck:${DS}`, "cheapdev:claude-haiku-5-5"]);
+    await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam claude-haiku-5-5 przez CheapDev/);
   });
 });
 
-await test("Bez klucza ApiDuck — kolejka jak w v6.23 (Haiku przez Anthropic, Sonnet przez Freemodel)", async () => {
-  await twoPhase({ cfg: { ...CFG, apiduckKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: ok } }, async (app) => {
+await test("Bez kluczy ApiDuck i CheapDev — Haiku i Sonnet przez klucz Anthropic (Freemodel dopiero za nim)", async () => {
+  await twoPhase({ cfg: { ...CFG, apiduckKey: "", cheapdevKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: ok } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const g = genReqs(app.st);
     assert.ok(g.filter(b => !isVer(b)).every(b => hop(b) === "anthropic:claude-haiku-5-5"));
-    assert.deepEqual(g.filter(isVer).map(hop), ["freemodel:claude-sonnet-5-5"]);
-    assert.ok(!g.some(isDuck));
+    assert.deepEqual(g.filter(isVer).map(hop), ["anthropic:claude-sonnet-5-5"]);
+    assert.ok(!g.some(isDuck) && !g.some(isFm));
   });
 });
 
-await test("Start: sam ApiDuck nie wystarcza dla Haiku (wymaga klucza Anthropic); GPT bez ApiDuck i Freemodel się nie uruchomi", async () => {
-  for (const cfg of [{ ...CFG, claudeKey: "", freemodelKey: "" }, { ...GPT, freemodelKey: "", apiduckKey: "" }]) {
+await test("Start: sam ApiDuck nie wystarcza dla Haiku (wymaga klucza Anthropic albo CheapDev); GPT bez ApiDuck, CheapDev i Freemodel się nie uruchomi", async () => {
+  for (const cfg of [{ ...CFG, claudeKey: "", freemodelKey: "", cheapdevKey: "" }, { ...GPT, freemodelKey: "", apiduckKey: "", cheapdevKey: "" }]) {
     const app = await openApp({ cfg, world: { search: () => [], ai: () => ({}) } });
     try {
       await app.start();
@@ -122,20 +123,20 @@ await test("Start: GPT działa z samym kluczem ApiDuck (bez Freemodel i Anthropi
   });
 });
 
-await test("GPT bez klucza Anthropic: ApiDuck i Freemodel nie działają → błąd z nazwą Freemodel", async () => {
-  await twoPhase({ cfg: { ...GPT, claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : ERR(isFm(b) ? "Freemodel" : "ApiDuck") } }, async (app) => {
+await test("GPT bez klucza Anthropic: ApiDuck, CheapDev i Freemodel nie działają → błąd z nazwą Freemodel (ostatni w kolejce)", async () => {
+  await twoPhase({ cfg: { ...GPT, claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : ERR(isFm(b) ? "Freemodel" : isCd(b) ? "CheapDev" : "ApiDuck") } }, async (app) => {
     await app.waitLog(/Freemodel: Freemodel HTTP 402.*brak klucza Anthropic na zapas — Haiku/, 20000);
   });
 });
 
-await test("Czat na GPT: ApiDuck, przy błędzie Terra przez Freemodel", async () => {
+await test("Czat na GPT: ApiDuck, przy błędzie Terra przez CheapDev", async () => {
   const app = await openApp({ cfg: GPT, world: { search: () => [], ai: (b) => isDuck(b) ? ERR("ApiDuck") : geminiResp("Odpowiedź DeepSeek") } });
   try {
     await app.page.getByRole("button", { name: /Chat AI/ }).click();
     await app.page.locator("textarea, input[type=text]").last().fill("Test");
     await app.page.keyboard.press("Enter");
     await app.page.getByText("Odpowiedź DeepSeek").waitFor({ timeout: 8000 });
-    assert.deepEqual(app.st.aiReqs.filter(b => !b.action).map(hop), ["apiduck:gpt-6.1-terra", "freemodel:gpt-6.1-terra"]);
+    assert.deepEqual(app.st.aiReqs.filter(b => !b.action).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra"]);
   } finally { await app.close(); }
 });
 
