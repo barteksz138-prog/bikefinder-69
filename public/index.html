@@ -977,6 +977,7 @@ const PROVIDERS = {
       { id: "gemini-flash-latest",   label: "Gemini 3.5 Flash (najnowszy, droższy)" },
       { id: "gemini-2.5-pro",        label: "Gemini 2.5 Pro" },
       { id: "claude-haiku-5-5",      label: "Claude Haiku 5.5 (Anthropic — tańszy, wymaga klucza Claude)" },
+      { id: "claude-sonnet-5-5",     label: "Claude Sonnet 5.5 (najdokładniejszy, ok. 20× drożej od Haiku — przez ApiDuck, CheapDev, Anthropic albo Freemodel)" },
       { id: "gpt-6.1-terra",         label: "GPT-6.1 Terra (przez ApiDuck, CheapDev albo Freemodel — wymaga jednego z tych kluczy; zapas: Haiku przez Anthropic)" },
     ],
     keyPlaceholder: "AIza...",
@@ -1667,7 +1668,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.30 (2026-12-03)";
+const APP_VERSION = "v6.31 (2026-12-04)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -6090,7 +6091,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     ? [["Claude API", claudeKey ? "✅ OK" : "❌ Brak", claudeKey ? "#22c55e" : "#f87171"]] : []),
                   ...(provider !== "groq" && (String(freemodelKey || "").trim() || isGptModel(geminiModel)) ? [["Freemodel", String(freemodelKey || "").trim() ? "✅ klucz wpisany" : "❌ Brak", String(freemodelKey || "").trim() ? "#22c55e" : "#f87171"]] : []),
                   ...(provider !== "groq" && String(cheapdevKey || "").trim() ? [["CheapDev", "✅ klucz wpisany", "#22c55e"]] : []),
-                  ...(provider !== "groq" && String(apiduckKey || "").trim() ? [["ApiDuck", `✅ klucz wpisany (analiza: ${isGptModel(geminiModel) ? "GPT-6.1 Terra" : /haiku/i.test(geminiModel) ? "DeepSeek" : "—"})`, "#22c55e"]] : []),
+                  ...(provider !== "groq" && String(apiduckKey || "").trim() ? [["ApiDuck", `✅ klucz wpisany (analiza: ${isGptModel(geminiModel) ? "GPT-6.1 Terra" : /haiku/i.test(geminiModel) ? "DeepSeek" : /sonnet/i.test(geminiModel) ? "Sonnet 5.5" : "—"})`, "#22c55e"]] : []),
                   ["Discord",       discordWebhook ? "✅ OK" : "❌ Brak", discordWebhook ? "#22c55e" : "#f87171"],
                   ["AI (miesiąc)", `${(aiSpend.usd * USD_PLN_RATE).toFixed(0)} / ${aiBudgetPln} zł`, aiSpend.usd * USD_PLN_RATE >= aiBudgetPln ? "#f87171" : "#94a3b8"],
                   ["Aktywne modele",`${selectedBikes.length}/${BIKE_MODELS.length}`, "#f59e0b"],
