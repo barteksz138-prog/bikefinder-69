@@ -976,9 +976,7 @@ const PROVIDERS = {
       { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (najtańszy, domyślnie bez myślenia)" },
       { id: "gemini-flash-latest",   label: "Gemini 3.5 Flash (najnowszy, droższy)" },
       { id: "gemini-2.5-pro",        label: "Gemini 2.5 Pro" },
-      { id: "claude-haiku-5-5",      label: "Claude Haiku 5.5 (Anthropic — tańszy, wymaga klucza Claude)" },
-      { id: "claude-sonnet-5-5",     label: "Claude Sonnet 5.5 (najdokładniejszy, ok. 20× drożej od Haiku — przez ApiDuck, CheapDev, Anthropic albo Freemodel)" },
-      { id: "gpt-6.1-terra",         label: "GPT-6.1 Terra (przez ApiDuck, CheapDev albo Freemodel — wymaga jednego z tych kluczy; zapas: Haiku przez Anthropic)" },
+      { label: "Claude / GPT — modele ustawione u dostawców (tabelka „Modele u dostawców”)", id: "relays" },
     ],
     keyPlaceholder: "AIza...",
     keyHint: "aistudio.google.com/apikey",
@@ -1037,19 +1035,49 @@ const isClaudeModel = (m) => /^claude-/i.test(m || "");
 // v6.24: GPT także przez ApiDuck (kolejka Freemodel → ApiDuck → Haiku przez Anthropic)
 const isGptModel = (m) => /^gpt-/i.test(m || "");
 const isGeminiModel = (m) => /^gemini-/i.test(m || "");
-const GPT_FALLBACK_MODEL = "claude-haiku-5-5";
-// v6.24: w ApiDuck model analizy (GPT-6.1 Terra albo Haiku 5.5) zastępuje DeepSeek V4.1 Flash — tańszy, czyta zdjęcia
-// (decyzja właściciela 25.11.2026). Weryfikacja Sonnetem idzie przez ApiDuck nadal jako Sonnet.
-const APIDUCK_ANALYSIS_MODEL = "deepseek-v4.1-flash";
+// v6.32 (decyzja właściciela 4.12.2026): model analizy i weryfikacji wybierany OSOBNO u każdego dostawcy
+// (ApiDuck, CheapDev, klucz Anthropic, Freemodel), kolejność dostawców ustawiana w Ustawieniach. DeepSeek usunięty z wyboru.
+// "relays" w polu modelu = Claude / GPT według tabelki; faktyczny model to model pierwszego dostępnego dostawcy.
+const RELAY_SEL = "relays";
+const RELAY_IDS = ["apiduck", "cheapdev", "anthropic", "freemodel"];
+const RELAY_INFO = {
+  apiduck:   { label: "ApiDuck",         models: ["gpt-6.1-terra", "claude-haiku-5-5", "claude-sonnet-5-5"] },
+  cheapdev:  { label: "CheapDev",        models: ["gpt-6.1-terra", "claude-haiku-5-5", "claude-sonnet-5-5"] },
+  anthropic: { label: "Klucz Anthropic", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
+  freemodel: { label: "Freemodel",       models: ["gpt-6.1-terra", "claude-sonnet-5-5"] }, // Haiku Freemodel odrzuca
+};
+const RELAY_MODEL_LABELS = { "gpt-6.1-terra": "GPT-6.1 Terra", "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5" };
+const isRelayModel = (m) => isClaudeModel(m) || isGptModel(m);
+// Model dla dostawcy z dawnych ustawień (jeden model dla wszystkich): czego dostawca nie obsługuje — jak dawniej
+// (GPT przez klucz Anthropic → Haiku; Haiku przez Freemodel → nie używaj)
+const legacyRelayModel = (p, m) => RELAY_INFO[p].models.includes(m) ? m : (p === "anthropic" && isGptModel(m) ? "claude-haiku-5-5" : "");
+const initRelayModels = (cfg) => {
+  const legacyAn = isRelayModel(cfg.geminiModel) ? cfg.geminiModel : "gpt-6.1-terra";
+  const legacyVer = isRelayModel(cfg.strongModel) ? cfg.strongModel : "claude-sonnet-5-5";
+  const saved = cfg.relayModels && typeof cfg.relayModels === "object" ? cfg.relayModels : null;
+  const out = {};
+  for (const p of RELAY_IDS) {
+    const pick = (role, legacy) => {
+      const v = saved?.[p]?.[role];
+      if (saved && typeof v === "string" && (v === "" || RELAY_INFO[p].models.includes(v))) return v;
+      return legacyRelayModel(p, legacy);
+    };
+    out[p] = { an: pick("an", legacyAn), ver: pick("ver", legacyVer) };
+  }
+  return out;
+};
+const initRelayOrder = (cfg) => {
+  const o = Array.isArray(cfg.relayOrder) ? cfg.relayOrder.filter(p => RELAY_IDS.includes(p)) : [];
+  return [...new Set([...o, ...RELAY_IDS])];
+};
 const aiName = (m) => isClaudeModel(m) ? "Claude" : isGptModel(m) ? "GPT" : "Gemini";
 
 // Mocniejszy model do decyzji, w których błąd kosztuje najwięcej: weryfikacja okazji i trudne przypadki.
 // Domyślnie Gemini 2.5 Pro (jak dotąd); w Ustawieniach można wybrać tańszy model.
 const STRONG_GEMINI_MODEL = "gemini-2.5-pro";
 const STRONG_MODELS = [
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (Anthropic — mocny; cena podobna do Gemini 2.5 Pro)" },
-  { id: "gemini-2.5-pro",    label: "Gemini 2.5 Pro (dotychczasowy)" },
-  { id: "claude-haiku-5-5",  label: "Claude Haiku 5.5 (Anthropic — najtańszy)" },
+  { label: "Claude / GPT — modele ustawione u dostawców (tabelka „Modele u dostawców”)", id: "relays" },
+  { id: "gemini-2.5-pro",    label: "Gemini 2.5 Pro" },
   { id: "gemini-2.5-flash",  label: "Gemini 2.5 Flash (z myśleniem)" },
 ];
 
@@ -1668,7 +1696,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.31 (2026-12-04)";
+const APP_VERSION = "v6.32 (2026-12-04)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1803,12 +1831,13 @@ function App() {
   });
   const [geminiKey,      setGeminiKey]      = useState(cfg.geminiKey || "");
   const [provider,       setProvider]       = useState(cfg.provider || "groq");
-  const [geminiModel,    setGeminiModel]    = useState(() => {
+  const [geminiModelSel, setGeminiModelSel] = useState(() => {
     // Migracja: martwe ID → zamiennik; model spoza listy providera → pierwszy z listy
     // (dropdown i tak pokazałby pierwszą opcję — stan musi się z tym zgadzać).
     const p = PROVIDERS[cfg.provider || "groq"] || PROVIDERS.groq;
     let m = cfg.geminiModel || p.models[0].id;
     m = DEAD_GROQ_MODELS[m] || m;
+    if (isRelayModel(m)) m = RELAY_SEL; // v6.32: Claude / GPT — według tabelki dostawców
     return p.models.some(x => x.id === m) ? m : p.models[0].id;
   });
   // Klucz Claude (Anthropic) — potrzebny, gdy model analizy albo model weryfikacji to Claude.
@@ -1820,8 +1849,17 @@ function App() {
   // v6.29: klucz pośrednika CheapDev (cheapdev.ru, klucz cd-…) — drugi w kolejce: ApiDuck → CheapDev → Anthropic → Freemodel
   const [cheapdevKey,    setCheapdevKey]    = useState(cfg.cheapdevKey || "");
   // Model do trudnych przypadków i weryfikacji okazji (dawniej na sztywno Gemini 2.5 Pro).
-  const [strongModel,    setStrongModel]    = useState(() =>
-    STRONG_MODELS.some(m => m.id === cfg.strongModel) ? cfg.strongModel : STRONG_GEMINI_MODEL);
+  const [strongModelSel, setStrongModelSel] = useState(() =>
+    isRelayModel(cfg.strongModel) ? RELAY_SEL : STRONG_MODELS.some(m => m.id === cfg.strongModel) ? cfg.strongModel : STRONG_GEMINI_MODEL);
+  // v6.32: model analizy / weryfikacji u każdego dostawcy i kolejność dostawców
+  const [relayModels, setRelayModels] = useState(() => initRelayModels(cfg));
+  const [relayOrder, setRelayOrder] = useState(() => initRelayOrder(cfg));
+  const relayKeyOf = (p) => String({ apiduck: apiduckKey, cheapdev: cheapdevKey, anthropic: claudeKey, freemodel: freemodelKey }[p] || "").trim();
+  // Dostawcy po kolei, którzy mają klucz i wybrany model dla roli ("an" — analiza i czat, "ver" — weryfikacja okazji)
+  const relayChain = (role) => relayOrder.filter(p => relayModels[p]?.[role] && relayKeyOf(p)).map(p => ({ p, model: relayModels[p][role] }));
+  const firstRelayModel = (role) => relayChain(role)[0]?.model || relayOrder.map(p => relayModels[p]?.[role]).find(Boolean) || "claude-haiku-5-5";
+  const geminiModel = provider !== "groq" && geminiModelSel === RELAY_SEL ? firstRelayModel("an") : geminiModelSel;
+  const strongModel = strongModelSel === RELAY_SEL ? firstRelayModel("ver") : strongModelSel;
   const [geminiChatName, setGeminiChatName] = useState(cfg.geminiChatName || "");
   const [minProfit] = useState(cfg.minProfit || 20); // v6: już tylko wartość startowa progów (stare ustawienia)
   const [profitTiers, setProfitTiers] = useState(() => {
@@ -2230,7 +2268,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel, geminiModel, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
+    const data = { geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: strongModelSel, geminiModel: geminiModelSel, relayModels, relayOrder, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2240,7 +2278,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel, geminiModel, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModelSel, geminiModelSel, relayModels, relayOrder, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -2281,63 +2319,46 @@ function App() {
     const out = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
     return ((prompt - cached - written) * pr.in + cached * pr.cached + written * (pr.write ?? pr.in) + out * pr.out) / 1e6;
   };
-  // v6.24 / v6.26 / v6.29: kolejka dróg do modelu — każdy krok tylko z wpisanym kluczem; przy błędzie (saldo, awaria, czas) następny krok.
-  // v6.29 (decyzja właściciela 3.12.2026): CheapDev na miejscu Freemodel, Freemodel dopiero za kluczem Anthropic:
-  //  - Sonnet i inne Claude poza Haiku: ApiDuck → CheapDev → klucz Anthropic → Freemodel (wszędzie ten sam model).
-  //  - Haiku 5.5: ApiDuck jako DeepSeek V4.1 Flash → CheapDev (Haiku) → Haiku przez klucz Anthropic (Freemodel odrzuca Haiku).
-  //  - GPT-6.1 Terra: ApiDuck (Terra) → CheapDev (Terra) → Haiku 5.5 przez klucz Anthropic → Freemodel (Terra).
-  //  - Gemini / Groq: tylko własny klucz.
-  // useModel = inny model niż wybrany (zastępstwo), via = nazwa pośrednika do logu („przez CheapDev”), pusta dla klucza Anthropic.
-  const aiRoutes = (model) => {
+  // Kolejka dróg do modelu — każdy krok tylko z wpisanym kluczem; przy błędzie (saldo, awaria, czas) następny krok.
+  // via = nazwa pośrednika do logu („przez CheapDev”), pusta dla klucza Anthropic; model = model u tego dostawcy.
+  // Gemini / Groq: tylko własny klucz.
+  // v6.32: Claude / GPT — dostawcy z tabelki „Modele u dostawców” po kolei, każdy ze swoim modelem dla roli
+  // (role: "an" — analiza, trudne przypadki i czat; "ver" — weryfikacja okazji)
+  const aiRoutes = (model, role = "an") => {
     if (provider === "groq") return geminiKey ? [{ via: "", body: { provider: "groq", apiKey: geminiKey } }] : [];
-    const fm = String(freemodelKey || "").trim(), ad = String(apiduckKey || "").trim(), an = String(claudeKey || "").trim(), cd = String(cheapdevKey || "").trim();
-    if (isGptModel(model)) return [
-      ...(ad ? [{ via: "ApiDuck", body: { provider: "apiduck-openai", apiKey: ad } }] : []),
-      ...(cd ? [{ via: "CheapDev", body: { provider: "cheapdev-openai", apiKey: cd } }] : []),
-      ...(an ? [{ via: "", useModel: GPT_FALLBACK_MODEL, body: { provider: "anthropic", apiKey: an } }] : []),
-      ...(fm ? [{ via: "Freemodel", body: { provider: "freemodel-gpt", apiKey: fm } }] : []),
-    ];
-    if (isClaudeModel(model)) {
-      if (/haiku/i.test(model)) return [
-        ...(ad ? [{ via: "ApiDuck", useModel: APIDUCK_ANALYSIS_MODEL, body: { provider: "apiduck-openai", apiKey: ad } }] : []),
-        ...(cd ? [{ via: "CheapDev", body: { provider: "anthropic", relay: "cheapdev", apiKey: cd } }] : []),
-        ...(an ? [{ via: "", body: { provider: "anthropic", apiKey: an } }] : []),
-      ];
-      return [
-        ...(ad ? [{ via: "ApiDuck", body: { provider: "anthropic", relay: "apiduck", apiKey: ad } }] : []),
-        ...(cd ? [{ via: "CheapDev", body: { provider: "anthropic", relay: "cheapdev", apiKey: cd } }] : []),
-        ...(an ? [{ via: "", body: { provider: "anthropic", apiKey: an } }] : []),
-        ...(fm ? [{ via: "Freemodel", body: { provider: "anthropic", relay: "freemodel", apiKey: fm } }] : []),
-      ];
-    }
+    if (isRelayModel(model)) return relayChain(role).map(({ p, model: m }) => {
+      const apiKey = relayKeyOf(p);
+      const body = p === "anthropic" ? { provider: "anthropic", apiKey }
+        : isGptModel(m) ? { provider: p === "freemodel" ? "freemodel-gpt" : `${p}-openai`, apiKey }
+        : { provider: "anthropic", relay: p, apiKey };
+      return { via: p === "anthropic" ? "" : RELAY_INFO[p].label, model: m, body };
+    });
     return geminiKey ? [{ via: "", body: { provider: "gemini", apiKey: geminiKey } }] : [];
   };
-  // Czy wybrany model jest osiągalny — same zastępstwa (DeepSeek, Haiku za GPT) nie wystarczają do startu
-  const hasAiRoute = (model) => aiRoutes(model).some(r => !r.useModel);
-  const noAiRouteMsg = (model) => provider === "groq" ? "Brak klucza API Groq — wpisz go w Ustawieniach"
-    : isClaudeModel(model) ? (/haiku/i.test(model) ? "Brak klucza Claude (Anthropic) — wpisz go w Ustawieniach" : "Brak klucza Claude (Anthropic) ani pośrednika (ApiDuck / CheapDev / Freemodel) — wpisz go w Ustawieniach")
-    : isGptModel(model) ? "Brak klucza ApiDuck, CheapDev ani Freemodel — wpisz jeden z nich w Ustawieniach" : "Brak klucza API Gemini — wpisz go w Ustawieniach";
+  const hasAiRoute = (model, role = "an") => aiRoutes(model, role).length > 0;
+  const noAiRouteMsg = (model, role = "an") => provider === "groq" ? "Brak klucza API Groq — wpisz go w Ustawieniach"
+    : isRelayModel(model) ? `Żaden dostawca (ApiDuck / CheapDev / Anthropic / Freemodel) nie ma wpisanego klucza i wybranego modelu ${role === "ver" ? "weryfikacji" : "analizy"} — Ustawienia → Modele u dostawców`
+    : "Brak klucza API Gemini — wpisz go w Ustawieniach";
   // Zapytanie po kolei przez drogi z aiRoutes. STOP (przerwanie sesji) przerywa od razu, bez zapasu.
   // Zwraca { data, usedModel, viaLabel } — usedModel różni się od model, gdy odpowiedział zapas (Haiku za GPT).
   const callAiRoutes = async (model, body, opts = {}) => {
-    const routes = aiRoutes(model);
-    if (!routes.some(r => !r.useModel)) throw new Error(noAiRouteMsg(model));
+    const role = opts.role || "an";
+    const routes = aiRoutes(model, role);
+    if (routes.length === 0) throw new Error(noAiRouteMsg(model, role));
     let lastErr = null, lastThrown = null;
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i], next = routes[i + 1];
       // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
       if (r.via && next && Date.now() < (relayPauseUntilRef.current[r.via] || 0)) continue;
-      const usedModel = r.useModel || model;
+      const usedModel = r.model || model;
       // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
       const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
         ? { ...opts, timeoutMs: /^deepseek-/i.test(usedModel) ? testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) : testOverride("apiduckRelayTimeoutMs", APIDUCK_RELAY_TIMEOUT_MS) }
         : opts;
       let gc = body.generationConfig || {};
-      if (r.useModel) {
-        // zastępstwo: poziom rozumowania GPT przeniesiony 1:1 na effort Claude (DeepSeek: pośrednik mapuje sam)
-        const effort = ["low", "medium", "high"].includes(gc.reasoningEffort) ? gc.reasoningEffort : undefined;
-        gc = { ...gc, ...(effort ? { claudeEffort: effort } : {}) };
-      }
+      // v6.32: dostawca ma inny model niż wywołujący — poziom myślenia przenoszony 1:1 (GPT reasoning_effort ↔ effort Claude)
+      if (isClaudeModel(usedModel) && !gc.claudeEffort && ["low", "medium", "high"].includes(gc.reasoningEffort)) gc = { ...gc, claudeEffort: gc.reasoningEffort };
+      if (isGptModel(usedModel) && !gc.reasoningEffort && ["low", "medium", "high"].includes(gc.claudeEffort)) gc = { ...gc, reasoningEffort: gc.claudeEffort };
       let data = null, err = null, thrown = null, timedOut = false;
       try {
         data = await callProxy({ ...body, model: usedModel, ...r.body, generationConfig: gc }, { session: routeOpts.session, ...(routeOpts.timeoutMs != null ? { timeoutMs: routeOpts.timeoutMs } : {}) });
@@ -2363,12 +2384,12 @@ function App() {
       }
       if (!next) break;
       const who = r.via || "Klucz Anthropic";
-      if (timedOut && r.via === "ApiDuck") { addLog(`⏳ ApiDuck: ${String(err)} — ponawiam ${next.useModel ? `przez ${next.useModel} (${next.via || "klucz Anthropic"})` : `${model} przez ${next.via || "klucz Anthropic"}`}`, "error"); continue; }
-      const nextDesc = next.useModel ? `przez ${next.useModel} (${next.via || "klucz Anthropic"})` : `${model} przez ${next.via || "klucz Anthropic"}`;
+      const nextDesc = `${next.model || model} przez ${next.via || "klucz Anthropic"}`;
+      if (timedOut && r.via === "ApiDuck") { addLog(`⏳ ApiDuck: ${String(err)} — ponawiam ${nextDesc}`, "error"); continue; }
       addLog(`⚠️ ${who} nie odpowiedział (${String(err).slice(0, 160)}) — ponawiam ${nextDesc}`, "error");
     }
     const last = routes[routes.length - 1];
-    if (last.via) throw new Error(`${last.via}: ${lastErr}${routes.some(r => !r.via) ? "" : ` (brak klucza Anthropic na zapas${isGptModel(model) ? " — Haiku" : ""})`}`);
+    if (last.via) throw new Error(`${last.via}: ${lastErr}`);
     // Bezpośredni klucz: błąd jak dawniej (oryginalny wyjątek zachowuje np. TimeoutError dla ponawiania)
     throw lastThrown || new Error(lastErr);
   };
@@ -2452,7 +2473,9 @@ function App() {
     touchActivity(); // v6.1: linia stanu — każdy etap analizy (pierwsza, dokładna, weryfikacja) to aktywność
     const model = modelOverride || geminiModel;
     const isGroq = provider === "groq";
-    if (!hasAiRoute(model)) throw new Error(noAiRouteMsg(model));
+    // v6.32: weryfikacja okazji idzie modelami „weryfikacji” z tabelki dostawców, reszta — modelami analizy
+    const role = modelOverride && modelOverride === strongModel && stage === "weryfikacja" ? "ver" : "an";
+    if (!hasAiRoute(model, role)) throw new Error(noAiRouteMsg(model, role));
     const fullText = cachePrefix ? `${cachePrefix}\n\n${prompt}` : prompt;
     if (!isGroq) {
       const maxOut = overrides.maxOutputTokens || 600;
@@ -2489,7 +2512,7 @@ function App() {
         : { temperature: 0.3, maxOutputTokens: 600, responseMimeType: "application/json", ...overrides },
     };
     // v6.26: kolejka ApiDuck → Freemodel → Anthropic (GPT: zapas Haiku przez Anthropic) — patrz aiRoutes
-    const { data, usedModel, viaLabel } = await callAiRoutes(model, proxyBody, { session: true, ...(routeMode || {}) }); // v6.28: routeMode — odkładanie / pomijanie ApiDucka
+    const { data, usedModel, viaLabel } = await callAiRoutes(model, proxyBody, { session: true, role, ...(routeMode || {}) });
     if (provider === "groq") {
       const choice = data?.choices?.[0];
       const text = choice?.message?.content || "";
@@ -5763,9 +5786,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
   // ── Continuous loop ────────────────────────────────────────────────────
   const startLoop = async () => {
-    if (!hasAiRoute(geminiModel)) { addLog(`❌ Brak klucza API (${provider === "groq" ? "Groq" : aiName(geminiModel)}) dla modelu ${geminiModel}`, "error"); setTab("settings"); return; }
+    if (!hasAiRoute(geminiModel)) { addLog(`❌ ${provider !== "groq" && isRelayModel(geminiModel) ? noAiRouteMsg(geminiModel, "an") : `Brak klucza API (${provider === "groq" ? "Groq" : aiName(geminiModel)}) dla modelu ${geminiModel}`}`, "error"); setTab("settings"); return; }
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
-    if (provider !== "groq" && !hasAiRoute(strongModel)) { addLog(`❌ Brak klucza ${aiName(strongModel)} — wybrany model weryfikacji okazji to ${strongModel} (Ustawienia)`, "error"); setTab("settings"); return; }
+    if (provider !== "groq" && !hasAiRoute(strongModel, "ver")) { addLog(`❌ ${isRelayModel(strongModel) ? noAiRouteMsg(strongModel, "ver") : `Brak klucza ${aiName(strongModel)} — wybrany model weryfikacji okazji to ${strongModel} (Ustawienia)`}`, "error"); setTab("settings"); return; }
     if (!discordWebhook) { addLog("❌ Brak Discord Webhook",    "error"); setTab("settings"); return; }
     if (runningRef.current || startingRef.current) return;
     startingRef.current = true;
@@ -6087,11 +6110,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 {[
                   ...(provider === "groq" || isGeminiModel(geminiModel) || isGeminiModel(strongModel) || geminiKey
                     ? [[provider === "groq" ? "Groq API" : "Gemini API", geminiKey ? "✅ OK" : "❌ Brak", geminiKey ? "#22c55e" : "#f87171"]] : []),
-                  ...(isClaudeModel(geminiModel) || isClaudeModel(strongModel) || claudeKey
-                    ? [["Claude API", claudeKey ? "✅ OK" : "❌ Brak", claudeKey ? "#22c55e" : "#f87171"]] : []),
-                  ...(provider !== "groq" && (String(freemodelKey || "").trim() || isGptModel(geminiModel)) ? [["Freemodel", String(freemodelKey || "").trim() ? "✅ klucz wpisany" : "❌ Brak", String(freemodelKey || "").trim() ? "#22c55e" : "#f87171"]] : []),
-                  ...(provider !== "groq" && String(cheapdevKey || "").trim() ? [["CheapDev", "✅ klucz wpisany", "#22c55e"]] : []),
-                  ...(provider !== "groq" && String(apiduckKey || "").trim() ? [["ApiDuck", `✅ klucz wpisany (analiza: ${isGptModel(geminiModel) ? "GPT-6.1 Terra" : /haiku/i.test(geminiModel) ? "DeepSeek" : /sonnet/i.test(geminiModel) ? "Sonnet 5.5" : "—"})`, "#22c55e"]] : []),
+                  // v6.32: dostawcy Claude / GPT w kolejności z tabelki — z modelami analizy i weryfikacji
+                  ...(provider !== "groq" ? relayOrder.filter(p => relayKeyOf(p)).map(p => [RELAY_INFO[p].label === "Klucz Anthropic" ? "Claude API" : RELAY_INFO[p].label,
+                    `✅ ${[relayModels[p].an ? `analiza: ${RELAY_MODEL_LABELS[relayModels[p].an]}` : "", relayModels[p].ver ? `weryfikacja: ${RELAY_MODEL_LABELS[relayModels[p].ver]}` : ""].filter(Boolean).join(" · ") || "klucz wpisany (nieużywany)"}`, "#22c55e"]) : []),
                   ["Discord",       discordWebhook ? "✅ OK" : "❌ Brak", discordWebhook ? "#22c55e" : "#f87171"],
                   ["AI (miesiąc)", `${(aiSpend.usd * USD_PLN_RATE).toFixed(0)} / ${aiBudgetPln} zł`, aiSpend.usd * USD_PLN_RATE >= aiBudgetPln ? "#f87171" : "#94a3b8"],
                   ["Aktywne modele",`${selectedBikes.length}/${BIKE_MODELS.length}`, "#f59e0b"],
@@ -6400,7 +6421,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   {Object.entries(PROVIDERS).map(([id, p]) => (
                     <button key={id} onClick={() => {
                       setProvider(id);
-                      if (!p.models.some(m => m.id === geminiModel)) setGeminiModel(p.models[0].id); // nie przestawiaj wybranego modelu bez potrzeby
+                      if (!p.models.some(m => m.id === geminiModelSel)) setGeminiModelSel(p.models[0].id); // nie przestawiaj wybranego modelu bez potrzeby
                     }} style={{
                       flex: 1, padding: "10px 8px", borderRadius: 8, fontWeight: 600, fontSize: 12,
                       border: `1px solid ${provider === id ? "#f59e0b88" : "#1e293b"}`,
@@ -6429,11 +6450,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
                   Model
                 </label>
-                <select value={geminiModel} onChange={e => setGeminiModel(e.target.value)}>
+                <select value={geminiModelSel} onChange={e => setGeminiModelSel(e.target.value)}>
                   {PROVIDERS[provider].models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
                 </select>
                 {provider !== "groq" && (
-                  <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>Pierwsza analiza każdego ogłoszenia i czat</div>
+                  <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>Pierwsza analiza każdego ogłoszenia i czat{geminiModelSel === RELAY_SEL ? " — model ustawiasz u każdego dostawcy w tabelce niżej" : ""}</div>
                 )}
               </div>
 
@@ -6442,11 +6463,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
                     Model weryfikacji okazji i trudnych przypadków
                   </label>
-                  <select value={strongModel} onChange={e => setStrongModel(e.target.value)}>
+                  <select value={strongModelSel} onChange={e => setStrongModelSel(e.target.value)}>
                     {STRONG_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
                   </select>
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Sprawdza każdą okazję przed wysłaniem na Discord (i trudne przypadki przy wyższym budżecie). Gemini 2.5 Pro to zwykle największa część rachunku.
+                    Sprawdza każdą okazję przed wysłaniem na Discord.{strongModelSel === RELAY_SEL ? " Model ustawiasz u każdego dostawcy w tabelce niżej." : " Gemini 2.5 Pro to zwykle największa część rachunku."}
                   </div>
                 </div>
               )}
@@ -6454,12 +6475,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {provider !== "groq" && (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                    Klucz API Claude (Anthropic){isClaudeModel(geminiModel) || isClaudeModel(strongModel) ? " *" : isGptModel(geminiModel) ? " (zapas dla GPT — zalecany)" : " (opcjonalne)"}
+                    Klucz API Claude (Anthropic) (opcjonalne)
                   </label>
                   <input type="password" placeholder="sk-ant-..."
                     value={claudeKey} onChange={e => setClaudeKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Trzeci w kolejce: ApiDuck → CheapDev → klucz Anthropic → Freemodel (za GPT — Haiku).
+                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Modele i miejsce w kolejce — tabelka „Modele u dostawców”.
                   </div>
                 </div>
               )}
@@ -6472,7 +6493,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <input type="password" placeholder="sk-myapi_..."
                     value={freemodelKey} onChange={e => setFreemodelKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Ostatni w kolejce (v6.29): ApiDuck → CheapDev → klucz Anthropic → Freemodel — używany dopiero, gdy zawiedzie też klucz Anthropic (Haiku Freemodel odrzuca). Uwaga: Freemodel ignoruje poziom myślenia GPT — Terra myśli tam długo (1–7 min) i drogo.
+                    Haiku Freemodel odrzuca. Uwaga: Freemodel ignoruje poziom myślenia GPT — Terra myśli tam długo (1–7 min) i drogo.
                   </div>
                 </div>
               )}
@@ -6480,12 +6501,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {provider !== "groq" && (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ fontSize: 11, color: "#475569", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                    Klucz ApiDuck (apiduck.servepics.com){isGptModel(geminiModel) && !String(freemodelKey || "").trim() && !String(cheapdevKey || "").trim() ? " *" : " (opcjonalne)"}
+                    Klucz ApiDuck (apiduck.servepics.com) (opcjonalne)
                   </label>
                   <input type="password" placeholder="klucz z panelu ApiDuck"
                     value={apiduckKey} onChange={e => setApiduckKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Pierwszy w kolejce: ApiDuck → CheapDev → klucz Anthropic → Freemodel. Analiza GPT-6.1 Terra idzie przez ApiDuck jako Terra, weryfikacja okazji — jako Sonnet; przy Haiku jako modelu analizy ApiDuck liczy DeepSeekiem V4.1 Flash. Gdy ApiDuck nie odpowie albo skończy się saldo, zapytanie automatycznie idzie dalej w kolejce. Saldo i log zapytań: apiduck.servepics.com.
+                    Czeka na odpowiedź do 290 s (kolejkuje zapytania). Gdy nie odpowie albo skończy się saldo, zapytanie idzie do następnego dostawcy. Saldo i log zapytań: apiduck.servepics.com.
                   </div>
                 </div>
               )}
@@ -6498,7 +6519,48 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <input type="password" placeholder="cd-..."
                     value={cheapdevKey} onChange={e => setCheapdevKey(e.target.value)} />
                   <div style={{ fontSize: 11, color: "#334155", marginTop: 5 }}>
-                    Drugi w kolejce (v6.29): ApiDuck → CheapDev → klucz Anthropic → Freemodel. Te same modele co ApiDuck: analiza GPT-6.1 Terra, weryfikacja Sonnetem, przy Haiku jako modelu analizy — Haiku. Także dla ofert odłożonych po błędzie ApiDucka. Klucz: cheapdev.ru/cabinet → „Ключи”.
+                    Te same modele co ApiDuck; przyjmuje najwyżej 8 zdjęć (wysyłamy 7 pierwszych i ostatnie). Klucz: cheapdev.ru/cabinet → „Ключи”.
+                  </div>
+                </div>
+              )}
+
+              {provider !== "groq" && (
+                <div data-testid="relay-table" style={{ marginBottom: 16, border: "1px solid #1e293b", borderRadius: 12, padding: 14, background: "#0a1222" }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#cbd5e1", marginBottom: 4 }}>🔀 Modele u dostawców</div>
+                  <div style={{ fontSize: 11, color: "#475569", marginBottom: 10 }}>
+                    Zapytanie idzie do pierwszego dostawcy z kluczem i wybranym modelem; przy błędzie — do następnego. Kolejność zmieniasz strzałkami.
+                    {geminiModelSel !== RELAY_SEL && strongModelSel !== RELAY_SEL ? " (Teraz nieużywane — w polach „Model” wybrano Gemini.)" : ""}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "auto 1fr 1fr 1fr", gap: "6px 8px", alignItems: "center", fontSize: 12 }}>
+                    <div /><div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>Dostawca</div>
+                    <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>Analiza i czat</div>
+                    <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>Weryfikacja okazji</div>
+                    {relayOrder.map((p, idx) => {
+                      const hasKey = !!relayKeyOf(p);
+                      const move = (d) => setRelayOrder(o => { const n = [...o]; const t = idx + d; if (t < 0 || t >= n.length) return o; [n[idx], n[t]] = [n[t], n[idx]]; return n; });
+                      const pickModel = (role) => (
+                        <select aria-label={`${RELAY_INFO[p].label} — ${role === "ver" ? "weryfikacja" : "analiza"}`} value={relayModels[p]?.[role] || ""}
+                          onChange={e => { const v = e.target.value; setRelayModels(m => ({ ...m, [p]: { ...m[p], [role]: v } })); }}
+                          style={{ fontSize: 12, padding: "6px 8px", opacity: hasKey ? 1 : 0.55 }}>
+                          <option value="">— nie używaj —</option>
+                          {RELAY_INFO[p].models.map(m => <option key={m} value={m}>{RELAY_MODEL_LABELS[m] || m}</option>)}
+                        </select>
+                      );
+                      return (
+                        <React.Fragment key={p}>
+                          <div style={{ display: "flex", gap: 2 }}>
+                            <button aria-label={`${RELAY_INFO[p].label} wyżej`} disabled={idx === 0} onClick={() => move(-1)} style={{ padding: "2px 7px", fontSize: 11, borderRadius: 6, border: "1px solid #1e293b", background: "#0f172a", color: idx === 0 ? "#1e293b" : "#94a3b8" }}>↑</button>
+                            <button aria-label={`${RELAY_INFO[p].label} niżej`} disabled={idx === relayOrder.length - 1} onClick={() => move(1)} style={{ padding: "2px 7px", fontSize: 11, borderRadius: 6, border: "1px solid #1e293b", background: "#0f172a", color: idx === relayOrder.length - 1 ? "#1e293b" : "#94a3b8" }}>↓</button>
+                          </div>
+                          <div>
+                            <span style={{ fontWeight: 600, color: hasKey ? "#e2e8f0" : "#475569" }}>{idx + 1}. {RELAY_INFO[p].label}</span>
+                            <span style={{ fontSize: 10, marginLeft: 6, color: hasKey ? "#22c55e" : "#64748b" }}>{hasKey ? "klucz ✓" : "bez klucza — pomijany"}</span>
+                          </div>
+                          {pickModel("an")}
+                          {pickModel("ver")}
+                        </React.Fragment>
+                      );
+                    })}
                   </div>
                 </div>
               )}

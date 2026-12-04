@@ -68,22 +68,23 @@ await test("GPT: ApiDuck i Freemodel nie działają → Haiku przez klucz Anthro
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
     assert.deepEqual(a.slice(0, 3).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra", "anthropic:claude-haiku-5-5"]);
     assert.equal(a[2].apiKey, "sk-ant-test"); assert.equal(a[2].generationConfig.claudeEffort, "medium");
-    await app.waitLog(/CheapDev nie odpowiedział \(CheapDev HTTP 503.*ponawiam przez claude-haiku-5-5 \(klucz Anthropic\)/);
+    await app.waitLog(/CheapDev nie odpowiedział \(CheapDev HTTP 503.*ponawiam claude-haiku-5-5 przez klucz Anthropic/);
     await app.waitLog(/💲 claude-haiku-5-5 \[analiza\]/);
   });
 });
 
-await test("Haiku jako model analizy: najpierw DeepSeek przez ApiDuck (bez Freemodel), przy błędzie Haiku przez CheapDev, potem Anthropic", async () => {
+await test("v6.32: Haiku jako model analizy (stare ustawienia) — Haiku przez ApiDuck (bez DeepSeeka), przy błędzie Haiku przez CheapDev", async () => {
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: ok } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b));
-    assert.ok(a.every(b => hop(b) === `apiduck:${DS}`), `analiza: ${a.map(hop).join(", ")}`);
-    await app.waitLog(/💲 deepseek-v4\.1-flash przez ApiDuck \[analiza\]/);
+    assert.ok(a.every(b => hop(b) === "apiduck:claude-haiku-5-5"), `analiza: ${a.map(hop).join(", ")}`);
+    assert.ok(!genReqs(app.st).some(b => b.model === DS), "bez DeepSeeka");
+    await app.waitLog(/💲 claude-haiku-5-5 przez ApiDuck \[analiza\]/);
   });
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 2).map(hop), [`apiduck:${DS}`, "cheapdev:claude-haiku-5-5"]);
+    assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:claude-haiku-5-5", "cheapdev:claude-haiku-5-5"]);
     await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam claude-haiku-5-5 przez CheapDev/);
   });
 });
@@ -98,8 +99,10 @@ await test("Bez kluczy ApiDuck i CheapDev — Haiku i Sonnet przez klucz Anthrop
   });
 });
 
-await test("Start: sam ApiDuck nie wystarcza dla Haiku (wymaga klucza Anthropic albo CheapDev); GPT bez ApiDuck, CheapDev i Freemodel się nie uruchomi", async () => {
-  for (const cfg of [{ ...CFG, claudeKey: "", freemodelKey: "", cheapdevKey: "" }, { ...GPT, freemodelKey: "", apiduckKey: "", cheapdevKey: "" }]) {
+await test("v6.32: start zablokowany bez dostawcy z kluczem i modelem (brak kluczy albo same „nie używaj”)", async () => {
+  const none = { an: "", ver: "" };
+  for (const cfg of [{ ...CFG, claudeKey: "", freemodelKey: "", cheapdevKey: "", apiduckKey: "" },
+    { ...GPT, relayModels: { apiduck: none, cheapdev: none, anthropic: none, freemodel: none } }]) {
     const app = await openApp({ cfg, world: { search: () => [], ai: () => ({}) } });
     try {
       await app.start();
@@ -125,7 +128,7 @@ await test("Start: GPT działa z samym kluczem ApiDuck (bez Freemodel i Anthropi
 
 await test("GPT bez klucza Anthropic: ApiDuck, CheapDev i Freemodel nie działają → błąd z nazwą Freemodel (ostatni w kolejce)", async () => {
   await twoPhase({ cfg: { ...GPT, claudeKey: "" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : ERR(isFm(b) ? "Freemodel" : isCd(b) ? "CheapDev" : "ApiDuck") } }, async (app) => {
-    await app.waitLog(/Freemodel: Freemodel HTTP 402.*brak klucza Anthropic na zapas — Haiku/, 20000);
+    await app.waitLog(/Freemodel: Freemodel HTTP 402/, 20000);
   });
 });
 
@@ -149,7 +152,7 @@ await test("Ustawienia: pole klucza ApiDuck zapisuje się w ddf_cfg, Status poka
     await inp.press("Enter");
     await app.waitUntil(async () => (await app.page.evaluate(() => JSON.parse(localStorage.getItem("ddf_cfg") || "{}").apiduckKey)) === "duck_nowy", 8000, "zapis klucza");
     await app.page.getByRole("button", { name: "🔍 Skaner" }).click();
-    await app.page.getByText("klucz wpisany (analiza: DeepSeek)").waitFor({ timeout: 8000 });
+    await app.page.getByText("analiza: Haiku 5.5 · weryfikacja: Sonnet 5.5").first().waitFor({ timeout: 8000 });
   } finally { await app.close(); }
 });
 

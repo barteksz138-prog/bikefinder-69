@@ -53,13 +53,12 @@ await test("Sonnet jako model analizy: ApiDuck 402 → CheapDev → Anthropic", 
   });
 });
 
-await test("Ustawienia: Sonnet 5.5 do wyboru jako model analizy, zapis w ddf_cfg", async () => {
+await test("Ustawienia: Sonnet 5.5 do wyboru jako model analizy u dostawcy, zapis w ddf_cfg", async () => {
   const app = await openApp({ cfg: CFG, world: { search: () => [], ai: () => ({}) } });
   try {
     await app.page.getByRole("button", { name: "⚙️ Ustawienia" }).click();
-    const sel = app.page.locator("select").filter({ has: app.page.locator('option[value="gpt-6.1-terra"]') }).first();
-    await sel.selectOption("claude-sonnet-5-5");
-    await app.waitUntil(async () => (await app.page.evaluate(() => JSON.parse(localStorage.getItem("ddf_cfg") || "{}").geminiModel)) === "claude-sonnet-5-5", 8000, "zapis modelu");
+    await app.page.getByLabel("ApiDuck — analiza").selectOption("claude-sonnet-5-5");
+    await app.waitUntil(async () => (await app.page.evaluate(() => JSON.parse(localStorage.getItem("ddf_cfg") || "{}").relayModels?.apiduck?.an)) === "claude-sonnet-5-5", 8000, "zapis modelu");
   } finally { await app.close(); }
 });
 
