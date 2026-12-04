@@ -93,8 +93,8 @@ await test("CheapDev jako jedyna droga (bez ApiDuck i Anthropic) — przerwa go 
   });
 });
 
-await test("DeepSeek przez ApiDuck (Haiku jako model analizy): brak odpowiedzi w czasie → od razu Haiku przez CheapDev", async () => {
-  await twoPhase({ cfg: CFG, testCfg: { apiduckTimeoutMs: 800 },
+await test("Haiku przez ApiDuck: brak odpowiedzi w czasie → od razu Haiku przez CheapDev", async () => {
+  await twoPhase({ cfg: CFG, testCfg: { apiduckRelayTimeoutMs: 800 },
     world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? { __delay: 2500, __json: ok() } : ok() } }, async (app) => {
     await app.waitLog(/⏳ ApiDuck: brak odpowiedzi w 1 s — zapytanie czeka w kolejce ApiDuck — ponawiam claude-haiku-5-5 przez CheapDev/, 30000);
     await app.waitUntil(() => genReqs(app.st).some(b => ofB(b) && hop(b) === "cheapdev:claude-haiku-5-5"), 10000, "Haiku przez CheapDev");

@@ -48,8 +48,8 @@ await test("v6.29: GPT z kluczami Anthropic i Freemodel → najpierw Haiku (Anth
   });
 });
 
-await test("GPT bez klucza Freemodel — start zablokowany", async () => {
-  const app = await openApp({ cfg: { ...CFG, freemodelKey: "" }, world: { search: () => [], ai: () => ({}) } });
+await test("GPT bez kluczy dostawców — start zablokowany", async () => {
+  const app = await openApp({ cfg: { ...CFG, freemodelKey: "", claudeKey: "" }, world: { search: () => [], ai: () => ({}) } });
   try {
     await app.start();
     await app.page.locator('input[placeholder="sk-myapi_..."]').waitFor({ timeout: 8000 });
