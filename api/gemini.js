@@ -4,7 +4,9 @@
 // a proxy nie da się użyć do pobierania czegokolwiek innego: tylko adresy zdjęć ogłoszeń Kleinanzeigen,
 // najwyżej 6 zdjęć po maks. 5 MB, z limitem czasu. Zdjęcie, którego nie da się pobrać, jest pomijane.
 const IMG_URL_RE = /^https:\/\/img\.kleinanzeigen\.de\/api\/v1\/prod-ads\/images\/[0-9a-f]{2}\/[0-9a-f-]{36}\?rule=\$_\d{1,3}\.(JPG|AUTO)$/i;
-const MAX_IMAGES = 20;           // 4 przy zwykłej analizie; "niepewne" i weryfikacja okazji — wszystkie zdjęcia (do 20)
+const MAX_IMAGES = 20;
+// v6.31: CheapDev przyjmuje najwyżej 8 zdjęć w zapytaniu — bierzemy 7 pierwszych i ostatnie
+const CHEAPDEV_MAX_IMAGES = 8;           // 4 przy zwykłej analizie; "niepewne" i weryfikacja okazji — wszystkie zdjęcia (do 20)
 const IMAGE_CONCURRENCY = 4;     // pobieramy po 4 naraz, nie wszystkie jednocześnie — łagodniej dla serwera zdjęć Kleinanzeigen
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 8000;
@@ -68,11 +70,13 @@ const fetchImagePartNow = async (url) => {
 
 // Zdjęcia idą PRZED tekstem w ostatniej wiadomości (zalecenie Google dla zapytań z obrazami).
 // maxPerImage — limit pojedynczego zdjęcia u danego dostawcy (Claude: 5 MB po zakodowaniu)
-const attachImages = async (messages, imageUrls, maxPerImage = Infinity) => {
+const attachImages = async (messages, imageUrls, maxPerImage = Infinity, maxCount = MAX_IMAGES) => {
   if (!Array.isArray(imageUrls) || imageUrls.length === 0 || !Array.isArray(messages) || messages.length === 0) {
     return { contents: messages, attached: 0 };
   }
-  const urls = [...new Set(imageUrls)].filter(u => typeof u === "string" && IMG_URL_RE.test(u)).slice(0, MAX_IMAGES);
+  let urls = [...new Set(imageUrls)].filter(u => typeof u === "string" && IMG_URL_RE.test(u)).slice(0, MAX_IMAGES);
+  // limit liczby zdjęć u pośrednika: pierwsze (maxCount − 1) + ostatnie (ostatnie zdjęcie bywa tabliczką / detalem)
+  if (urls.length > maxCount) urls = [...urls.slice(0, maxCount - 1), urls[urls.length - 1]];
   // Google przyjmuje do ok. 20 MB danych w jednym zapytaniu — trzymamy zdjęcia łącznie poniżej 16 MB (base64)
   let total = 0;
   const fetched = [];
@@ -425,7 +429,7 @@ export default async function handler(req, res) {
       // freemodel-gpt (v6.21): GPT; apiduck-openai (v6.24): GPT i DeepSeek — format OpenAI
       if (!OPENAI_RELAYS[provider].models.test(model)) return res.status(400).json({ error: { message: `Niepoprawny model dla ${OPENAI_RELAYS[provider].label}` } });
       const wantsImages = Array.isArray(imageUrls) && imageUrls.length > 0;
-      const { contents, attached } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64) : { contents: messages, attached: 0 };
+      const { contents, attached } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64, provider === "cheapdev-openai" ? CHEAPDEV_MAX_IMAGES : MAX_IMAGES) : { contents: messages, attached: 0 };
       const { status, body: out } = await callOpenAiRelay({ relay: provider, model, apiKey, contents, generationConfig });
       if (wantsImages && out && !out.error) out.imagesAttached = attached;
       return res.status(status).json(out);
@@ -435,7 +439,7 @@ export default async function handler(req, res) {
       if (relay != null && !Object.prototype.hasOwnProperty.call(CLAUDE_ENDPOINTS, relay)) return res.status(400).json({ error: { message: "Nieznany pośrednik Claude" } });
       const wantsImages = Array.isArray(imageUrls) && imageUrls.length > 0;
       // Anthropic odrzuca zdjęcia powyżej 5 MB (base64) — takie pomijamy od razu, zamiast tracić całe zapytanie
-      const { contents, attached } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64) : { contents: messages, attached: 0 };
+      const { contents, attached } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64, relay === "cheapdev" ? CHEAPDEV_MAX_IMAGES : MAX_IMAGES) : { contents: messages, attached: 0 };
       const { status, body: out } = await callClaude({ model, apiKey, contents, generationConfig, relay: relay || "anthropic" });
       if (wantsImages && out && !out.error) out.imagesAttached = attached;
       return res.status(status).json(out);

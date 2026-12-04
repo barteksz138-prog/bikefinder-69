@@ -10,7 +10,8 @@ global.fetch = async (url, opts = {}) => {
     return { ok: true, headers: new Map([["content-type", "image/jpeg"], ["content-length", String(size)]]), arrayBuffer: async () => new Uint8Array(size).buffer };
   }
   lastBody = JSON.parse(opts.body);
-  if (url.includes("anthropic")) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ content: [{ type: "text", text: "{}" }], stop_reason: "end_turn", usage: {} }) };
+  if (url.includes("openai") || url.includes("chat/completions")) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: {} }) };
+  if (url.includes("anthropic") || url.includes("cheapdev") || url.includes("apiduck")) return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ content: [{ type: "text", text: "{}" }], stop_reason: "end_turn", usage: {} }) };
   return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }) };
 };
 const mkRes = () => { const r = {}; r.setHeader = () => {}; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; r.end = () => r; return r; };
@@ -37,4 +38,22 @@ assert.equal(__imageCacheStats.hits, 4);
 __clearImageCache(); imgFetches = 0;
 await Promise.all([call([1, 2]), call([1, 2])]);
 assert.equal(imgFetches, 2, "równoczesne zapytania o te same zdjęcia — jedno pobranie każdego");
+// v6.31: CheapDev — najwyżej 8 zdjęć: 7 pierwszych + ostatnie (format Anthropic i OpenAI); inni pośrednicy bez zmian
+__clearImageCache();
+sizes = { 0: 100, 1: 100, 2: 100, 3: 100, 4: 100, 5: 100, 6: 100, 7: 100, 8: 100, 9: 100 };
+const ten = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(U);
+const imgUrlsSent = () => JSON.stringify(lastBody);
+for (const body of [
+  { provider: "anthropic", relay: "cheapdev", model: "claude-sonnet-5-5" },
+  { provider: "cheapdev-openai", model: "gpt-6.1-terra" },
+]) {
+  res = mkRes(); imgFetches = 0; __clearImageCache();
+  await handler({ method: "POST", body: { ...body, apiKey: "cd-k", imageUrls: ten, messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
+  assert.equal(res.body.imagesAttached, 8, `${body.provider}: 8 zdjęć`);
+  assert.equal(imgFetches, 8, "pobrane tylko wybrane zdjęcia");
+  assert.ok(imgUrlsSent().length > 0);
+}
+res = mkRes(); __clearImageCache();
+await handler({ method: "POST", body: { provider: "anthropic", relay: "apiduck", model: "claude-sonnet-5-5", apiKey: "k", imageUrls: ten, messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
+assert.equal(res.body.imagesAttached, 10, `ApiDuck: bez limitu 8 (${JSON.stringify(res.body).slice(0,300)})`);
 console.log("IMAGE LIMIT TESTS OK");
