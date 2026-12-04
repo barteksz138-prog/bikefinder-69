@@ -55,7 +55,7 @@ await test("Dirt rozpoznany dopiero przez AI → powtórka z wpisem bazy o dirta
     assert.ok(promptOf(r2).includes("BAZA CEN — Dartmoor"), "wpis marki zostaje");
     assert.equal(r2.imageUrls.length, 8);
     await app.waitLog(/powtarzam analizę z wpisem bazy o dirtach/);
-    await app.waitLog(/💲 gemini-2\.5-flash \[analiza \(dirt\)\]: wejście 9000 tok/);
+    await app.waitLog(/💲 claude-haiku-5-5 \[analiza \(dirt\)\]: wejście 9000 tok/);
     await app.waitLog(/Cykl #2 zakończony/);
     const sp = JSON.parse(await app.ls("ddf_ai_spend"));
     assert.ok(sp.byStage.analiza.calls >= 1 && sp.byStage["analiza (dirt)"].calls === 1, "koszt wg etapów");

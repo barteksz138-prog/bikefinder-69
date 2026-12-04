@@ -68,26 +68,13 @@ res = mkRes();
 await handler({ method: "POST", body: { provider: "anthropic", model: "../evil", apiKey: "k", messages: [] } }, res);
 assert.equal(res.code, 400);
 
-// 5. Gemini branch strips cacheControl
-calls.length = 0;
-nextResp = okResp({ candidates: [{ content: { parts: [{ text: "{}" }] } }] });
-res = mkRes();
-await handler({ method: "POST", body: { provider: "gemini", model: "gemini-2.5-flash", apiKey: "k", messages: [{ role: "user", parts: [{ text: "S", cacheControl: true }, { text: "D" }] }] } }, res);
-const gb = JSON.parse(calls[0].opts.body);
-assert.deepEqual(gb.contents[0].parts, [{ text: "S" }, { text: "D" }]);
-calls.length = 0;
-res = mkRes();
-await handler({ method: "POST", body: { provider: "gemini", model: "gemini-2.5-flash", apiKey: "k", imageUrls: [IMG], messages: [{ role: "user", parts: [{ text: "S", cacheControl: true }, { text: "D" }] }] } }, res);
-const gb2 = JSON.parse(calls.find(c => c.url.includes("generativelanguage")).opts.body);
-// v6.11: klucz Gemini w nagłówku, nie w adresie
-{ const gc = calls.find(c => c.url.includes("generativelanguage")); assert.ok(!gc.url.includes("key="), "klucz nie w URL"); assert.equal(gc.opts.headers["x-goog-api-key"], "k"); }
-assert.equal(gb2.contents[0].parts[0].text, "S"); assert.ok(gb2.contents[0].parts[1].inlineData); assert.equal(gb2.contents[0].parts[2].text, "D");
-assert.ok(!("cacheControl" in gb2.contents[0].parts[0]));
-// bez znacznika cache — zdjęcia na początku (jak wcześniej)
+// 5. v6.34: bezpośrednie Gemini usunięte — zapytanie odrzucone bez wywołania Google
 calls.length = 0; res = mkRes();
-await handler({ method: "POST", body: { provider: "gemini", model: "gemini-2.5-flash", apiKey: "k", imageUrls: [IMG], messages: [{ role: "user", parts: [{ text: "ALL" }] }] } }, res);
-const gb3 = JSON.parse(calls.find(c => c.url.includes("generativelanguage")).opts.body);
-assert.ok(gb3.contents[0].parts[0].inlineData); assert.equal(gb3.contents[0].parts[1].text, "ALL");
+await handler({ method: "POST", body: { provider: "gemini", model: "gemini-2.5-flash", apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
+assert.equal(res.code, 400); assert.equal(calls.length, 0);
+res = mkRes();
+await handler({ method: "POST", body: { action: "createCache", provider: "gemini", model: "gemini-2.5-flash", apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
+assert.equal(res.code, 400); assert.equal(calls.length, 0, "createCache też odrzucone");
 
 // 6. v6.20: pośrednik Freemodel — ten sam format Anthropic, adres claude-n-codex.com:8443; nieznany pośrednik odrzucony
 calls.length = 0;
@@ -126,7 +113,7 @@ assert.ok(g7, "zapytanie do Freemodel /v1/chat/completions");
 assert.equal(g7.opts.headers["Authorization"], "Bearer sk-myapi_g");
 const gb7 = JSON.parse(g7.opts.body);
 assert.equal(gb7.model, "gpt-6.1-terra"); assert.equal(gb7.reasoning_effort, "medium"); assert.equal(gb7.max_completion_tokens, 16000);
-assert.deepEqual(gb7.response_format, { type: "json_object" }); assert.ok(!("temperature" in gb));
+assert.deepEqual(gb7.response_format, { type: "json_object" }); assert.ok(!("temperature" in gb7));
 const gc7 = gb7.messages[0].content;
 assert.deepEqual(gc7[0], { type: "text", text: "STATIC" });
 assert.equal(gc7[1].type, "image_url"); assert.equal(gc7[1].image_url.url, "data:image/jpeg;base64," + Buffer.from([1,2,3,4]).toString("base64"));

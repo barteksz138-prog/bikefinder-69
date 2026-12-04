@@ -45,6 +45,15 @@
     .scan-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
     .side-row { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid #111d33; font-size: 13px; }
     .side-row:last-child { border-bottom: none; }
+    .side-group { font-size: 10.5px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.9px; margin: 14px 0 2px; }
+    .relay-grid { display: grid; grid-template-columns: auto minmax(120px, auto) minmax(150px, 1fr) 150px 150px; gap: 8px 10px; align-items: center; font-size: 13px; }
+    .relay-h { font-size: 10px; color: #64748b; text-transform: uppercase; letter-spacing: 0.8px; }
+    .mini-btn { padding: 2px 7px; font-size: 11px; border-radius: 6px; border: 1px solid #1e293b; background: #0f172a; color: #94a3b8; }
+    .mini-btn:disabled { color: #1e293b; }
+    .hint { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+    .hint::before { content: "ⓘ "; color: #475569; }
+    .fld:hover .hint, .hint:hover { -webkit-line-clamp: unset; }
+    @media (max-width: 1100px) { .relay-grid { grid-template-columns: auto 1fr 1fr; } .relay-h { display: none; } }
     .side-row > span:last-child { margin-left: auto; text-align: right; font-weight: 600; }
     details > summary { list-style: none; }
     details > summary::-webkit-details-marker { display: none; }
@@ -996,38 +1005,7 @@ const TYPE_LABELS = {
   inny: { label: "⚫ Inny",  color: "#475569" },
 };
 
-const PROVIDERS = {
-  gemini: {
-    label: "Gemini / Claude",
-    models: [
-      { id: "gemini-2.5-flash",      label: "Gemini 2.5 Flash (zalecany)" },
-      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (najtańszy, domyślnie bez myślenia)" },
-      { id: "gemini-flash-latest",   label: "Gemini 3.5 Flash (najnowszy, droższy)" },
-      { id: "gemini-2.5-pro",        label: "Gemini 2.5 Pro" },
-      { label: "Claude / GPT — modele ustawione u dostawców (tabelka „Modele u dostawców”)", id: "relays" },
-    ],
-    keyPlaceholder: "AIza...",
-    keyHint: "aistudio.google.com/apikey",
-  },
-  groq: {
-    label: "Groq",
-    models: [
-      { id: "openai/gpt-oss-120b",      label: "GPT-OSS 120B (zalecany — tani, z rozumowaniem)" },
-      { id: "openai/gpt-oss-20b",       label: "GPT-OSS 20B (tańszy, szybszy)" },
-    ],
-    keyPlaceholder: "gsk_...",
-    keyHint: "console.groq.com/keys",
-  },
-};
-
-// Groq wyłączył modele Llama 16.08.2026 (zapytania zwracają "model does not exist").
-// Zapisane w ustawieniach stare ID zamieniamy na oficjalne zamienniki Groqa — inaczej dropdown
-// POKAZYWAŁBY nowy model, a aplikacja dalej po cichu wysyłałaby martwy.
-const DEAD_GROQ_MODELS = {
-  "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
-  "llama-3.1-8b-instant":    "openai/gpt-oss-20b",
-  "mixtral-8x7b-32768":      "openai/gpt-oss-120b",
-};
+// v6.34: Gemini i Groq jako główny model usunięte (decyzja właściciela 4.12.2026) — modele Claude / GPT ustawia się w tabelce dostawców.
 
 // Kurs do przeliczania cen sprzedaży w PL (zł) na euro w prompcie Gemini. Wystarczy przybliżony —
 // zaktualizuj, jeśli kurs mocno się zmieni (zmiana tej liczby = nowy cache promptu, to normalne).
@@ -1062,7 +1040,6 @@ const isClaudeModel = (m) => /^claude-/i.test(m || "");
 // v6.21: modele GPT przez pośrednika Freemodel (format OpenAI); zapas przy błędzie Freemodel — Haiku przez klucz Anthropic
 // v6.24: GPT także przez ApiDuck (kolejka Freemodel → ApiDuck → Haiku przez Anthropic)
 const isGptModel = (m) => /^gpt-/i.test(m || "");
-const isGeminiModel = (m) => /^gemini-/i.test(m || "");
 // v6.32 (decyzja właściciela 4.12.2026): model analizy i weryfikacji wybierany OSOBNO u każdego dostawcy
 // (ApiDuck, CheapDev, klucz Anthropic, Freemodel), kolejność dostawców ustawiana w Ustawieniach. DeepSeek usunięty z wyboru.
 // "relays" w polu modelu = Claude / GPT według tabelki; faktyczny model to model pierwszego dostępnego dostawcy.
@@ -1098,16 +1075,7 @@ const initRelayOrder = (cfg) => {
   const o = Array.isArray(cfg.relayOrder) ? cfg.relayOrder.filter(p => RELAY_IDS.includes(p)) : [];
   return [...new Set([...o, ...RELAY_IDS])];
 };
-const aiName = (m) => isClaudeModel(m) ? "Claude" : isGptModel(m) ? "GPT" : "Gemini";
-
-// Mocniejszy model do decyzji, w których błąd kosztuje najwięcej: weryfikacja okazji i trudne przypadki.
-// Domyślnie Gemini 2.5 Pro (jak dotąd); w Ustawieniach można wybrać tańszy model.
-const STRONG_GEMINI_MODEL = "gemini-2.5-pro";
-const STRONG_MODELS = [
-  { label: "Claude / GPT — modele ustawione u dostawców (tabelka „Modele u dostawców”)", id: "relays" },
-  { id: "gemini-2.5-pro",    label: "Gemini 2.5 Pro" },
-  { id: "gemini-2.5-flash",  label: "Gemini 2.5 Flash (z myśleniem)" },
-];
+const aiName = (m) => isGptModel(m) ? "GPT" : "Claude";
 
 // ── Kolejka ofert i powiadomień (v5.6) ────────────────────────────────────────────────
 // Oferta jest "załatwiona" dopiero po analizie albo po trwałym odrzuceniu z konkretnym powodem,
@@ -1724,7 +1692,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.33 (2026-12-04)";
+const APP_VERSION = "v6.34 (2026-12-04)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1857,17 +1825,6 @@ function App() {
   const [cfg] = useState(() => {
     try { return JSON.parse(localStorage.getItem("ddf_cfg") || "{}"); } catch { return {}; }
   });
-  const [geminiKey,      setGeminiKey]      = useState(cfg.geminiKey || "");
-  const [provider,       setProvider]       = useState(cfg.provider || "groq");
-  const [geminiModelSel, setGeminiModelSel] = useState(() => {
-    // Migracja: martwe ID → zamiennik; model spoza listy providera → pierwszy z listy
-    // (dropdown i tak pokazałby pierwszą opcję — stan musi się z tym zgadzać).
-    const p = PROVIDERS[cfg.provider || "groq"] || PROVIDERS.groq;
-    let m = cfg.geminiModel || p.models[0].id;
-    m = DEAD_GROQ_MODELS[m] || m;
-    if (isRelayModel(m)) m = RELAY_SEL; // v6.32: Claude / GPT — według tabelki dostawców
-    return p.models.some(x => x.id === m) ? m : p.models[0].id;
-  });
   // Klucz Claude (Anthropic) — potrzebny, gdy model analizy albo model weryfikacji to Claude.
   const [claudeKey,      setClaudeKey]      = useState(cfg.claudeKey || "");
   // v6.20: klucz pośrednika Freemodel (claude-n-codex.com) — przez niego idą modele Claude oprócz Haiku (np. Sonnet do weryfikacji); od v6.26 drugi w kolejce, za ApiDuck (patrz aiRoutes)
@@ -1876,9 +1833,6 @@ function App() {
   const [apiduckKey,     setApiduckKey]     = useState(cfg.apiduckKey || "");
   // v6.29: klucz pośrednika CheapDev (cheapdev.ru, klucz cd-…) — drugi w kolejce: ApiDuck → CheapDev → Anthropic → Freemodel
   const [cheapdevKey,    setCheapdevKey]    = useState(cfg.cheapdevKey || "");
-  // Model do trudnych przypadków i weryfikacji okazji (dawniej na sztywno Gemini 2.5 Pro).
-  const [strongModelSel, setStrongModelSel] = useState(() =>
-    isRelayModel(cfg.strongModel) ? RELAY_SEL : STRONG_MODELS.some(m => m.id === cfg.strongModel) ? cfg.strongModel : STRONG_GEMINI_MODEL);
   // v6.32: model analizy / weryfikacji u każdego dostawcy i kolejność dostawców
   const [relayModels, setRelayModels] = useState(() => initRelayModels(cfg));
   const [relayOrder, setRelayOrder] = useState(() => initRelayOrder(cfg));
@@ -1886,9 +1840,9 @@ function App() {
   // Dostawcy po kolei, którzy mają klucz i wybrany model dla roli ("an" — analiza i czat, "ver" — weryfikacja okazji)
   const relayChain = (role) => relayOrder.filter(p => relayModels[p]?.[role] && relayKeyOf(p)).map(p => ({ p, model: relayModels[p][role] }));
   const firstRelayModel = (role) => relayChain(role)[0]?.model || relayOrder.map(p => relayModels[p]?.[role]).find(Boolean) || "claude-haiku-5-5";
-  const geminiModel = provider !== "groq" && geminiModelSel === RELAY_SEL ? firstRelayModel("an") : geminiModelSel;
-  const strongModel = strongModelSel === RELAY_SEL ? firstRelayModel("ver") : strongModelSel;
-  const [geminiChatName, setGeminiChatName] = useState(cfg.geminiChatName || "");
+  // v6.34: model analizy / weryfikacji = model pierwszego dostępnego dostawcy z tabelki (nazwy zmiennych historyczne)
+  const geminiModel = firstRelayModel("an");
+  const strongModel = firstRelayModel("ver");
   const [minProfit] = useState(cfg.minProfit || 20); // v6: już tylko wartość startowa progów (stare ustawienia)
   const [profitTiers, setProfitTiers] = useState(() => {
     const t = Array.isArray(cfg.profitTiers) && cfg.profitTiers.length === PROFIT_TIERS.length && cfg.profitTiers.every(x => Number.isFinite(x) && x > 0) ? cfg.profitTiers : null;
@@ -2064,13 +2018,6 @@ function App() {
   //  - każdego modelu Gemini (cache jest przypisany do konkretnego modelu, nie da się dzielić),
   //  - wariantu typeSection (typ już zaufany z Groqa vs. Gemini musi sam rozpoznać typ),
   //  - treści cennika/bazy wiedzy (gdy zmienisz cennik w Ustawieniach, hash się zmieni i zrobimy nowy cache).
-  // cacheMapRef: { [key]: { name, expiresAt } }
-  // cacheFailCooldownRef: { [key]: timestampMs } — jeśli tworzenie cache zawiedzie (np. prompt za
-  // krótki wg progu Google — dokumentacja jest w tej kwestii niespójna, 2048 vs 32768 tokenów),
-  // NIE próbujemy ponownie przy każdym kolejnym ogłoszeniu — czekamy chwilę i po prostu wysyłamy
-  // pełny prompt bez cache (dokładnie tak jak działało to wcześniej, zero regresji).
-  const cacheMapRef = useRef({});
-  const cacheFailCooldownRef = useRef({});
   const logsEndRef  = useRef(null);
 
   const priceDiagLoggedRef = useRef(false); // szczegółowa diagnostyka parsera cen — tylko raz na sesję
@@ -2296,7 +2243,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: strongModelSel, geminiModel: geminiModelSel, relayModels, relayOrder, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2306,7 +2253,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [geminiKey, claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModelSel, geminiModelSel, relayModels, relayOrder, geminiChatName, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, provider, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -2353,20 +2300,16 @@ function App() {
   // v6.32: Claude / GPT — dostawcy z tabelki „Modele u dostawców” po kolei, każdy ze swoim modelem dla roli
   // (role: "an" — analiza, trudne przypadki i czat; "ver" — weryfikacja okazji)
   const aiRoutes = (model, role = "an") => {
-    if (provider === "groq") return geminiKey ? [{ via: "", body: { provider: "groq", apiKey: geminiKey } }] : [];
-    if (isRelayModel(model)) return relayChain(role).map(({ p, model: m }) => {
+    return relayChain(role).map(({ p, model: m }) => {
       const apiKey = relayKeyOf(p);
       const body = p === "anthropic" ? { provider: "anthropic", apiKey }
         : isGptModel(m) ? { provider: p === "freemodel" ? "freemodel-gpt" : `${p}-openai`, apiKey }
         : { provider: "anthropic", relay: p, apiKey };
       return { via: p === "anthropic" ? "" : RELAY_INFO[p].label, model: m, body };
     });
-    return geminiKey ? [{ via: "", body: { provider: "gemini", apiKey: geminiKey } }] : [];
   };
   const hasAiRoute = (model, role = "an") => aiRoutes(model, role).length > 0;
-  const noAiRouteMsg = (model, role = "an") => provider === "groq" ? "Brak klucza API Groq — wpisz go w Ustawieniach"
-    : isRelayModel(model) ? `Żaden dostawca (ApiDuck / CheapDev / Anthropic / Freemodel) nie ma wpisanego klucza i wybranego modelu ${role === "ver" ? "weryfikacji" : "analizy"} — Ustawienia → Modele u dostawców`
-    : "Brak klucza API Gemini — wpisz go w Ustawieniach";
+  const noAiRouteMsg = (model, role = "an") => `Żaden dostawca (ApiDuck / CheapDev / Anthropic / Freemodel) nie ma wpisanego klucza i wybranego modelu ${role === "ver" ? "weryfikacji" : "analizy"} — Ustawienia → Dostawcy AI`;
   // Zapytanie po kolei przez drogi z aiRoutes. STOP (przerwanie sesji) przerywa od razu, bez zapasu.
   // Zwraca { data, usedModel, viaLabel } — usedModel różni się od model, gdy odpowiedział zapas (Haiku za GPT).
   const callAiRoutes = async (model, body, opts = {}) => {
@@ -2500,12 +2443,11 @@ function App() {
   const callGemini = async (prompt, overrides = {}, cachedContent = null, modelOverride = null, imageUrls = null, cachePrefix = null, cacheable = true, stage = "analiza", routeMode = null) => {
     touchActivity(); // v6.1: linia stanu — każdy etap analizy (pierwsza, dokładna, weryfikacja) to aktywność
     const model = modelOverride || geminiModel;
-    const isGroq = provider === "groq";
     // v6.32: weryfikacja okazji idzie modelami „weryfikacji” z tabelki dostawców, reszta — modelami analizy
     const role = modelOverride && modelOverride === strongModel && stage === "weryfikacja" ? "ver" : "an";
     if (!hasAiRoute(model, role)) throw new Error(noAiRouteMsg(model, role));
     const fullText = cachePrefix ? `${cachePrefix}\n\n${prompt}` : prompt;
-    if (!isGroq) {
+    {
       const maxOut = overrides.maxOutputTokens || 600;
       let est = estimateCallCostUsd(model, fullText.length, maxOut, Array.isArray(imageUrls) ? imageUrls.length : 0);
       // Claude: najgorszy przypadek — cała stała część promptu zapisywana do cache (zapis 1 h jest droższy od zwykłego wejścia)
@@ -2520,35 +2462,16 @@ function App() {
     // provider i klucz dokłada każdy krok kolejki (callAiRoutes)
     const proxyBody = {
       model,
-      ...(!isGroq && Array.isArray(imageUrls) && imageUrls.length > 0 ? { imageUrls } : {}),
+      ...(Array.isArray(imageUrls) && imageUrls.length > 0 ? { imageUrls } : {}),
       // Stała część (cacheControl) jako osobny blok — proxy wstawia zdjęcia ZA nią, przed danymi ogłoszenia,
       // żeby wspólny początek promptu (i cache) był taki sam dla wszystkich ogłoszeń. Dla Gemini znacznik jest usuwany.
-      messages: isGroq
-        ? [{ role: "user", content: fullText }]
-        : cachePrefix
-          ? [{ role: "user", parts: [{ text: cachePrefix, ...(cacheable ? { cacheControl: true } : {}) }, { text: prompt }] }]
-          : [{ role: "user", parts: [{ text: fullText }] }],
-      ...(cachedContent ? { cachedContent } : {}),
-      // Groq/GPT-OSS: "gałki" myślenia Gemini (pierwsza próba vs eskalacja) tłumaczymy na poziom
-      // rozumowania GPT-OSS — pierwsza próba "low", eskalacja (thinkingBudget -1 / wyższy level) "medium".
-      generationConfig: provider === "groq"
-        ? {
-            temperature: 0.3, maxOutputTokens: 600, ...overrides,
-            reasoningEffort: overrides.reasoningEffort
-              || ((overrides.thinkingBudget === -1 || ["medium", "high"].includes(overrides.thinkingLevel)) ? "medium" : "low"),
-          }
-        : { temperature: 0.3, maxOutputTokens: 600, responseMimeType: "application/json", ...overrides },
+      messages: cachePrefix
+        ? [{ role: "user", parts: [{ text: cachePrefix, ...(cacheable ? { cacheControl: true } : {}) }, { text: prompt }] }]
+        : [{ role: "user", parts: [{ text: fullText }] }],
+      generationConfig: { temperature: 0.3, maxOutputTokens: 600, responseMimeType: "application/json", ...overrides },
     };
     // v6.26: kolejka ApiDuck → Freemodel → Anthropic (GPT: zapas Haiku przez Anthropic) — patrz aiRoutes
     const { data, usedModel, viaLabel } = await callAiRoutes(model, proxyBody, { session: true, role, ...(routeMode || {}) });
-    if (provider === "groq") {
-      const choice = data?.choices?.[0];
-      const text = choice?.message?.content || "";
-      // Ucięta odpowiedź ("length") zgłaszana jak u Gemini (MAX_TOKENS) — dzięki temu działa
-      // istniejące ponawianie z większym limitem w attemptAnalysis, zamiast udawać kompletną.
-      const finishReason = choice?.finish_reason === "length" ? "MAX_TOKENS" : "STOP";
-      return { candidates: [{ content: { parts: [{ text }] }, finishReason }] };
-    }
     if (data?.usageMetadata) {
       const u = data.usageMetadata, usd = geminiCallCostUsd(usedModel, u);
       const nImg = Number(data.imagesAttached) || 0;
@@ -2561,7 +2484,7 @@ function App() {
 
   const sendChatMessage = async () => {
     if (!chatInput.trim() || chatLoading) return;
-    if (!hasAiRoute(geminiModel)) { alert(`Wpisz klucz API ${provider === "groq" ? "Groq" : aiName(geminiModel)} w Ustawieniach, żeby korzystać z chatu.`); return; }
+    if (!hasAiRoute(geminiModel)) { alert(noAiRouteMsg(geminiModel, "an")); return; }
     const userMsg = { role: "user", content: chatInput.trim(), time: new Date().toLocaleTimeString("pl-PL") };
     const newMsgs = [...chatMessages, userMsg];
     setChatMessages(newMsgs);
@@ -2591,12 +2514,10 @@ function App() {
         historyForApi[0] = { ...historyForApi[0], content: knowledgeBlock + historyForApi[0].content };
       }
 
-      const messages = provider === "groq"
-        ? historyForApi.map(m => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }))
-        : historyForApi.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
+      const messages = historyForApi.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
 
-      if (provider !== "groq") {
-        const est = estimateCallCostUsd(geminiModel, JSON.stringify(messages).length, !isGeminiModel(geminiModel) ? 16000 : 8192, 0);
+      {
+        const est = estimateCallCostUsd(geminiModel, JSON.stringify(messages).length, 16000, 0);
         if (!budgetAllows(est)) throw new Error(`Budżet AI na ten miesiąc wyczerpany (${(aiSpendRef.current.usd * USD_PLN_RATE).toFixed(2)} z ${aiBudgetPln} zł) — zwiększ go w Ustawieniach`);
       }
       // v6.24: czat tą samą kolejką co analiza (od v6.26 ApiDuck → Freemodel → Anthropic)
@@ -2605,12 +2526,8 @@ function App() {
         messages,
         generationConfig: { temperature: 0.7, maxOutputTokens: 8192 },
       });
-      if (provider === "groq") {
-        responseText = data?.choices?.[0]?.message?.content || "(brak odpowiedzi)";
-      } else {
-        responseText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "(brak odpowiedzi)";
-        if (data?.usageMetadata) addAiCostUsd(geminiCallCostUsd(usedModel, data.usageMetadata), "czat", data.usageMetadata);
-      }
+      responseText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "(brak odpowiedzi)";
+      if (data?.usageMetadata) addAiCostUsd(geminiCallCostUsd(usedModel, data.usageMetadata), "czat", data.usageMetadata);
       const aiMsg = { role: "assistant", content: responseText, time: new Date().toLocaleTimeString("pl-PL") };
       const finalMsgs = [...newMsgs, aiMsg];
       setChatMessages(finalMsgs);
@@ -3339,9 +3256,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
   // resume (v5.14) — wynik pierwszej analizy ("tak") z poprzedniego podejścia, gdy przerwała go weryfikacja (STOP / krytyczny
   // błąd) i dane ogłoszenia się nie zmieniły: od razu weryfikacja, bez płacenia drugi raz za pierwszą analizę.
   const analyzeWithGemini = async (listing, groqType, resume = null, routeMode = null) => {
-    const chatInfo = geminiChatName
-      ? `\nKontekst: ${geminiChatName}.`
-      : "";
+    const chatInfo = ""; // v6.34: pole „Kontekst” usunięte
     const road = isRoad(listing); // v6.16: szosy / gravele — własna część stała polecenia, baza KB_ROAD i reguły
 
     // ── BAZA CEN: część ogólna (zawsze ta sama → stała część promptu, cache) ──
@@ -3411,7 +3326,7 @@ ${kbChunksText(ids)}
     let dirtGuide = !road && (groqType === "dirt" || DIRT_MODEL_RE.test(listing.title || "") || KB_DIRT_RE.test(listing.title || "") || stockFork?.src === "tytul");
     const stockForkNote = stockFork ? `=== WIDELEC SERYJNY TEGO MODELU ===
 Program rozpoznał w ogłoszeniu model: ${stockFork.name} — seryjnie ${stockFork.fork}. Jeśli opis nie podaje widelca, a na zdjęciach nie da się go ustalić (albo widać tylko markę zgodną z seryjnym) — przyjmij widelec seryjny: wyceniaj w paśmie „Pike DJ / Bomber DJ” i w polu "widelec" wpisz seryjny model z "zrodlo": "seryjny". Gdy opis albo zdjęcia pokazują inny widelec — wyceniaj według niego.` : null;
-    const photoUrls = (provider !== "groq" && analyzePhotos && Array.isArray(listing.images))
+    const photoUrls = (analyzePhotos && Array.isArray(listing.images))
       ? listing.images.slice(0, dirtGuide ? MAX_PHOTOS_ALL : MAX_PHOTOS_PER_CALL) : [];
     const descForWeak = String(listing.fullDesc || listing.desc || "").replace(/\s+/g, " ").trim();
     const weakDesc = descForWeak.length < WEAK_DESC_CHARS || WEAK_DESC_RE.test(descForWeak);
@@ -3577,58 +3492,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       kbSection = next;
     };
 
-    addLog(`🤖 ${provider === "groq" ? "Groq" : aiName(geminiModel)} (etap 2): analizuję — ${listing.title}${listing.price != null ? ` za ${listing.price}€` : ""} | typ z etapu 1: ${groqType} | baza: ${kbIds.length > 0 ? kbChunkNames(kbIds) : "tylko część ogólna"}`, "info");
-
-    // ── Explicit context cache — spróbuj dostać nazwę cache dla tego modelu+wariantu staticPrefix.
-    // Zwraca null gdy: cache się nie udało utworzyć (np. za mało tokenów wg progu Google — patrz
-    // komentarz w api/gemini.js), jesteśmy w cooldownie po ostatniej nieudanej próbie, albo trwa
-    // właśnie tworzenie. W KAŻDYM z tych przypadków po prostu wysyłamy PEŁNY prompt jak dotychczas —
-    // zero regresji funkcjonalnej, cache to czysta optymalizacja kosztu.
-    const cacheKey = `${geminiModel}|${hashStr(geminiKey)}|${hashStr(staticPrefix)}`;
-    const getCachedContentName = async () => {
-      if (provider === "groq" || !isGeminiModel(geminiModel)) return null; // explicit cache tylko Gemini (Claude: znacznik cache w zapytaniu)
-      const now = Date.now();
-      const existing = cacheMapRef.current[cacheKey];
-      if (existing && existing.expiresAt > now) return existing.name;
-
-      const cooldownUntil = cacheFailCooldownRef.current[cacheKey];
-      if (cooldownUntil && cooldownUntil > now) return null;
-      const cachePr = GEMINI_PRICES[geminiModel] || GEMINI_PRICE_FALLBACK;
-      if (!budgetAllows(Math.round(staticPrefix.length / 3) * (cachePr.in + cachePr.storage) / 1e6)) return null;
-
-      try {
-        const ttlSeconds = 3300; // 55 min
-        const data = await callProxy({
-          action: "createCache",
-          provider: "gemini",
-          model: geminiModel,
-          apiKey: geminiKey,
-          messages: [{ role: "user", parts: [{ text: staticPrefix }] }],
-          ttlSeconds,
-        }, { session: true });
-        if (data?.error || !data?.name) {
-          // Najczęstsza przyczyna: staticPrefix poniżej minimalnego progu tokenów dla explicit
-          // cache (Google: dokumentacja niespójna, 2048 vs 32768 w zależności od modelu/API).
-          addLog(`ℹ️ Gemini: nie udało się utworzyć explicit cache (${data?.error?.message || "brak name w odpowiedzi"}) — wysyłam pełny prompt bez cache (10 min cooldown przed kolejną próbą)`, "info");
-          cacheFailCooldownRef.current[cacheKey] = now + 10 * 60 * 1000;
-          return null;
-        }
-        cacheMapRef.current[cacheKey] = {
-          name: data.name,
-          expiresAt: now + (ttlSeconds - 120) * 1000, // margines bezpieczeństwa 2 min przed realnym wygaśnięciem
-        };
-        // Koszt cache do licznika budżetu: zapis treści + przechowanie przez cały czas życia (liczone z góry, ostrożnie)
-        const cacheTokens = data?.usageMetadata?.totalTokenCount || Math.round(staticPrefix.length / 3.5);
-        const cachePrice = GEMINI_PRICES[geminiModel] || GEMINI_PRICE_FALLBACK;
-        addAiCostUsd(cacheTokens * (cachePrice.in + cachePrice.storage * ttlSeconds / 3600) / 1e6, "cache");
-        addLog(`💾 Gemini: utworzono explicit cache dla statycznej części promptu (${geminiModel}) — kolejne wywołania tańsze o ~90% na tej części`, "success");
-        return data.name;
-      } catch (e) {
-        addLog(`ℹ️ Gemini: błąd tworzenia cache (${e.message}) — wysyłam pełny prompt bez cache`, "info");
-        cacheFailCooldownRef.current[cacheKey] = now + 10 * 60 * 1000;
-        return null;
-      }
-    };
+    addLog(`🤖 ${aiName(geminiModel)} (etap 2): analizuję — ${listing.title}${listing.price != null ? ` za ${listing.price}€` : ""} | typ z etapu 1: ${groqType} | baza: ${kbIds.length > 0 ? kbChunkNames(kbIds) : "tylko część ogólna"}`, "info");
 
     // ── Pojedyncza próba wywołania Gemini + parsowanie odpowiedzi ─────────────────────────
     // overrides — nadpisania generationConfig (patrz callGemini) — używane do eskalacji z myśleniem.
@@ -3646,17 +3510,12 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       const modelForCall = opts.model && opts.model !== geminiModel ? opts.model : null;
       const images = Array.isArray(opts.images) && opts.images.length > 0 ? opts.images : null;
       const dyn = [dynamicSuffix, dirtGuide ? DIRT_FORK_GUIDE : null, dirtGuide ? stockForkNote : null, stageYearRule(opts), opts.extra, images ? photoNote(images.length) : null].filter(Boolean).join("\n\n");
-      // Sprawdź RAZ przed pętlą retry czy mamy działający cache — nie warto próbować go tworzyć
-      // ponownie przy każdej z 3 prób w razie błędu przejściowego (patrz cooldown w getCachedContentName).
-      let cachedContentName = modelForCall ? null : await getCachedContentName();
       let photoLogged = false; // log o zdjęciach raz na analizę (przy pierwszej odpowiedzi bez błędu)
       let badJsonRetried = false; // v6.3: jedna natychmiastowa powtórka przy zepsutej składni JSON
       for (let attempt = 1; attempt <= 3; attempt++) {
         if (!runningRef.current) return { _aborted: true }; // STOP — oferta zostaje w kolejce
         try {
-          const data = cachedContentName
-            ? await callGemini(dyn, effectiveOverrides, cachedContentName, null, images, null, true, opts.stage || "analiza", opts.routeMode || null)
-            : await callGemini(dyn, effectiveOverrides, null, modelForCall, images, staticPrefix, !modelForCall, opts.stage || "analiza", opts.routeMode || null);
+          const data = await callGemini(dyn, effectiveOverrides, null, modelForCall, images, staticPrefix, !modelForCall, opts.stage || "analiza", opts.routeMode || null);
           if (images && !photoLogged && !data?.error) {
             photoLogged = true;
             const attached = Number(data?.imagesAttached) || 0;
@@ -4075,13 +3934,6 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (!runningRef.current) return { _aborted: true };          // STOP przerwał zapytanie
           const msg = e.message || "";
           // Zapisany cache Gemini wygasł / został usunięty po stronie Google — zapomnij go i ponów z pełnym promptem
-          if (cachedContentName && /cachedcontent|cached content|cachedContents\//i.test(msg)) {
-            delete cacheMapRef.current[cacheKey];
-            cacheFailCooldownRef.current[cacheKey] = Date.now() + 10 * 60 * 1000;
-            cachedContentName = null;
-            addLog(`ℹ️ Gemini: zapisany cache jest już nieważny (${msg.slice(0, 120)}) — ponawiam z pełnym promptem — ${listing.title}`, "info");
-            if (attempt < 3) continue;
-          }
           // Limit zapytań (429 / quota) — callGemini RZUCA błąd, więc obsługa musi być tutaj, nie wyżej.
           // Ważne zwłaszcza dla 2.5 Pro, który ma niższe limity zapytań na minutę niż Flash.
           const isQuota = /quota|429|exhausted|rate limit/i.test(msg);
@@ -4134,20 +3986,16 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // eco     — budżet wyczerpany: tanio, ale każda okazja nadal przechodzi weryfikację (tańszym modelem).
     // Pieniądze idą tam, gdzie błąd kosztuje najwięcej: oczywiste "nie" nie potrzebują drogiego myślenia.
     const BORDERLINE_PROFIT_MARGIN_PCT = 8; // jak blisko progu minProfit (w punktach %) wynik "nie" uznajemy za graniczny
-    const isGen3 = (m) => /gemini-3|flash-latest|pro-latest/i.test(m || "");
-    const tierRaw = provider === "groq" ? "groq" : getAiTier();
+    const tierRaw = getAiTier();
     const tier = tierRaw === "stop" ? "eco" : tierRaw;
-    const ecoModel = !isClaudeModel(geminiModel) && /pro|flash-latest|gemini-3/i.test(geminiModel) ? "gemini-2.5-flash" : null; // eco: tańszy zamiennik drogiego modelu
     const PLANS = {
       premium: { first: { budget: 2048, level: "medium" }, esc: { budget: 8192, level: "high" }, ver: { model: strongModel, budget: 16384, level: "high" } },
       normal:  { first: { budget: 1024, level: "low" }, esc: { budget: -1, level: "medium" }, ver: { model: strongModel, budget: 16384, level: "high" } },
-      eco:     { first: { budget: 512, level: "low", model: ecoModel }, esc: { budget: 2048, level: "low", model: ecoModel }, ver: { budget: -1, level: "medium", model: ecoModel } },
-      groq:    { first: { effort: "low" }, esc: { effort: "medium" }, ver: { effort: "high" } },
+      eco:     { first: { budget: 512, level: "low" }, esc: { budget: 2048, level: "low" }, ver: { budget: -1, level: "medium" } },
     };
     const plan = PLANS[tier];
     // Zamienia krok planu na nadpisania generationConfig + model do wywołania
     const stepConfig = (step) => {
-      if (provider === "groq") return [{ reasoningEffort: step.effort, maxOutputTokens: step.effort === "low" ? 3000 : 8000 }, {}];
       const model = step.model || geminiModel;
       // v6.21: GPT przez Freemodel — ten sam poziom myślenia co Claude (reasoning_effort), limit z zapasem
       if (isGptModel(model)) {
@@ -4155,27 +4003,16 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         return [{ reasoningEffort: effort, maxOutputTokens: effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000 }, { model: step.model || null }];
       }
       // Claude: poziom myślenia (effort) z planu; limit wyjścia z zapasem, bo myślenie liczy się do limitu
-      if (isClaudeModel(model)) {
-        const effort = ["low", "medium", "high"].includes(step.level) ? step.level : "medium";
-        return [{ claudeEffort: effort, maxOutputTokens: effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000 }, { model: step.model || null }];
-      }
-      if (isGen3(model)) {
-        let level = step.level;
-        if (/pro/i.test(model) && level === "medium") level = "high"; // Gemini 3.x Pro: tylko "low"/"high"
-        return [{ thinkingLevel: level, maxOutputTokens: 16000 }, { model: step.model || null }];
-      }
-      // Limit wyjścia = budżet myślenia + miejsce na JSON z faktami; -1 (dynamiczne) dostaje duży zapas
-      return [{ thinkingBudget: step.budget, maxOutputTokens: step.budget === -1 ? 20000 : step.budget + 2500 }, { model: step.model || null }];
+      const effort = ["low", "medium", "high"].includes(step.level) ? step.level : "medium";
+      return [{ claudeEffort: effort, maxOutputTokens: effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000 }, { model: step.model || null }];
     };
     const stepLabel = (step) => {
-      if (provider === "groq") return `rozumowanie ${step.effort}`;
       const model = step.model || geminiModel;
-      if (isClaudeModel(model) || isGptModel(model)) return `${model}, myślenie ${step.level || "medium"}`;
-      return `${model}, myślenie ${isGen3(model) ? step.level : step.budget === -1 ? "dynamiczne" : step.budget}`;
+      return `${model}, myślenie ${step.level || "medium"}`;
     };
 
     // Wszystkie zdjęcia z galerii (do 20) — dla "niepewnych" i weryfikacji okazji
-    const allPhotos = (provider !== "groq" && analyzePhotos && Array.isArray(listing.images)) ? listing.images.slice(0, MAX_PHOTOS_ALL) : [];
+    const allPhotos = (analyzePhotos && Array.isArray(listing.images)) ? listing.images.slice(0, MAX_PHOTOS_ALL) : [];
     // Sprzeczność typu (Groq vs AI) zapamiętujemy z KAŻDEJ analizy — weryfikator musi ją rozstrzygnąć
     let typeConflictNote = null;
     const noteConflict = (r) => { if (r?._typeConflict && !typeConflictNote) typeConflictNote = `Etap 1 (Groq) rozpoznał typ „${groqType}”, a jedna z analiz AI „${r._typeConflict}”`; };
@@ -4644,7 +4481,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // oferty czekają na wznowienie, tak jak obiecują komunikaty na Discordzie. Zapisywane w ofercie (pausedMs), więc przetrwa odświeżenie.
   const aiStalledRef = useRef(false);
   const lastCleanupAtRef = useRef(0);
-  const isAiStalled = () => aiStalledRef.current || Date.now() < aiPauseUntilRef.current || (provider !== "groq" && getAiTier() === "stop");
+  const isAiStalled = () => aiStalledRef.current || Date.now() < aiPauseUntilRef.current || getAiTier() === "stop";
   const cleanupQueues = () => {
     const now = Date.now();
     let dropped = 0;
@@ -5500,9 +5337,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         : `ℹ️ Etap 1 (Groq) WYŁĄCZONY — brak klucza w Ustawieniach, wszystko po czarnej liście idzie prosto do analizy AI`,
       "info"
     );
-    if (provider !== "groq") {
+    {
       const tierNow = getAiTier();
-      addLog(`💰 AI (Gemini/Claude) w tym miesiącu: ${(aiSpendRef.current.usd * USD_PLN_RATE).toFixed(2)} zł z ${aiBudgetPln} zł — tryb: ${TIER_LABELS[tierNow]}`, tierNow === "eco" || tierNow === "stop" ? "error" : "info");
+      addLog(`💰 AI w tym miesiącu: ${(aiSpendRef.current.usd * USD_PLN_RATE).toFixed(2)} zł z ${aiBudgetPln} zł — tryb: ${TIER_LABELS[tierNow]}`, tierNow === "eco" || tierNow === "stop" ? "error" : "info");
     }
     setScanStatus({ phase: "start" });
     cleanupQueues();
@@ -5814,9 +5651,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
   // ── Continuous loop ────────────────────────────────────────────────────
   const startLoop = async () => {
-    if (!hasAiRoute(geminiModel)) { addLog(`❌ ${provider !== "groq" && isRelayModel(geminiModel) ? noAiRouteMsg(geminiModel, "an") : `Brak klucza API (${provider === "groq" ? "Groq" : aiName(geminiModel)}) dla modelu ${geminiModel}`}`, "error"); setTab("settings"); return; }
+    if (!hasAiRoute(geminiModel)) { addLog(`❌ ${noAiRouteMsg(geminiModel, "an")}`, "error"); setTab("settings"); return; }
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
-    if (provider !== "groq" && !hasAiRoute(strongModel, "ver")) { addLog(`❌ ${isRelayModel(strongModel) ? noAiRouteMsg(strongModel, "ver") : `Brak klucza ${aiName(strongModel)} — wybrany model weryfikacji okazji to ${strongModel} (Ustawienia)`}`, "error"); setTab("settings"); return; }
+    if (!hasAiRoute(strongModel, "ver")) { addLog(`❌ ${noAiRouteMsg(strongModel, "ver")}`, "error"); setTab("settings"); return; }
     if (!discordWebhook) { addLog("❌ Brak Discord Webhook",    "error"); setTab("settings"); return; }
     if (runningRef.current || startingRef.current) return;
     startingRef.current = true;
@@ -6117,26 +5954,51 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             {/* Right panel */}
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
 
-              {/* Status */}
-              <div style={{ background: "#0d1526", border: "1px solid #1a2d4a", borderRadius: 14, padding: 20 }}>
-                <div className="card-title" style={{ fontSize: 14, marginBottom: 10 }}>📊 Status</div>
+              {/* Status — v6.34: pogrupowany (Skaner / AI / Discord) */}
+              <div className="card" data-testid="status-card" style={{ padding: 18 }}>
+                <div className="card-title" style={{ fontSize: 14, marginBottom: 6 }}>📊 Status</div>
+                <div className="side-group">Skaner</div>
                 {[
-                  ...(provider === "groq" || isGeminiModel(geminiModel) || isGeminiModel(strongModel) || geminiKey
-                    ? [[provider === "groq" ? "Groq API" : "Gemini API", geminiKey ? "✅ OK" : "❌ Brak", geminiKey ? "#22c55e" : "#f87171"]] : []),
-                  // v6.32: dostawcy Claude / GPT w kolejności z tabelki — z modelami analizy i weryfikacji
-                  ...(provider !== "groq" ? relayOrder.filter(p => relayKeyOf(p)).map(p => [RELAY_INFO[p].label === "Klucz Anthropic" ? "Claude API" : RELAY_INFO[p].label,
-                    `✅ ${[relayModels[p].an ? `analiza: ${RELAY_MODEL_LABELS[relayModels[p].an]}` : "", relayModels[p].ver ? `weryfikacja: ${RELAY_MODEL_LABELS[relayModels[p].ver]}` : ""].filter(Boolean).join(" · ") || "klucz wpisany (nieużywany)"}`, "#22c55e"]) : []),
-                  ["Discord",       discordWebhook ? "✅ OK" : "❌ Brak", discordWebhook ? "#22c55e" : "#f87171"],
-                  ["AI (miesiąc)", `${(aiSpend.usd * USD_PLN_RATE).toFixed(0)} / ${aiBudgetPln} zł`, aiSpend.usd * USD_PLN_RATE >= aiBudgetPln ? "#f87171" : "#94a3b8"],
-                  ["Aktywne modele",`${selectedBikes.length}/${BIKE_MODELS.length}`, "#f59e0b"],
-                  ["Widzianych ID", seenIdsRef.current.size, "#64748b"],
-                  ["W kolejce do analizy", queueInfo.pending, queueInfo.pending > 0 ? "#f59e0b" : "#64748b"],
-                  ["Do wysłania (Discord)", queueInfo.outbox, queueInfo.outbox > 0 ? "#f87171" : "#64748b"],
+                  ["Stan", running ? `działa · cykl #${cycleNum}` : "zatrzymany", running ? "#22c55e" : "#94a3b8"],
+                  ["W kolejce do analizy", queueInfo.pending, queueInfo.pending > 0 ? "#f59e0b" : "#94a3b8"],
+                  ["Do wysłania (Discord)", queueInfo.outbox, queueInfo.outbox > 0 ? "#f87171" : "#94a3b8"],
+                  ["Widzianych ogłoszeń", seenIdsRef.current.size, "#94a3b8"],
+                  ["Aktywne wyszukiwania", `${selectedBikes.length}/${BIKE_MODELS.length}`, "#f59e0b"],
                 ].map(([k, v, c]) => (
-                  <div key={k} className="side-row">
-                    <span style={{ color: "#7c8aa0" }}>{k}</span>
-                    <span style={{ color: c }}>{v}</span>
-                  </div>
+                  <div key={k} className="side-row"><span style={{ color: "#7c8aa0" }}>{k}</span><span style={{ color: c }}>{v}</span></div>
+                ))}
+                <div className="side-group">AI</div>
+                {relayOrder.map(p => {
+                  const has = !!relayKeyOf(p);
+                  const paused = has && p !== "anthropic" && Date.now() < (relayPauseUntilRef.current[RELAY_INFO[p].label] || 0);
+                  const short = (m) => m ? ({ "gpt-6.1-terra": "Terra", "claude-haiku-5-5": "Haiku", "claude-sonnet-5-5": "Sonnet" }[m] || m) : "—";
+                  const an = relayModels[p]?.an, ver = relayModels[p]?.ver;
+                  return (
+                    <div key={p} className="side-row" title={paused ? "Przerwa po awarii — zapytania idą do następnego dostawcy" : ""}>
+                      <span style={{ color: has ? "#cbd5e1" : "#64748b" }}>{!has ? "⚪" : paused ? "🟡" : "🟢"} {RELAY_INFO[p].label}</span>
+                      <span style={{ color: has ? "#94a3b8" : "#475569", fontWeight: 500 }}>{has ? (an || ver ? `${short(an)} / ${short(ver)}` : "nieużywany") : "bez klucza"}</span>
+                    </div>
+                  );
+                })}
+                {(() => {
+                  const pln = aiSpend.usd * USD_PLN_RATE, pct = Math.min(100, aiBudgetPln > 0 ? pln / aiBudgetPln * 100 : 100);
+                  return (
+                    <div style={{ padding: "8px 0 4px" }}>
+                      <div className="side-row" style={{ borderBottom: "none", padding: "0 0 5px" }}><span style={{ color: "#7c8aa0" }}>Wydatki w miesiącu</span><span style={{ color: pct >= 100 ? "#f87171" : "#e2e8f0" }}>{pln.toFixed(pln < 10 ? 2 : 0)} / {aiBudgetPln} zł</span></div>
+                      <div style={{ height: 6, borderRadius: 3, background: "#111d33", overflow: "hidden" }}>
+                        <div style={{ width: `${pct}%`, height: "100%", background: pct >= 100 ? "#ef4444" : pct >= 85 ? "#f59e0b" : "#22c55e" }} />
+                      </div>
+                    </div>
+                  );
+                })()}
+                <div className="side-group">Discord</div>
+                {[
+                  ["Okazje", discordWebhook, true],
+                  ["Niepewne", uncertainWebhook, false],
+                  ["Na granicy", nearWebhook, false],
+                  ["Problemy", statusWebhook, false],
+                ].map(([k, v, req]) => (
+                  <div key={k} className="side-row"><span style={{ color: "#7c8aa0" }}>{k}</span><span style={{ color: v ? "#22c55e" : req ? "#f87171" : "#64748b" }}>{v ? "✓" : req ? "brak!" : "—"}</span></div>
                 ))}
               <button onClick={() => setShowEvents(v => !v)} style={{
                 width: "100%", marginTop: 10, padding: "7px 0", borderRadius: 8,
@@ -6272,7 +6134,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 180px)", gap: 0 }}>
             {/* Header */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>💬 Chat z {PROVIDERS[provider]?.label || "AI"}</div>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>💬 Chat z AI</div>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button onClick={() => setShowKnowledgePanel(p => !p)} style={{
                   padding: "6px 14px", borderRadius: 8, border: `1px solid ${showKnowledgePanel ? "#f59e0b88" : "#1e293b"}`,
@@ -6360,7 +6222,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {chatMessages.length === 0 && (
                 <div style={{ margin: "auto", textAlign: "center", color: "#1e3352" }}>
                   <div style={{ fontSize: 48, marginBottom: 12 }}>💬</div>
-                  <div style={{ fontSize: 14 }}>Zacznij rozmowę z {PROVIDERS[provider]?.label || "AI"}…</div>
+                  <div style={{ fontSize: 14 }}>Zacznij rozmowę z AI…</div>
                   <div style={{ fontSize: 12, marginTop: 6, color: "#1a2d4a" }}>
                     Historia jest zapisywana automatycznie i dostępna po ponownym uruchomieniu
                   </div>
@@ -6372,7 +6234,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   alignItems: msg.role === "user" ? "flex-end" : "flex-start",
                 }}>
                   <div style={{ fontSize: 10, color: "#1e3352", marginBottom: 4, paddingLeft: 4, paddingRight: 4 }}>
-                    {msg.role === "user" ? "Ty" : PROVIDERS[provider]?.label || "AI"} · {msg.time}
+                    {msg.role === "user" ? "Ty" : "AI"} · {msg.time}
                   </div>
                   <div style={{
                     maxWidth: "80%", padding: "10px 14px", borderRadius: msg.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
@@ -6439,256 +6301,69 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         {tab === "settings" && (
           <div className="settings-wrap">
             <nav className="settings-nav">
-              {[{ id: "s-ai", t: "🤖 Modele AI" }, { id: "s-keys", t: "🔑 Klucze API" }, { id: "s-discord", t: "💬 Discord" }, { id: "s-money", t: "💶 Ceny, zysk i budżet" }, { id: "s-filters", t: "🧹 Filtry przed AI" }, { id: "s-options", t: "⚙️ Opcje" }, { id: "s-how", t: "ℹ️ Jak to działa" }].map(s => (
-                <button key={s.id} onClick={() => { const el = document.getElementById(s.id); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }}>{s.t}</button>
+              {[{ id: "s-ai", t: "🔀 Dostawcy AI" }, { id: "s-filters", t: "🧹 Filtry bez AI" }, { id: "s-money", t: "💶 Zysk i budżet" }, { id: "s-discord", t: "💬 Discord" }, { id: "s-adv", t: "⚙️ Zaawansowane" }, { id: "s-how", t: "ℹ️ Jak to działa" }].map(s => (
+                <button key={s.id} onClick={() => { const el = document.getElementById(s.id); if (el) { if (el.tagName === "DETAILS") el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" }); } }}>{s.t}</button>
               ))}
               <div className="nav-note">Zmiany zapisują się same chwilę po edycji.</div>
             </nav>
             <div className="settings-main">
               <section id="s-ai" className="card">
-                <div className="card-title">🤖 Modele AI</div>
-                <div className="card-sub">Który model analizuje ogłoszenia, a który sprawdza okazje przed wysłaniem.</div>
-              {/* Provider toggle */}
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Dostawca AI
-                </label>
-                <div style={{ display: "flex", gap: 8 }}>
-                  {Object.entries(PROVIDERS).map(([id, p]) => (
-                    <button key={id} onClick={() => {
-                      setProvider(id);
-                      if (!p.models.some(m => m.id === geminiModelSel)) setGeminiModelSel(p.models[0].id); // nie przestawiaj wybranego modelu bez potrzeby
-                    }} style={{
-                      flex: 1, padding: "10px 8px", borderRadius: 8, fontWeight: 600, fontSize: 12,
-                      border: `1px solid ${provider === id ? "#f59e0b88" : "#1e293b"}`,
-                      background: provider === id ? "#f59e0b18" : "#0f172a",
-                      color: provider === id ? "#f59e0b" : "#475569",
-                    }}>{p.label}</button>
-                  ))}
+                <div className="card-title">🔀 Dostawcy AI</div>
+                <div className="card-sub">Klucze i modele u każdego dostawcy. Najedź na ⓘ, żeby zobaczyć szczegóły.</div>
+              <div data-testid="relay-table" className="fld">
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginBottom: 12 }}>Zapytanie idzie do pierwszego dostawcy z kluczem i wybranym modelem; przy błędzie — do następnego. Kolejność zmieniasz strzałkami.</div>
+                <div className="relay-grid">
+                  <div /><div className="relay-h">Dostawca</div><div className="relay-h">Klucz</div><div className="relay-h">Analiza i czat</div><div className="relay-h">Weryfikacja okazji</div>
+                  {relayOrder.map((p, idx) => {
+                    const hasKey = !!relayKeyOf(p);
+                    const KEY = {
+                      apiduck:   { val: apiduckKey,   set: setApiduckKey,   ph: "klucz z panelu ApiDuck", hint: "Czeka na odpowiedź do 290 s (kolejkuje zapytania). Saldo i log zapytań: apiduck.servepics.com" },
+                      cheapdev:  { val: cheapdevKey,  set: setCheapdevKey,  ph: "cd-...", hint: "Te same modele co ApiDuck; przyjmuje najwyżej 8 zdjęć (wysyłamy 7 pierwszych i ostatnie). Klucz: cheapdev.ru/cabinet → „Ключи”" },
+                      anthropic: { val: claudeKey,    set: setClaudeKey,    ph: "sk-ant-...", hint: "console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie)" },
+                      freemodel: { val: freemodelKey, set: setFreemodelKey, ph: "sk-myapi_...", hint: "claude-n-codex.com. Haiku nieobsługiwane; ignoruje poziom myślenia GPT — Terra myśli tam długo (1–7 min) i drogo" },
+                    }[p];
+                    const move = (d) => setRelayOrder(o => { const n = [...o]; const t = idx + d; if (t < 0 || t >= n.length) return o; [n[idx], n[t]] = [n[t], n[idx]]; return n; });
+                    const pickModel = (role) => (
+                      <select aria-label={`${RELAY_INFO[p].label} — ${role === "ver" ? "weryfikacja" : "analiza"}`} value={relayModels[p]?.[role] || ""}
+                        onChange={e => { const v = e.target.value; setRelayModels(m => ({ ...m, [p]: { ...m[p], [role]: v } })); }}
+                        style={{ fontSize: 12, padding: "7px 8px", opacity: hasKey ? 1 : 0.55 }}>
+                        <option value="">— nie używaj —</option>
+                        {RELAY_INFO[p].models.map(m => <option key={m} value={m}>{RELAY_MODEL_LABELS[m] || m}</option>)}
+                      </select>
+                    );
+                    return (
+                      <React.Fragment key={p}>
+                        <div style={{ display: "flex", gap: 2 }}>
+                          <button aria-label={`${RELAY_INFO[p].label} wyżej`} disabled={idx === 0} onClick={() => move(-1)} className="mini-btn">↑</button>
+                          <button aria-label={`${RELAY_INFO[p].label} niżej`} disabled={idx === relayOrder.length - 1} onClick={() => move(1)} className="mini-btn">↓</button>
+                        </div>
+                        <div style={{ fontWeight: 600, color: hasKey ? "#e2e8f0" : "#64748b", whiteSpace: "nowrap" }}>
+                          {idx + 1}. {RELAY_INFO[p].label} <span title={KEY.hint} style={{ cursor: "help", color: "#64748b", fontWeight: 400 }}>ⓘ</span>
+                        </div>
+                        <input type="password" placeholder={KEY.ph} value={KEY.val} onChange={e => KEY.set(e.target.value)} style={{ fontSize: 12, padding: "7px 10px" }} />
+                        {pickModel("an")}
+                        {pickModel("ver")}
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
-                {provider === "groq" && (
-                  <div style={{ marginTop: 8, background: "#0a1f0f", border: "1px solid #22c55e33", borderRadius: 8, padding: "8px 12px", fontSize: 11, color: "#22c55e" }}>
-                    ℹ️ Darmowy plan Groqa: ok. 1000 zapytań i 200 tys. tokenów dziennie na model (liczone na konto). Z podpiętą kartą limit znika, a koszt to grosze. console.groq.com
-                  </div>
-                )}
               </div>
-
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Model
-                </label>
-                <select value={geminiModelSel} onChange={e => setGeminiModelSel(e.target.value)}>
-                  {PROVIDERS[provider].models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
-                </select>
-                {provider !== "groq" && (
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>Pierwsza analiza każdego ogłoszenia i czat{geminiModelSel === RELAY_SEL ? " — model ustawiasz u każdego dostawcy w tabelce niżej" : ""}</div>
-                )}
-              </div>
-
-              {provider !== "groq" && (
-                <div className="fld">
-                  <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                    Model weryfikacji okazji i trudnych przypadków
-                  </label>
-                  <select value={strongModelSel} onChange={e => setStrongModelSel(e.target.value)}>
-                    {STRONG_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
-                  </select>
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                    Sprawdza każdą okazję przed wysłaniem na Discord.{strongModelSel === RELAY_SEL ? " Model ustawiasz u każdego dostawcy w tabelce niżej." : " Gemini 2.5 Pro to zwykle największa część rachunku."}
-                  </div>
-                </div>
-              )}
-
-              {provider !== "groq" && (
-                <div data-testid="relay-table" className="fld">
-                  <div style={{ fontSize: 11, color: "#94a3b8", textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, marginBottom: 4 }}>🔀 Modele u dostawców</div>
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginBottom: 12 }}>
-                    Zapytanie idzie do pierwszego dostawcy z kluczem i wybranym modelem; przy błędzie — do następnego. Kolejność zmieniasz strzałkami.
-                    {geminiModelSel !== RELAY_SEL && strongModelSel !== RELAY_SEL ? " (Teraz nieużywane — w polach „Model” wybrano Gemini.)" : ""}
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "auto 1fr 1fr 1fr", gap: "6px 8px", alignItems: "center", fontSize: 12 }}>
-                    <div /><div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>Dostawca</div>
-                    <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>Analiza i czat</div>
-                    <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>Weryfikacja okazji</div>
-                    {relayOrder.map((p, idx) => {
-                      const hasKey = !!relayKeyOf(p);
-                      const move = (d) => setRelayOrder(o => { const n = [...o]; const t = idx + d; if (t < 0 || t >= n.length) return o; [n[idx], n[t]] = [n[t], n[idx]]; return n; });
-                      const pickModel = (role) => (
-                        <select aria-label={`${RELAY_INFO[p].label} — ${role === "ver" ? "weryfikacja" : "analiza"}`} value={relayModels[p]?.[role] || ""}
-                          onChange={e => { const v = e.target.value; setRelayModels(m => ({ ...m, [p]: { ...m[p], [role]: v } })); }}
-                          style={{ fontSize: 12, padding: "6px 8px", opacity: hasKey ? 1 : 0.55 }}>
-                          <option value="">— nie używaj —</option>
-                          {RELAY_INFO[p].models.map(m => <option key={m} value={m}>{RELAY_MODEL_LABELS[m] || m}</option>)}
-                        </select>
-                      );
-                      return (
-                        <React.Fragment key={p}>
-                          <div style={{ display: "flex", gap: 2 }}>
-                            <button aria-label={`${RELAY_INFO[p].label} wyżej`} disabled={idx === 0} onClick={() => move(-1)} style={{ padding: "2px 7px", fontSize: 11, borderRadius: 6, border: "1px solid #1e293b", background: "#0f172a", color: idx === 0 ? "#1e293b" : "#94a3b8" }}>↑</button>
-                            <button aria-label={`${RELAY_INFO[p].label} niżej`} disabled={idx === relayOrder.length - 1} onClick={() => move(1)} style={{ padding: "2px 7px", fontSize: 11, borderRadius: 6, border: "1px solid #1e293b", background: "#0f172a", color: idx === relayOrder.length - 1 ? "#1e293b" : "#94a3b8" }}>↓</button>
-                          </div>
-                          <div>
-                            <span style={{ fontWeight: 600, color: hasKey ? "#e2e8f0" : "#475569" }}>{idx + 1}. {RELAY_INFO[p].label}</span>
-                            <span style={{ fontSize: 10, marginLeft: 6, color: hasKey ? "#22c55e" : "#64748b" }}>{hasKey ? "klucz ✓" : "bez klucza — pomijany"}</span>
-                          </div>
-                          {pickModel("an")}
-                          {pickModel("ver")}
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              </section>
-              <section id="s-keys" className="card">
-                <div className="card-title">🔑 Klucze API</div>
-                <div className="card-sub">Wszystkie klucze w jednym miejscu — zapisane tylko w tej przeglądarce.</div>
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  {provider === "groq" ? "Klucz API *" : `Klucz API Gemini${!isGeminiModel(geminiModel) && !isGeminiModel(strongModel) ? " (opcjonalne)" : " *"}`}
-                </label>
-                <input type="password" placeholder={PROVIDERS[provider].keyPlaceholder}
-                  value={geminiKey} onChange={e => setGeminiKey(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>{PROVIDERS[provider].keyHint}</div>
-              </div>
-
-              {provider !== "groq" && (
-                <div className="fld">
-                  <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                    Klucz ApiDuck (apiduck.servepics.com) (opcjonalne)
-                  </label>
-                  <input type="password" placeholder="klucz z panelu ApiDuck"
-                    value={apiduckKey} onChange={e => setApiduckKey(e.target.value)} />
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                    Czeka na odpowiedź do 290 s (kolejkuje zapytania). Gdy nie odpowie albo skończy się saldo, zapytanie idzie do następnego dostawcy. Saldo i log zapytań: apiduck.servepics.com.
-                  </div>
-                </div>
-              )}
-
-              {provider !== "groq" && (
-                <div className="fld">
-                  <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                    Klucz CheapDev (cheapdev.ru) (opcjonalne)
-                  </label>
-                  <input type="password" placeholder="cd-..."
-                    value={cheapdevKey} onChange={e => setCheapdevKey(e.target.value)} />
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                    Te same modele co ApiDuck; przyjmuje najwyżej 8 zdjęć (wysyłamy 7 pierwszych i ostatnie). Klucz: cheapdev.ru/cabinet → „Ключи”.
-                  </div>
-                </div>
-              )}
-
-              {provider !== "groq" && (
-                <div className="fld">
-                  <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                    Klucz API Claude (Anthropic) (opcjonalne)
-                  </label>
-                  <input type="password" placeholder="sk-ant-..."
-                    value={claudeKey} onChange={e => setClaudeKey(e.target.value)} />
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                    console.anthropic.com → API Keys (płatność z góry: Billing → doładowanie). Modele i miejsce w kolejce — tabelka „Modele u dostawców”.
-                  </div>
-                </div>
-              )}
-
-              {provider !== "groq" && (
-                <div className="fld">
-                  <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                    Klucz Freemodel (claude-n-codex.com) (opcjonalne)
-                  </label>
-                  <input type="password" placeholder="sk-myapi_..."
-                    value={freemodelKey} onChange={e => setFreemodelKey(e.target.value)} />
-                  <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                    Haiku Freemodel odrzuca. Uwaga: Freemodel ignoruje poziom myślenia GPT — Terra myśli tam długo (1–7 min) i drogo.
-                  </div>
-                </div>
-              )}
-
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Klucz(e) API Groq (osobne od providera w czacie powyżej)
+                  Klucze Groq — etap 1 (szybkie rozpoznanie typu roweru, przed płatną analizą)
                 </label>
                 <textarea rows={2} placeholder={"gsk_...\ngsk_... (opcjonalnie kolejny klucz w nowej linii)"}
                   style={{ width: "100%", fontFamily: "monospace", fontSize: 12, resize: "vertical" }}
                   value={groqClassifierKey} onChange={e => setGroqClassifierKey(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   console.groq.com/keys — model openai/gpt-oss-120b (mocny w niuansach: część/cały rower, szacowanie roku). Darmowy plan: ok. 200 000 tokenów dziennie, liczone na KONTO (kilka kluczy z jednego konta dzieli ten sam limit). Z podpiętą kartą limit przestaje być problemem, a koszt klasyfikacji to grosze. Możesz wkleić kilka kluczy (każdy w nowej linii lub po przecinku) — program używa ich rotacyjnie i przełącza się na kolejny, gdy dany trafi dzienny limit. Każde świeże ogłoszenie (po przejściu filtra słów i filtra roku) dostaje krótkie pytanie z miejscem na jednozdaniowe uzasadnienie: full / dirt / elektryk górski / inny / niepewne / stary. Tylko "inny" i "stary" (rower sprzed 2017) są od razu odrzucane — nie idą do Gemini. "Niepewne" przechodzi dalej, ale z niższym priorytetem w Etapie 2. Gdy Groq jest niedostępny (błąd, limit) — oferta idzie do analizy AI bez progu ceny dla niepewnych. Puste pole = ten etap jest wyłączony, wszystko idzie od razu do analizy AI.
                 </div>
               </div>
 
               </section>
-              <section id="s-discord" className="card">
-                <div className="card-title">💬 Discord</div>
-                <div className="card-sub">Gdzie trafiają okazje, oferty niepewne, „na granicy” i komunikaty o problemach.</div>
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Webhook URL *
-                </label>
-                <input type="password" placeholder="https://discord.com/api/webhooks/..."
-                  value={discordWebhook} onChange={e => setDiscordWebhook(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                  Kanał → Edytuj → Integracje → Webhooki
-                </div>
-              </div>
-
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Thread ID (opcjonalne)
-                </label>
-                <input type="text" placeholder="ID wątku"
-                  value={discordThread} onChange={e => setDiscordThread(e.target.value)} />
-              </div>
-
-              <button onClick={async () => {
-                if (!discordWebhook) { addLog("❌ Brak webhook URL", "error"); return; }
-                try {
-                  const r = await callDiscord({ content: "✅ **DirtDealFinder** połączony! Okazje będą tu trafiać 🚲" });
-                  if (r.ok) addLog("✅ Test Discord – OK!", "success");
-                  else addLog(`❌ Webhook: ${describeDiscordError(r)}`, "error");
-                } catch (e) { addLog(`❌ ${e.message}`, "error"); }
-              }} style={{
-                width: "100%", padding: "10px 0", borderRadius: 10,
-                border: "1px solid #5865f255", background: "#5865f218",
-                color: "#7c8cf8", fontWeight: 700, fontSize: 13,
-              }}>📡 Test webhook</button>
-
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#f59e0b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                  ❓ Webhook "Niepewne" (opcjonalne, osobny kanał)
-                </label>
-                <input type="password" placeholder="https://discord.com/api/webhooks/..."
-                  value={uncertainWebhook} onChange={e => setUncertainWebhook(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Rowery, które wyglądają na full/dirt ale AI ma za mało danych żeby ocenić opłacalność (np. zdawkowy opis, nieznany model) — wysyłane jako zbiorcza lista linków na koniec każdego cyklu, na osobny kanał.
-                </div>
-              </div>
-
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#f59e0b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                  🤏 Webhook „Na granicy okazji” (opcjonalne, osobny kanał)
-                </label>
-                <input type="password" placeholder="https://discord.com/api/webhooks/..."
-                  value={nearWebhook} onChange={e => setNearWebhook(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Oferty, w których przy obecnej cenie zysk jest za mały, ale wystarczy obniżka ceny o najwyżej {Math.round(NEAR_DEAL_MAX_DROP * 100)}%, żeby zakup się opłacał. Każda z gotową wiadomością po niemiecku do sprzedawcy: propozycja ok. {Math.round((1 - NEAR_DEAL_OFFER_SHARE) * 100)}% poniżej kwoty „opłaca się do” (w dół do 10 €) i powody niższej ceny. Puste = tylko wpis w logu.
-                </div>
-              </div>
-
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#f87171", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                  ⚙️ Webhook komunikatów o problemach (opcjonalne)
-                </label>
-                <input type="password" placeholder="puste = komunikaty idą na kanał okazji"
-                  value={statusWebhook} onChange={e => setStatusWebhook(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Skaner pisze, gdy coś przestaje działać: brak środków / zły klucz AI, wyczerpany budżet, blokada Kleinanzeigen, nieczytelne ceny, limit Groqa, nieoczekiwany błąd. Ten sam problem najwyżej co 6 h.
-                </div>
-              </div>
-              </section>
-              <section id="s-money" className="card">
-                <div className="card-title">💶 Ceny, zysk i budżet</div>
-                <div className="card-sub">Od jakiej ceny i przy jakim zysku rower jest okazją, ile wolno wydać na AI.</div>
+              <section id="s-filters" className="card">
+                <div className="card-title">🧹 Filtry bez AI</div>
+                <div className="card-sub">Odrzucanie za darmo, zanim ogłoszenie trafi do płatnej analizy.</div>
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
                   Maks. cena zakupu (€)
@@ -6702,7 +6377,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     render={d => <div style={{ minWidth: 70, textAlign: "center", fontWeight: 800, fontSize: 22, color: "#f59e0b" }}>{d}€</div>}
                   />
                 </div>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Droższe ogłoszenia odpadają przed jakimkolwiek wywołaniem AI (zero kosztu). Gdy cena takiego ogłoszenia spadnie do limitu, zostanie sprawdzone jeszcze raz. Ustawienia zapisują się same po puszczeniu suwaka; pola liczbowe — po wyjściu z pola albo Enter.
                 </div>
               </div>
@@ -6714,11 +6389,51 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 <DraftNumber min={0} max={maxBuyPrice} step="10" value={minListingPrice}
                   onCommit={v => setMinListingPrice(v)}
                   style={{ width: 110 }} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Tańsze ogłoszenia odpadają bez AI (symboliczne ceny typu 1 €, części, akcesoria).
                 </div>
               </div>
 
+              <div className="fld">
+                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
+                  Słowa do odrzucenia (przecinek lub nowa linia)
+                </label>
+                <textarea
+                  rows={4}
+                  value={filterKeywords}
+                  onChange={e => setFilterKeywords(e.target.value)}
+                  style={{ fontFamily: "monospace", fontSize: 12, lineHeight: 1.7, resize: "vertical" }}
+                />
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Jeśli TYTUŁ ogłoszenia zawiera któreś z tych słów (jako całe słowo, bez rozróżniania wielkości liter, np. „Laufrad” nie łapie „Laufradsatz”) — ogłoszenie jest odrzucane od razu, bez wysyłania do AI. W opisie sprawdzane są tylko jednoznaczne zwroty o sprzedaży samej ramy („nur Rahmen”, „Rahmen only”), bo opis kompletnego roweru normalnie wymienia części. Oszczędza koszty na oczywistych nietrafieniach (szosówki, dziecięce, części itd).
+                </div>
+              </div>
+              <button onClick={() => setFilterKeywords(DEFAULT_FILTER_KEYWORDS)} style={{
+                padding: "6px 14px", borderRadius: 8, border: "1px solid #1e293b",
+                background: "transparent", color: "#475569", fontSize: 11,
+              }}>↩ Przywróć domyślne</button>
+              <div className="fld">
+                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
+                  Min. cena dla ogłoszeń o niepewnym typie (€)
+                </label>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <DraftRange
+                    min="0" max="2000" step="50"
+                    value={minUncertainPrice}
+                    onCommit={v => setMinUncertainPrice(v)}
+                    style={{ flex: 1, accentColor: "#f59e0b", padding: 0, border: "none", background: "transparent" }}
+                    render={d => <div style={{ minWidth: 55, textAlign: "center", fontWeight: 800, fontSize: 22, color: "#f59e0b" }}>{d}€</div>}
+                  />
+                </div>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Gdy Groq nie umie rozpoznać typu ("niepewne") ale ogłoszenie MA podaną cenę — idzie do analizy AI tylko jeśli ta cena wynosi co najmniej tyle (nie dotyczy sytuacji, gdy Groq jest niedostępny albo wyłączony). Poniżej progu ogłoszenie jest odrzucane bez analizy AI (zbyt tanie żeby ryzykować, skoro i tak nie wiadomo co to za rower). Ogłoszenia BEZ ceny są odrzucane od razu, bez AI — jeśli cena pojawi się później, ogłoszenie zostanie sprawdzone.
+                </div>
+              </div>
+
+              </section>
+              <section id="s-money" className="card">
+                <div className="card-title">💶 Zysk i budżet</div>
+                <div className="card-sub">Kiedy rower jest okazją i ile wolno wydać na AI w miesiącu.</div>
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
                   Minimalny zysk (%) — zależny od ceny zakupu
@@ -6736,7 +6451,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     </div>
                   ))}
                 </div>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 4 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 4 }}>
                   AI powie TAK tylko gdy szacowany zysk (już po odjęciu transportu {transportCostEur}€) wynosi co najmniej próg dla przedziału, do którego należy cena zakupu (np. 450 € liczy się do 450–800 €). Ceny poza przedziałami — próg najbliższego przedziału.
                 </div>
               </div>
@@ -6748,9 +6463,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 <DraftNumber min={0} max={1000} step="5" value={transportCostEur}
                   onCommit={v => setTransportCostEur(v)}
                   style={{ width: 110 }} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Odejmowany od zysku przy każdej wycenie: zysk = sprzedaż w PL − zakup − transport. Jeśli masz transport wpisany w polu „Kontekst” albo w notatce przypiętej w czacie — usuń go stamtąd, żeby AI nie odejmowało go drugi raz.
-                </div>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Odejmowany od zysku przy każdej wycenie: zysk = sprzedaż w PL − zakup − transport. Jeśli masz transport wpisany w notatce przypiętej w czacie — usuń go stamtąd, żeby AI nie odejmowało go drugi raz.
+                  </div>
               </div>
 
               <div className="fld">
@@ -6775,50 +6490,74 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     💾 Pamięć przeglądarki: {(storageUsedChars() / 1e6).toFixed(2)} mln znaków z ok. 5,2 ({Math.round(storageUsedChars() / 52000)}%) — przy zapełnieniu program przytnie czat i stare wyniki i ostrzeże na kanale „problemy”
                   </div>
                 </div>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Po wyczerpaniu budżetu analizy AI się zatrzymują (przed każdym wywołaniem program sprawdza, czy zmieści się ono w budżecie) — oferty czekają w kolejce do zwiększenia budżetu albo do 1. dnia miesiąca. Wcześniej aplikacja sama dobiera moc analizy. Premium (wydatki w tempie budżetu): solidne myślenie przy każdej analizie, a trudne przypadki i weryfikacja okazji na modelu weryfikacji z sekcji AI Provider. Normalny (wydatki wyprzedzają tempo): lżejsza analiza, okazje nadal weryfikuje model weryfikacji. Oszczędny (od {Math.round(ECO_FROM_BUDGET_SHARE * 100)}% budżetu): tanio, ale okazje dalej są weryfikowane. Licznik liczy Gemini i Claude (bez Groqa) i tylko w tej przeglądarce — źródłem prawdy są rachunki w Google AI Studio i w console.anthropic.com.
                 </div>
               </div>
               </section>
-              <section id="s-filters" className="card">
-                <div className="card-title">🧹 Filtry przed AI</div>
-                <div className="card-sub">Odrzucanie za darmo, zanim ogłoszenie trafi do płatnej analizy.</div>
+              <section id="s-discord" className="card">
+                <div className="card-title">💬 Discord</div>
+                <div className="card-sub">Kanały na okazje, oferty niepewne, „na granicy” i komunikaty o problemach.</div>
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Słowa do odrzucenia (przecinek lub nowa linia)
+                  Webhook URL *
                 </label>
-                <textarea
-                  rows={4}
-                  value={filterKeywords}
-                  onChange={e => setFilterKeywords(e.target.value)}
-                  style={{ fontFamily: "monospace", fontSize: 12, lineHeight: 1.7, resize: "vertical" }}
-                />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Jeśli TYTUŁ ogłoszenia zawiera któreś z tych słów (jako całe słowo, bez rozróżniania wielkości liter, np. „Laufrad” nie łapie „Laufradsatz”) — ogłoszenie jest odrzucane od razu, bez wysyłania do AI. W opisie sprawdzane są tylko jednoznaczne zwroty o sprzedaży samej ramy („nur Rahmen”, „Rahmen only”), bo opis kompletnego roweru normalnie wymienia części. Oszczędza koszty na oczywistych nietrafieniach (szosówki, dziecięce, części itd).
-                </div>
-              </div>
-              <button onClick={() => setFilterKeywords(DEFAULT_FILTER_KEYWORDS)} style={{
-                padding: "6px 14px", borderRadius: 8, border: "1px solid #1e293b",
-                background: "transparent", color: "#475569", fontSize: 11,
-              }}>↩ Przywróć domyślne</button>
-              <div className="fld">
-                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Min. cena dla ogłoszeń o niepewnym typie (€)
-                </label>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <DraftRange
-                    min="0" max="2000" step="50"
-                    value={minUncertainPrice}
-                    onCommit={v => setMinUncertainPrice(v)}
-                    style={{ flex: 1, accentColor: "#f59e0b", padding: 0, border: "none", background: "transparent" }}
-                    render={d => <div style={{ minWidth: 55, textAlign: "center", fontWeight: 800, fontSize: 22, color: "#f59e0b" }}>{d}€</div>}
-                  />
-                </div>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Gdy Groq nie umie rozpoznać typu ("niepewne") ale ogłoszenie MA podaną cenę — idzie do analizy AI tylko jeśli ta cena wynosi co najmniej tyle (nie dotyczy sytuacji, gdy Groq jest niedostępny albo wyłączony). Poniżej progu ogłoszenie jest odrzucane bez analizy AI (zbyt tanie żeby ryzykować, skoro i tak nie wiadomo co to za rower). Ogłoszenia BEZ ceny są odrzucane od razu, bez AI — jeśli cena pojawi się później, ogłoszenie zostanie sprawdzone.
+                <input type="password" placeholder="https://discord.com/api/webhooks/..."
+                  value={discordWebhook} onChange={e => setDiscordWebhook(e.target.value)} />
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
+                  Kanał → Edytuj → Integracje → Webhooki
                 </div>
               </div>
 
+              <button onClick={async () => {
+                if (!discordWebhook) { addLog("❌ Brak webhook URL", "error"); return; }
+                try {
+                  const r = await callDiscord({ content: "✅ **DirtDealFinder** połączony! Okazje będą tu trafiać 🚲" });
+                  if (r.ok) addLog("✅ Test Discord – OK!", "success");
+                  else addLog(`❌ Webhook: ${describeDiscordError(r)}`, "error");
+                } catch (e) { addLog(`❌ ${e.message}`, "error"); }
+              }} style={{
+                width: "100%", padding: "10px 0", borderRadius: 10,
+                border: "1px solid #5865f255", background: "#5865f218",
+                color: "#7c8cf8", fontWeight: 700, fontSize: 13,
+              }}>📡 Test webhook</button>
+
+              <div className="fld">
+                <label style={{ fontSize: 11, color: "#f59e0b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
+                  ❓ Webhook "Niepewne" (opcjonalne, osobny kanał)
+                </label>
+                <input type="password" placeholder="https://discord.com/api/webhooks/..."
+                  value={uncertainWebhook} onChange={e => setUncertainWebhook(e.target.value)} />
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Rowery, które wyglądają na full/dirt ale AI ma za mało danych żeby ocenić opłacalność (np. zdawkowy opis, nieznany model) — wysyłane jako zbiorcza lista linków na koniec każdego cyklu, na osobny kanał.
+                </div>
+              </div>
+
+              <div className="fld">
+                <label style={{ fontSize: 11, color: "#f59e0b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
+                  🤏 Webhook „Na granicy okazji” (opcjonalne, osobny kanał)
+                </label>
+                <input type="password" placeholder="https://discord.com/api/webhooks/..."
+                  value={nearWebhook} onChange={e => setNearWebhook(e.target.value)} />
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Oferty, w których przy obecnej cenie zysk jest za mały, ale wystarczy obniżka ceny o najwyżej {Math.round(NEAR_DEAL_MAX_DROP * 100)}%, żeby zakup się opłacał. Każda z gotową wiadomością po niemiecku do sprzedawcy: propozycja ok. {Math.round((1 - NEAR_DEAL_OFFER_SHARE) * 100)}% poniżej kwoty „opłaca się do” (w dół do 10 €) i powody niższej ceny. Puste = tylko wpis w logu.
+                </div>
+              </div>
+
+              <div className="fld">
+                <label style={{ fontSize: 11, color: "#f87171", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
+                  ⚙️ Webhook komunikatów o problemach (opcjonalne)
+                </label>
+                <input type="password" placeholder="puste = komunikaty idą na kanał okazji"
+                  value={statusWebhook} onChange={e => setStatusWebhook(e.target.value)} />
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Skaner pisze, gdy coś przestaje działać: brak środków / zły klucz AI, wyczerpany budżet, blokada Kleinanzeigen, nieczytelne ceny, limit Groqa, nieoczekiwany błąd. Ten sam problem najwyżej co 6 h.
+                </div>
+              </div>
+              </section>
+              <details id="s-adv" className="card">
+                <summary className="card-title" style={{ cursor: "pointer" }}>⚙️ Zaawansowane</summary>
+                <div className="card-sub" style={{ marginTop: 4 }}>Rzadko zmieniane: limit analiz na cykl, nocne sprawdzanie cen, e-MTB, zdjęcia, wątek Discorda.</div>
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
                   Maks. rowerów wysyłanych do analizy AI na jeden cykl
@@ -6832,33 +6571,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   />
                   <div style={{ minWidth: 40, textAlign: "center", fontWeight: 800, fontSize: 22, color: "#f59e0b" }}>{maxGeminiPerCycle}</div>
                 </div>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Jeśli w kolejce czeka więcej ofert niż ten limit — najpierw idą rowery o PEWNEJ klasyfikacji (full/dirt/elektryk górski) i najnowsze, a reszta czeka w kolejce na następny cykl (nie przepada). Chroni przed nagłym skokiem kosztów, gdy pojawi się dużo nowych ogłoszeń.
-                </div>
-              </div>
-
-              </section>
-              <section id="s-options" className="card">
-                <div className="card-title">⚙️ Opcje</div>
-                <div className="card-sub">Zdjęcia, e-MTB, nocne sprawdzanie cen i dodatkowy kontekst do promptu.</div>
-              <div className="fld">
-                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
-                  <input type="checkbox" checked={analyzePhotos} onChange={e => setAnalyzePhotos(e.target.checked)}
-                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>📷 Analiza zdjęć (Gemini / Claude)</span>
-                </label>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 6, marginLeft: 28 }}>
-                  AI dostaje {MAX_PHOTOS_PER_CALL} pierwsze zdjęcia z galerii przy każdej analizie ogłoszenia. Ogłoszenia „niepewne” (dokładniejsza analiza) i okazje (weryfikacja) — wszystkie zdjęcia z ogłoszenia (maks. {MAX_PHOTOS_ALL}). Koszt: ok. 0,3–1 grosza za zwykłą analizę na Haiku / Flash; weryfikacja ze wszystkimi zdjęciami na Sonnecie — do ok. 30 gr więcej. Działa z Gemini i Claude (nie z Groq).
-                </div>
-              </div>
-              <div className="fld">
-                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
-                  <input type="checkbox" checked={excludeElektryk} onChange={e => setExcludeElektryk(e.target.checked)}
-                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
-                  <span style={{ fontSize: 13, fontWeight: 600 }}>⚡ Wyklucz elektryki górskie (e-MTB)</span>
-                </label>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 6, marginLeft: 28 }}>
-                  Gdy zaznaczone — ogłoszenia sklasyfikowane przez Groq jako "elektryk_gorski" są odrzucane od razu na Etapie 1, zanim dotrą do Gemini (zero kosztu). Odznacz, żeby wrócić do analizowania e-MTB.
                 </div>
               </div>
 
@@ -6876,22 +6590,41 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <label>„za drogie” do (€) <DraftNumber min={0} step="50" integer value={nightOverMaxCap}
                     onCommit={v => setNightOverMaxCap(v)} style={{ width: 80 }} /></label>
                 </div>
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Wyszukiwania czytają tylko pierwszą stronę wyników, więc obniżki starszych ogłoszeń przechodzą niezauważone. W nocy (przez {NIGHT_WINDOW_H} h od podanej godziny) skaner otwiera strony ogłoszeń z zapamiętaną wyceną i „za drogich” do podanej kwoty — po {NIGHT_BATCH} na cykl, w tym samym odstępie co inne zapytania. Bez kosztu AI; analiza tylko wtedy, gdy przy nowej cenie zysk przechodzi próg albo cena zeszła do limitu zakupu. Usunięte ogłoszenia wypadają z pamięci. Na początku nocy każde zaznaczone wyszukiwanie jest dodatkowo sprawdzane w cenie powyżej limitu zakupu (do kwoty „za drogie”) — nowe ogłoszenia są tylko zapamiętywane, żeby ich późniejsze obniżki nie umknęły.
                 </div>
               </div>
 
               <div className="fld">
-                <label style={{ fontSize: 11, color: "#f59e0b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
-                  ★ Kontekst (opcjonalne)
+                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+                  <input type="checkbox" checked={excludeElektryk} onChange={e => setExcludeElektryk(e.target.checked)}
+                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>⚡ Wyklucz elektryki górskie (e-MTB)</span>
                 </label>
-                <input type="text" placeholder="np. Bike Deals Analyzer"
-                  value={geminiChatName} onChange={e => setGeminiChatName(e.target.value)} />
-                <div style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5 }}>
-                  Dodatkowy kontekst dodawany do każdego promptu
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 6, marginLeft: 28 }}>
+                  Gdy zaznaczone — ogłoszenia sklasyfikowane przez Groq jako "elektryk_gorski" są odrzucane od razu na Etapie 1, zanim dotrą do Gemini (zero kosztu). Odznacz, żeby wrócić do analizowania e-MTB.
                 </div>
               </div>
-              </section>
+
+              <div className="fld">
+                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+                  <input type="checkbox" checked={analyzePhotos} onChange={e => setAnalyzePhotos(e.target.checked)}
+                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>📷 Analiza zdjęć (Gemini / Claude)</span>
+                </label>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 6, marginLeft: 28 }}>
+                  AI dostaje {MAX_PHOTOS_PER_CALL} pierwsze zdjęcia z galerii przy każdej analizie ogłoszenia. Ogłoszenia „niepewne” (dokładniejsza analiza) i okazje (weryfikacja) — wszystkie zdjęcia z ogłoszenia (maks. {MAX_PHOTOS_ALL}). Koszt: ok. 0,3–1 grosza za zwykłą analizę na Haiku / Flash; weryfikacja ze wszystkimi zdjęciami na Sonnecie — do ok. 30 gr więcej. Działa z Gemini i Claude (nie z Groq).
+                </div>
+              </div>
+              <div className="fld">
+                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
+                  Thread ID (opcjonalne)
+                </label>
+                <input type="text" placeholder="ID wątku"
+                  value={discordThread} onChange={e => setDiscordThread(e.target.value)} />
+              </div>
+
+              </details>
               <div>
               <button onClick={() => saveSettings(false)} style={{
                 width: "100%", padding: "14px 0", borderRadius: 12, border: "none",

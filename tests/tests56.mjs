@@ -187,25 +187,7 @@ await test("F11 spadek o 20% się liczy", async () => {
   await app.stop(); await app.waitStopped(); await app.close();
 });
 
-// ── F12: nieważny cache Gemini — ponowienie z pełnym promptem ──
-await test("F12 nieważny cache → pełny prompt", async () => {
-  let phase = 1;
-  const app = await openApp({ world: { search: () => [A, ...(phase >= 2 ? [B] : [])],
-    ai: (b) => {
-      if (b.action === "createCache") return { name: "cachedContents/abc123", usageMetadata: { totalTokenCount: 5000 } };
-      if (b.cachedContent) return { __status: 404, __json: { error: { message: "CachedContent not found (or permission denied)" } } };
-      return geminiResp(analysisJson({ decyzja: "nie", szacowana_sprzedaz_eur: 950 }));
-    } } });
-  await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
-  await app.waitLog(/cache jest już nieważny/);
-  await app.waitLog(/NIE opłaca się/);
-  const g = genReqs(app.st);
-  assert.ok(g[0].cachedContent && !g[1].cachedContent, "druga próba bez cache");
-  assert.ok(promptOf(g[1]).includes("BAZA CEN"), "pełny prompt");
-  await app.stop(); await app.waitStopped(); await app.close();
-});
-
-// ── F14 + F17: rok widelca nie odrzuca roweru; Neupreis widelca nie obcina wyceny; zysk po transporcie ──
+// F12 (nieważny cache Gemini) usunięty w v6.34 — Gemini nie jest już używane
 await test("F14/F17 liczby podzespołów nie dotyczą roweru + transport 70 €", async () => {
   let phase = 1;
   const T = L("6000000006", "Canyon Torque AL 2020 L", 700);

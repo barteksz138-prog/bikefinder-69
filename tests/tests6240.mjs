@@ -152,7 +152,7 @@ await test("Ustawienia: pole klucza ApiDuck zapisuje się w ddf_cfg, Status poka
     await inp.press("Enter");
     await app.waitUntil(async () => (await app.page.evaluate(() => JSON.parse(localStorage.getItem("ddf_cfg") || "{}").apiduckKey)) === "duck_nowy", 8000, "zapis klucza");
     await app.page.getByRole("button", { name: "🔍 Skaner" }).click();
-    await app.page.getByText("analiza: Haiku 5.5 · weryfikacja: Sonnet 5.5").first().waitFor({ timeout: 8000 });
+    await app.page.getByTestId("status-card").getByText("Haiku / Sonnet").first().waitFor({ timeout: 8000 });
   } finally { await app.close(); }
 });
 

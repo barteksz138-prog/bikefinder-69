@@ -81,7 +81,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
     }
     return route.fulfill({ status: 404, body: "" });
   });
-  const fullCfg = { provider: "gemini", geminiModel: "gemini-2.5-flash", geminiKey: "AIza-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
+  const fullCfg = { claudeKey: "sk-ant-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
     uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], ...cfg };
   if (!keepContext) {
     await page.addInitScript(({ c, extra }) => {
