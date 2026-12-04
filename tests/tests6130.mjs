@@ -137,13 +137,13 @@ await test("„na granicy” tuż pod progiem → dokładna analiza modelem anal
     ...(isVer(b) ? { szacowana_sprzedaz_eur: 1400, przewidywany_zysk: 430, decyzja: "tak" } : ++n === 1 ? { szacowana_sprzedaz_eur: 1150, przewidywany_zysk: 180 } : { szacowana_sprzedaz_eur: 1160, przewidywany_zysk: 190 }) }),
     { imagesAttached: b.imageUrls?.length || 0 });
   const app = await run(B, ai, { desc: "Sehr gepflegtes Bike, Gabel und Bremsen top, regelmäßig gewartet, Rechnung vorhanden, kleine Kratzer, sonst top. Abholung in Berlin.",
-    cfg: { nearWebhook: "https://discord.com/api/webhooks/3/near", strongModel: "gemini-2.5-pro" } });
+    cfg: { nearWebhook: "https://discord.com/api/webhooks/3/near" } });
   try {
     await app.waitUntil(() => nears(app.st).length >= 1, 15000, "alert na granicy");
     const reqs = genReqs(app.st);
     assert.equal(reqs.filter(isVer).length, 0, "bez weryfikacji");
     assert.equal(reqs.length, 2, "pierwsza + dokładna analiza");
-    assert.ok(reqs.every(b => b.model === "gemini-2.5-flash"), `tylko model analizy: ${reqs.map(b => b.model).join(", ")}`);
+    assert.ok(reqs.every(b => b.model === "claude-haiku-5-5"), `tylko model analizy: ${reqs.map(b => b.model).join(", ")}`);
     const e = nears(app.st)[0].payload.embeds[0];
     assert.match(e.fields.find(f => /Szac\. sprzedaż/.test(f.name)).value, /1160€/, "wycena z dokładnej analizy");
     assert.ok(!deal(app.st), "bez okazji");

@@ -15,11 +15,11 @@ global.fetch = async (url, opts = {}) => {
   return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }) };
 };
 const mkRes = () => { const r = {}; r.setHeader = () => {}; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; r.end = () => r; return r; };
-// Gemini: 3×3 MiB (12 MiB base64) + 4 MiB (pominięte) + 100 B (wchodzi)
+// Łączny limit: 3×3 MiB (12 MiB base64) + 4 MiB (ponad 5 MB po zakodowaniu — pominięte) + 100 B (wchodzi)
 sizes = { 1: 3 * MiB, 2: 3 * MiB, 3: 3 * MiB, 4: 4 * MiB, 5: 100 };
 let res = mkRes();
-await handler({ method: "POST", body: { provider: "gemini", model: "gemini-2.5-flash", apiKey: "k", imageUrls: [1, 2, 3, 4, 5].map(U), messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
-assert.equal(res.body.imagesAttached, 4, "Gemini: 3 duże + mały");
+await handler({ method: "POST", body: { provider: "anthropic", model: "claude-haiku-5-5", apiKey: "k", imageUrls: [1, 2, 3, 4, 5].map(U), messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
+assert.equal(res.body.imagesAttached, 4, "3 duże + mały");
 // Claude: 3×4,5 MiB (ponad 5 MB po zakodowaniu — pominięte) + 100 B (wchodzi)
 // (v6.3: inne adresy niż wyżej — te same byłyby wzięte z cache zdjęć)
 sizes = { 6: 4.5 * MiB, 7: 4.5 * MiB, 8: 4.5 * MiB, 9: 100 };

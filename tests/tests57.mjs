@@ -102,11 +102,11 @@ await test("Negacja 'nicht nur Rahmen' nie odrzuca", async () => {
   });
 });
 
-await test("Sonnet do weryfikacji, Gemini do analizy — właściwe klucze i modele", async () => {
-  await twoPhase({ cfg: { strongModel: "claude-sonnet-5-5", claudeKey: "sk-ant-s" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : geminiResp(analysisJson()) } }, async (app) => {
+await test("v6.34: Haiku do analizy, Sonnet do weryfikacji (klucz Anthropic) — właściwe klucze, modele i znaczniki cache", async () => {
+  await twoPhase({ cfg: { claudeKey: "sk-ant-s" }, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 15000, "deal");
     const g = genReqs(app.st);
-    assert.equal(g[0].provider, "gemini"); assert.equal(g[0].apiKey, "AIza-test");
+    assert.equal(g[0].provider, "anthropic"); assert.equal(g[0].model, "claude-haiku-5-5"); assert.equal(g[0].apiKey, "sk-ant-s");
     const v = g.find(isVer);
     assert.equal(v.provider, "anthropic"); assert.equal(v.model, "claude-sonnet-5-5"); assert.equal(v.apiKey, "sk-ant-s");
     assert.equal(v.generationConfig.claudeEffort, "high");
@@ -119,9 +119,9 @@ await test("Dokładniejsza analiza na modelu analizy (nie na mocnym)", async () 
   let n = 0;
   await twoPhase({ cfg: { strongModel: "claude-sonnet-5-5", claudeKey: "sk-ant-s" }, world: { detail: () => ({ desc: GOOD, images: 2 }),
     ai: (b) => { if (b.action) return {}; n++; return geminiResp(n === 1 ? analysisJson({ decyzja: "niepewne", niepewne_kategoria: "nisza_custom" }) : analysisJson({ decyzja: "nie", szacowana_sprzedaz_eur: 950 })); } } }, async (app) => {
-    await app.waitLog(/druga, dokładniejsza analiza \(gemini-2\.5-flash, myślenie 8192/);
+    await app.waitLog(/druga, dokładniejsza analiza \(claude-haiku-5-5, myślenie high/);
     await app.waitUntil(() => genReqs(app.st).length >= 2, 15000, "2 analizy");
-    assert.ok(genReqs(app.st).every(b => b.provider === "gemini"));
+    assert.ok(genReqs(app.st).every(b => b.model === "claude-haiku-5-5"));
   });
 });
 
