@@ -70,7 +70,7 @@
 <div id="root"></div>
 
 <script type="text/babel">
-const { useState, useEffect, useRef, useCallback } = React;
+const { useState, useEffect, useLayoutEffect, useRef, useCallback } = React;
 
 // Typy wpisów:
 //   isCategory: true  → categoryUrl to gotowy URL Kleinanzeigen (np. z filtrem ceny "preis:250:"); od v6.4 program dokłada „anzeige:angebote” i górną cenę z Ustawień
@@ -1692,7 +1692,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.35 (2026-12-05)";
+const APP_VERSION = "v6.36 (2026-12-05)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2231,7 +2231,13 @@ function App() {
     if (e) { e.type = typ; persistSeenMap(); }
   };
 
-  // v6.35: log nie przewija się sam przy nowych wpisach (prośba właściciela) — wcześniej przewijał też całą stronę
+  // v6.36: log przewija się sam tylko wtedy, gdy jest na samym dole (jak czat w Messengerze); przewija tylko okno logu, nie stronę
+  const logBoxRef = useRef(null);
+  const logAtBottomRef = useRef(true);
+  useLayoutEffect(() => {
+    const el = logBoxRef.current;
+    if (el && logAtBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [logs]);
   useEffect(() => {
     const t = setTimeout(() => {
       const slimA = (a) => { const o = { ...a }; delete o._first; if (typeof o.krotki_opis === "string") o.krotki_opis = o.krotki_opis.slice(0, 700); return o; };
@@ -5849,7 +5855,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               </div>
 
               {/* Log */}
-              <div style={{
+              <div ref={logBoxRef} data-testid="log-box"
+                onScroll={e => { const el = e.currentTarget; logAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
+                style={{
                 background: "#070c17", border: "1px solid #0f1a2e", borderRadius: 14,
                 height: 520, overflowY: "auto", padding: 14,
                 fontFamily: "monospace", fontSize: 12, lineHeight: 1.7,
