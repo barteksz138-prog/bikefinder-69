@@ -1692,7 +1692,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.36 (2026-12-05)";
+const APP_VERSION = "v6.37 (2026-12-05)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1894,6 +1894,7 @@ function App() {
   const [statusWebhook, setStatusWebhook] = useState(cfg.statusWebhook || "");
   const [nearWebhook, setNearWebhook] = useState(cfg.nearWebhook || "");
   const [queueInfo, setQueueInfo] = useState({ pending: 0, outbox: 0 }); // licznik kolejki do panelu Status
+  const [confirmClearQueue, setConfirmClearQueue] = useState(false); // v6.37: drugie kliknięcie potwierdza czyszczenie kolejki
   const [lastCycleMs, setLastCycleMs] = useState(null);                  // ile trwał ostatni pełny cykl
   const [stopping, setStopping] = useState(false);                       // STOP kliknięty, kończy się bieżący krok
   const [priceKnowledge, setPriceKnowledge] = useState(() => {
@@ -2144,6 +2145,15 @@ function App() {
       safeSetItem("ddf_pending", JSON.stringify(arr));
     } catch {}
     setQueueInfo({ pending: pendingRef.current.size, outbox: outboxRef.current.length });
+  };
+  // v6.37: przycisk „Wyczyść kolejkę” — oferty czekające na analizę usuwane bez analizy (zostają w pamięci widzianych,
+  // więc nie wrócą, chyba że spadnie cena). Pętle sprawdzają pendingRef.has() — trwające analizy kończą się normalnie.
+  const clearPendingQueue = () => {
+    const n = pendingRef.current.size;
+    if (n === 0) return;
+    pendingRef.current.clear();
+    persistPending();
+    addLog(`🗑 Wyczyszczono kolejkę do analizy: ${n} ogłoszeń usuniętych bez analizy (wrócą tylko przy spadku ceny)`, "info");
   };
   const persistOutbox = () => {
     safeSetItem("ddf_outbox", JSON.stringify(outboxRef.current.slice(-OUTBOX_MAX)));
@@ -5506,8 +5516,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       let toQueue = fresh;
       // v6.3: zmiana zakresu cen w Ustawieniach zmienia link — nowo widoczne stare oferty traktujemy jak po zmianie filtra
       const rangeKey = rangeKeyOf(bike); // v6.16: szosy / gravele mają własny zakres cen
-      const urlChanged = st.urlVersion !== SEARCH_URL_VERSION || (st.priceRange != null && st.priceRange !== rangeKey); // v6.4: także kategorie (górna cena w linku)
-      if ((gapMs > RESUME_WINDOW_MS || emptyBurst || urlChanged) && fresh.length > 0) {
+      const rangeChanged = st.urlVersion === SEARCH_URL_VERSION && st.priceRange != null && st.priceRange !== rangeKey;
+      const urlChanged = st.urlVersion !== SEARCH_URL_VERSION || rangeChanged; // v6.4: także kategorie (górna cena w linku)
+      if (rangeChanged && fresh.length > 0) {
+        // v6.37 (prośba właściciela): zmiana zakresu cen w Ustawieniach NIE wrzuca nagle starych ofert do analizy —
+        // nowo widoczne oferty tylko zapamiętujemy (jak przy nowym wyszukiwaniu); analizowane będą oferty dodane od teraz
+        // i obniżki cen
+        toQueue = [];
+        phase1Stats.skippedOld += fresh.length;
+        addLog(`⏭ ${bike.label}: nowy zakres cen — ${fresh.length} wcześniej niewidocznych ofert tylko zapamiętuję (bez analizy); analizuję nowe od teraz i obniżki`, "info");
+      } else if ((gapMs > RESUME_WINDOW_MS || emptyBurst || urlChanged) && fresh.length > 0) {
         const recent = fresh.filter(l => l.postedAt != null && now - l.postedAt <= RESUME_WINDOW_MS);
         // Brak daty na karcie ≠ stara oferta: kilka pierwszych bez daty (lista jest od najnowszych) też analizujemy
         const undated = fresh.filter(l => l.postedAt == null).slice(0, RESUME_MAX_UNDATED);
@@ -5532,7 +5550,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const entry = seenIdsRef.current.get(l.listingId);
         if (!entry) return false;
         if (entry.rej && SEEN_HARD_REJ.has(entry.rej)) return false; // v6.11: odrzucone na stałe (stary, część, sklep…) — obniżka nic nie zmienia, bez płatnej analizy
-        if (entry.overMax && l.price <= maxBuyOfEntry(entry)) return true; // wcześniej za drogie, teraz mieści się w limicie
+        // wcześniej za drogie, teraz mieści się w limicie — tylko gdy cena SPADŁA (v6.37: samo podniesienie limitu w Ustawieniach
+        // nie wrzuca do analizy dziesiątek zapamiętanych „za drogich”)
+        if (entry.overMax && l.price <= maxBuyOfEntry(entry) && l.price < (entry.price ?? Infinity)) return true;
         if (entry.watchSale != null && l.price < (entry.price ?? Infinity) && meetsProfit(entry.watchSale, entry.watchT, l.price)) return true; // v6.1: przy nowej cenie wycena spełnia próg
         if (entry.nearMax != null && l.price <= entry.nearMax && l.price < (entry.price ?? Infinity)) return true; // v5.14 (stare wpisy): spadła do „opłaca się do”
         if (entry.lowest == null) return false;
@@ -5973,6 +5993,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 ].map(([k, v, c]) => (
                   <div key={k} className="side-row"><span style={{ color: "#7c8aa0" }}>{k}</span><span style={{ color: c }}>{v}</span></div>
                 ))}
+                {queueInfo.pending > 0 && (
+                  <button onClick={() => { if (!confirmClearQueue) { setConfirmClearQueue(true); setTimeout(() => setConfirmClearQueue(false), 5000); return; } setConfirmClearQueue(false); clearPendingQueue(); }}
+                    style={{ width: "100%", marginTop: 8, padding: "6px 0", borderRadius: 8, fontSize: 12, fontWeight: 600,
+                      border: `1px solid ${confirmClearQueue ? "#ef4444" : "#1e293b"}`, background: confirmClearQueue ? "#2a0f14" : "#0f172a", color: confirmClearQueue ? "#f87171" : "#94a3b8" }}>
+                    {confirmClearQueue ? `Na pewno usunąć ${queueInfo.pending} ogłoszeń? Kliknij jeszcze raz` : `🗑 Wyczyść kolejkę do analizy (${queueInfo.pending})`}
+                  </button>
+                )}
                 <div className="side-group">AI</div>
                 {relayOrder.map(p => {
                   const has = !!relayKeyOf(p);
