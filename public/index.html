@@ -1692,7 +1692,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.34 (2026-12-04)";
+const APP_VERSION = "v6.35 (2026-12-05)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2018,7 +2018,6 @@ function App() {
   //  - każdego modelu Gemini (cache jest przypisany do konkretnego modelu, nie da się dzielić),
   //  - wariantu typeSection (typ już zaufany z Groqa vs. Gemini musi sam rozpoznać typ),
   //  - treści cennika/bazy wiedzy (gdy zmienisz cennik w Ustawieniach, hash się zmieni i zrobimy nowy cache).
-  const logsEndRef  = useRef(null);
 
   const priceDiagLoggedRef = useRef(false); // szczegółowa diagnostyka parsera cen — tylko raz na sesję
   const descDiagLoggedRef  = useRef(false); // diagnostyka parsera pełnego opisu — tylko raz na sesję
@@ -2232,7 +2231,7 @@ function App() {
     if (e) { e.type = typ; persistSeenMap(); }
   };
 
-  useEffect(() => { logsEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [logs]);
+  // v6.35: log nie przewija się sam przy nowych wpisach (prośba właściciela) — wcześniej przewijał też całą stronę
   useEffect(() => {
     const t = setTimeout(() => {
       const slimA = (a) => { const o = { ...a }; delete o._first; if (typeof o.krotki_opis === "string") o.krotki_opis = o.krotki_opis.slice(0, 700); return o; };
@@ -5865,7 +5864,6 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     <span style={{ color: "#334155" }}>{l.time} </span>{l.msg}
                   </div>
                 ))}
-                <div ref={logsEndRef} />
               </div>
               {/* Bike selector */}
               <div style={{ background: "#0d1526", border: "1px solid #1a2d4a", borderRadius: 14, padding: 20 }}>
