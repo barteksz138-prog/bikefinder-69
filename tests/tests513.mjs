@@ -32,6 +32,18 @@ await test("Dirt: ściąga widelców w prompcie i od razu wszystkie zdjęcia (8)
   });
 });
 
+await test("v6.38: Stitched 360 bez „Pro” (literówka w tytule) — ściąga z Manitou Circus Sport, bez trybu widelca seryjnego", async () => {
+  const B = { id: "2000000109", title: "Canyon Stiched 360 Dirtbike", price: 500 };
+  await twoPhase({ newOnes: [B], world: { ai: ai({ ...DIRT, decyzja: "nie", szacowana_sprzedaz_eur: 600 }) } }, async (app) => {
+    await app.waitUntil(() => genReqs(app.st).length >= 1, 15000, "analiza AI");
+    const p = promptOf(genReqs(app.st)[0]);
+    assert.ok(p.includes(GUIDE), "brak ściągi w prompcie dirta");
+    assert.ok(p.includes("Manitou Circus Sport") && p.includes("Canyon Stitched 360 bez „Pro”"), "brak Circus Sport w ściądze");
+    assert.ok(p.includes("grube lagi BEZ napisu"), "brak uwagi o grubych lagach");
+    assert.ok(!p.includes("WIDELEC SERYJNY TEGO MODELU"), "bez „Pro” nie powinno być trybu widelca seryjnego");
+  });
+});
+
 await test("Full: bez ściągi dirtowej, 4 zdjęcia, ale z zasadą o Kashimie", async () => {
   const B = { id: "2000000102", title: "Canyon Torque AL 6 2021", price: 900 };
   await twoPhase({ newOnes: [B], world: { ai: ai({ decyzja: "nie", szacowana_sprzedaz_eur: 950 }) } }, async (app) => {
