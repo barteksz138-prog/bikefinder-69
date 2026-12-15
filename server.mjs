@@ -1,0 +1,252 @@
+// DirtDealFinder — serwer lokalny na laptopie (v6.39, decyzja właściciela 15.12.2026: przeniesienie z Vercela).
+// Podaje public/index.html i uruchamia te same pliki api/*.js co Vercel (scrape, gemini, discord) — bez dodatkowych bibliotek.
+// Słucha tylko na 127.0.0.1 (z sieci nikt się nie połączy). Start: start.bat (Windows) albo `node server.mjs`.
+// Dodatkowo:
+//  - /api/migrate — przeniesienie pamięci skanera (localStorage) ze starej strony na Vercelu,
+//  - samoaktualizacja co 10 min z GitHuba (paczka tar.gz, bez Gita),
+//  - log do logs/server.log.
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.DDF_PORT) || 8069;
+const HOST = "127.0.0.1";
+const DATA_DIR = process.env.DDF_DATA_DIR || path.join(ROOT, "data");
+const LOG_DIR = process.env.DDF_LOG_DIR || path.join(ROOT, "logs");
+const REPO = "barteksz138-prog/bikefinder-69";
+const UPDATE_EVERY_MS = 10 * 60 * 1000;
+const AUTO_UPDATE = process.env.DDF_NO_UPDATE !== "1";
+// Pliki, które aktualizacja nadpisuje (reszta paczki — testy, notatki — nie jest potrzebna do działania)
+const UPDATE_PATHS = [/^api\/[^/]+\.js$/, /^public\/.+/, /^server\.mjs$/, /^[^/]+\.(bat|vbs)$/, /^package\.json$/, /^vercel\.json$/];
+// Stara strona na Vercelu może wysłać pamięć skanera (przeniesienie) — tylko z tych adresów
+const MIGRATE_ORIGINS = new Set(["https://bikefinder-69.vercel.app", `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+const MAX_BODY = 10 * 1024 * 1024;
+const MAX_MIGRATE_BODY = 60 * 1024 * 1024;
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(LOG_DIR, { recursive: true });
+
+// ── Log ──
+const LOG_FILE = path.join(LOG_DIR, "server.log");
+export const log = (msg) => {
+  const line = `${new Date().toISOString()} ${msg}\n`;
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + ".1");
+    fs.appendFileSync(LOG_FILE, line);
+  } catch {}
+  if (process.env.DDF_QUIET !== "1") process.stdout.write(line);
+};
+
+// ── Wersja (sha z GitHuba) ──
+const VERSION_FILE = path.join(DATA_DIR, "version.json");
+const readVersion = () => { try { return JSON.parse(fs.readFileSync(VERSION_FILE, "utf8")); } catch { return {}; } };
+
+// ── Handlery API: ładowane na nowo po aktualizacji (import z ?v=…), bez restartu serwera ──
+let handlerGen = 0;
+const handlerCache = new Map();
+const loadHandler = async (name) => {
+  const key = `${name}:${handlerGen}`;
+  if (!handlerCache.has(key)) {
+    const file = path.join(ROOT, "api", `${name}.js`);
+    // package.json nie ma "type": "module" — plik .js z `export default` ładujemy przez kopię .mjs
+    const tmp = path.join(DATA_DIR, `api-${name}-${handlerGen}.mjs`);
+    fs.copyFileSync(file, tmp);
+    handlerCache.set(key, import(pathToFileURL(tmp).href + `?v=${handlerGen}`).then(m => m.default));
+  }
+  return handlerCache.get(key);
+};
+const API = { "/api/scrape": "scrape", "/api/gemini": "gemini", "/api/discord": "discord" };
+
+// Odpowiedź w stylu Vercela: res.status(…).json(…) / .send(…) / .end()
+const vercelRes = (res) => {
+  res.status = (code) => { res.statusCode = code; return res; };
+  res.json = (obj) => { if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", "application/json; charset=utf-8"); res.end(JSON.stringify(obj)); return res; };
+  res.send = (body) => {
+    if (body != null && typeof body === "object" && !Buffer.isBuffer(body)) return res.json(body);
+    if (!res.getHeader("Content-Type")) res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end(body == null ? "" : body); return res;
+  };
+  return res;
+};
+
+const readBody = (req, limit) => new Promise((resolve, reject) => {
+  const chunks = []; let size = 0;
+  req.on("data", (c) => { size += c.length; if (size > limit) { reject(Object.assign(new Error("Za duże zapytanie"), { code: 413 })); req.destroy(); } else chunks.push(c); });
+  req.on("end", () => resolve(Buffer.concat(chunks)));
+  req.on("error", reject);
+});
+
+// ── Przeniesienie pamięci (localStorage) ──
+const MIGRATE_FILE = path.join(DATA_DIR, "migrate.json");
+const migrateCors = (req, res) => {
+  const origin = req.headers.origin;
+  if (origin && MIGRATE_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  // Chrome: strona z internetu → adres lokalny (Private Network Access) wymaga tej zgody w odpowiedzi
+  res.setHeader("Access-Control-Allow-Private-Network", "true");
+};
+async function handleMigrate(req, res, url) {
+  migrateCors(req, res);
+  if (req.method === "OPTIONS") return res.status(204).end();
+  const origin = req.headers.origin;
+  if (req.method === "POST") {
+    if (origin && !MIGRATE_ORIGINS.has(origin)) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+    let data;
+    try { data = JSON.parse((await readBody(req, MAX_MIGRATE_BODY)).toString("utf8")); }
+    catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, error: e.message }); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return res.status(400).json({ ok: false, error: "Oczekiwano obiektu {klucz: wartość}" });
+    const keys = Object.keys(data).filter(k => /^ddf_[a-z0-9_]+$/i.test(k) && typeof data[k] === "string");
+    if (!keys.includes("ddf_cfg")) return res.status(400).json({ ok: false, error: "Brak ddf_cfg — to nie wygląda na pamięć skanera" });
+    const clean = Object.fromEntries(keys.map(k => [k, data[k]]));
+    fs.writeFileSync(MIGRATE_FILE, JSON.stringify(clean));
+    log(`migrate: zapisano ${keys.length} kluczy (${Math.round(JSON.stringify(clean).length / 1024)} KB) od ${origin || "?"}`);
+    return res.status(200).json({ ok: true, keys: keys.length });
+  }
+  if (req.method === "GET") {
+    if (!fs.existsSync(MIGRATE_FILE)) return res.status(404).json({ ok: false });
+    if (url.searchParams.get("done") === "1") {
+      fs.renameSync(MIGRATE_FILE, path.join(DATA_DIR, `migrate-wczytane-${Date.now()}.json`));
+      log("migrate: pamięć wczytana przez stronę — plik odłożony");
+      return res.status(200).json({ ok: true });
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).send(fs.readFileSync(MIGRATE_FILE, "utf8"));
+  }
+  return res.status(405).end();
+}
+
+// ── Serwer ──
+let inFlight = 0;
+let restartWanted = false;
+export const server = http.createServer(async (req, res) => {
+  vercelRes(res);
+  const started = Date.now();
+  const url = new URL(req.url, `http://${HOST}:${PORT}`);
+  const name = API[url.pathname];
+  inFlight++;
+  res.on("close", () => {
+    inFlight--;
+    if (url.pathname.startsWith("/api/")) log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started} ms`);
+    if (restartWanted && inFlight === 0) restartNow();
+  });
+  try {
+    if (name) {
+      req.query = Object.fromEntries(url.searchParams);
+      if (req.method === "POST") {
+        const raw = await readBody(req, MAX_BODY);
+        try { req.body = raw.length ? JSON.parse(raw.toString("utf8")) : {}; } catch { return res.status(400).json({ error: "Niepoprawny JSON" }); }
+      }
+      const handler = await loadHandler(name);
+      return await handler(req, res);
+    }
+    if (url.pathname === "/api/migrate") return await handleMigrate(req, res, url);
+    if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
+    // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
+    if (url.pathname === "/api/log") {
+      const n = Math.min(2000, Math.max(1, Number(url.searchParams.get("lines")) || 200));
+      let text = ""; try { text = fs.readFileSync(LOG_FILE, "utf8"); } catch {}
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      return res.status(200).end(text.split("\n").slice(-n - 1).join("\n"));
+    }
+    if (url.pathname.startsWith("/api/")) return res.status(404).json({ error: "Nie ma takiego adresu" });
+    // Strona: plik z public/ albo index.html (jak rewrite na Vercelu)
+    const rel = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+    const file = path.join(ROOT, "public", rel);
+    const inside = file.startsWith(path.join(ROOT, "public") + path.sep);
+    const target = inside && rel && fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(ROOT, "public", "index.html");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Content-Type", target.endsWith(".html") ? "text/html; charset=utf-8" : "application/octet-stream");
+    return res.status(200).end(fs.readFileSync(target));
+  } catch (e) {
+    log(`BŁĄD ${req.method} ${url.pathname}: ${e?.stack || e}`);
+    if (!res.headersSent) return res.status(e.code === 413 ? 413 : 500).json({ error: String(e?.message || e) });
+    try { res.end(); } catch {}
+  }
+});
+// Zapytania do AI trwają do kilku minut — bez limitu czasu po stronie serwera (limity mają same handlery)
+server.requestTimeout = 0;
+server.headersTimeout = 60000;
+server.keepAliveTimeout = 5000;
+
+// ── Samoaktualizacja z GitHuba ──
+// Minimalny czytnik tar (paczka GitHuba: nagłówki pax + zwykłe pliki w katalogu „repo-sha/”)
+export function untar(buf) {
+  const files = []; let off = 0, paxPath = null;
+  const str = (b) => b.toString("utf8").replace(/\0.*$/s, "");
+  while (off + 512 <= buf.length) {
+    const h = buf.subarray(off, off + 512);
+    if (h.every(b => b === 0)) break;
+    let name = str(h.subarray(0, 100));
+    const prefix = str(h.subarray(345, 500));
+    if (prefix) name = `${prefix}/${name}`;
+    const size = parseInt(str(h.subarray(124, 136)).trim() || "0", 8);
+    const type = String.fromCharCode(h[156] || 48);
+    const data = buf.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type === "x") { const m = data.toString("utf8").match(/\d+ path=([^\n]*)\n/); paxPath = m ? m[1] : null; continue; }
+    if (type === "g") continue;
+    if (type === "0" || type === "\0") files.push({ name: paxPath || name, data: Buffer.from(data) });
+    paxPath = null;
+  }
+  return files;
+}
+// Zapisuje pliki z paczki (bez katalogu „repo-sha/” na początku) — zwraca listę zmienionych
+export function applyFiles(files, root = ROOT) {
+  const changed = [];
+  for (const f of files) {
+    const rel = f.name.split("/").slice(1).join("/");
+    if (!rel || !UPDATE_PATHS.some(re => re.test(rel)) || rel.includes("..")) continue;
+    const dest = path.join(root, rel);
+    let old = null; try { old = fs.readFileSync(dest); } catch {}
+    if (old && old.equals(f.data)) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest + ".nowy", f.data);
+    fs.renameSync(dest + ".nowy", dest);
+    changed.push(rel);
+  }
+  return changed;
+}
+function restartNow() {
+  log("aktualizacja: restart serwera (start.bat uruchomi go ponownie)");
+  server.close(); setTimeout(() => process.exit(0), 500);
+}
+export async function checkForUpdate() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/commits/main`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "dirtdealfinder-local" }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) { log(`aktualizacja: GitHub odpowiedział ${r.status}`); return; }
+    const sha = (await r.json())?.sha;
+    if (!sha || sha === readVersion().sha) return;
+    const t = await fetch(`https://codeload.github.com/${REPO}/tar.gz/${sha}`, { signal: AbortSignal.timeout(60000) });
+    if (!t.ok) { log(`aktualizacja: pobieranie paczki — ${t.status}`); return; }
+    const files = untar(zlib.gunzipSync(Buffer.from(await t.arrayBuffer())));
+    if (!files.some(f => /\/public\/index\.html$/.test(f.name))) { log("aktualizacja: paczka bez public/index.html — pomijam"); return; }
+    const changed = applyFiles(files);
+    fs.writeFileSync(VERSION_FILE, JSON.stringify({ sha, at: new Date().toISOString() }));
+    log(`aktualizacja: wersja ${sha.slice(0, 7)} — zmienione: ${changed.join(", ") || "nic"}`);
+    if (changed.some(c => c.startsWith("api/"))) handlerGen++;      // nowe handlery od następnego zapytania
+    if (changed.includes("server.mjs")) {                            // nowy serwer — restart, gdy nic nie trwa
+      restartWanted = true;
+      if (inFlight === 0) restartNow();
+      else setTimeout(restartNow, 6 * 60 * 1000);                   // najpóźniej po 6 min
+    }
+  } catch (e) { log(`aktualizacja: błąd — ${e?.message || e}`); }
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  server.on("error", (e) => {
+    if (e.code === "EADDRINUSE") { log(`Port ${PORT} jest zajęty — serwer już działa? Zamykam ten.`); process.exit(2); }
+    log(`BŁĄD serwera: ${e.message}`); process.exit(1);
+  });
+  server.listen(PORT, HOST, () => {
+    log(`DirtDealFinder działa: http://localhost:${PORT}  (wersja ${readVersion().sha?.slice(0, 7) || "z dysku"})`);
+    if (AUTO_UPDATE) { setTimeout(checkForUpdate, 15000); setInterval(checkForUpdate, UPDATE_EVERY_MS); }
+  });
+}
