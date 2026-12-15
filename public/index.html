@@ -3004,8 +3004,13 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     const reopen = Date.now() + seconds * 1000;
     scrapeBlockedUntilRef.current = Math.max(scrapeBlockedUntilRef.current, reopen);
     detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, reopen);
-    addLog("⛔ Kleinanzeigen zwróciło HTTP 402. Pobieranie wstrzymane do " + new Date(reopen).toLocaleString("pl-PL"), "error");
-    notifyStatus("scrape_402", "Kleinanzeigen zwróciło HTTP 402. Skan i pobieranie szczegółów wstrzymano. Oferty oczekujące zostają w kolejce.");
+    const hostingDisabled = response.headers.get("x-vercel-error") === "DEPLOYMENT_DISABLED";
+    const source = hostingDisabled
+      ? "Vercel zwrócił HTTP 402 (DEPLOYMENT_DISABLED). Sprawdź stan hostingu."
+      : "Kleinanzeigen zwróciło HTTP 402.";
+    addLog("⛔ " + source + " Pobieranie wstrzymane do " + new Date(reopen).toLocaleString("pl-PL"), "error");
+    notifyStatus("scrape_402", source + " Skan i pobieranie szczegółów wstrzymano. Oferty oczekujące zostają w kolejce.");
+    return hostingDisabled ? "HTTP 402 — wdrożenie Vercel wyłączone" : "HTTP 402";
   };
   const scrapeKleinanzeigen = async (bike, range) => {
     // Kategorie mają gotowy URL z filtrem Kleinanzeigen (np. type_s:mountainbike)
@@ -3077,8 +3082,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     try {
       resp = await fetch(`/api/scrape?url=${encodeURIComponent(listing.href)}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
       if (resp.status === 402) {
-        pauseAfterHttp402(resp);
-        return { ok: false, blocked: true, reason: "HTTP 402" };
+        return { ok: false, blocked: true, reason: pauseAfterHttp402(resp) };
       }
       if (resp.status === 403 || resp.status === 429) return { ok: false, blocked: true, reason: `HTTP ${resp.status}` };
       if (resp.status === 404 || resp.status === 410) return { ok: false, gone: true, reason: "ogłoszenie usunięte" };

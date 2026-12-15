@@ -33,3 +33,5 @@ Po wdrożeniu wpisz w Discord Developer Portal adres Interactions Endpoint URL k
 ## Kleinanzeigen i HTTP 402
 
 HTTP 402 otrzymane podczas pobierania wstrzymuje wyszukiwanie i pobieranie szczegółów. Oczekujące oferty pozostają w kolejce. Czas wynika z Retry-After, a bez nagłówka wynosi 6 godzin. Przy skonfigurowanym Redisie przerwa działa także między instancjami Vercela. Kod 402 przychodzi z odpowiedzi upstream, a jego przyczyna może zależeć od portalu lub sieci. Przerwa ogranicza bezcelowe zapytania.
+
+Jeśli odpowiedź 402 zawiera DEPLOYMENT_DISABLED w nagłówku x-vercel-error, to błąd hostingu Vercel. Sprawdź stan projektu i konta w panelu Vercela. W takiej sytuacji żądanie nie dociera do skanera ani Kleinanzeigen.

@@ -40,6 +40,24 @@ try {
   await app.waitStopped();
 } finally {
   await app.close();
+}
+
+const blockedApp = await openApp({
+  world: {
+    search: () => ({ status: 402, headers: { "x-vercel-error": "DEPLOYMENT_DISABLED", "Retry-After": "75" } }),
+    ai: () => { throw new Error("Nie powinno być oceny z niedostępnego wdrożenia"); },
+  },
+});
+try {
+  await blockedApp.start();
+  await blockedApp.waitLog(/Vercel zwrócił HTTP 402 \(DEPLOYMENT_DISABLED\)/);
+  await blockedApp.waitLog(/Cykl #1 zakończony/);
+  assert.equal(Object.values(blockedApp.st.searchCalls).reduce((a, b) => a + b, 0), 1);
+  assert.deepEqual(blockedApp.st.errors, []);
+  await blockedApp.stop();
+  await blockedApp.waitStopped();
+} finally {
+  await blockedApp.close();
   await closeBrowser();
 }
 console.log("DISCORD SCANNER TEST OK");
