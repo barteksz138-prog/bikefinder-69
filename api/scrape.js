@@ -1,3 +1,9 @@
+import { Redis } from "@upstash/redis";
+import { retryDelay, scrapeCooldown } from "../lib/scrape-cooldown.js";
+
+const redis = process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? Redis.fromEnv() : null;
+const cooldown = scrapeCooldown(redis);
+
 const SCRAPE_TIMEOUT_MS = 20000;      // v6.4
 const SCRAPE_MAX_CHARS = 4_000_000;  // v6.4: strona wyników ~650 tys., ogłoszenia ~270 tys. znaków
 const SCRAPE_MAX_REDIRECTS = 5;      // v6.11
@@ -6,6 +12,7 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Expose-Headers", "Retry-After");
   if (req.method === "OPTIONS") return res.status(200).end();
   if (req.method !== "GET") return res.status(405).end();
   const { url } = req.query;
@@ -16,11 +23,16 @@ export default async function handler(req, res) {
   // nie pomyliła odrzuconego linku z blokadą ze strony Kleinanzeigen.
   let target;
   try { target = new URL(url); } catch { return res.status(400).json({ error: "Niepoprawny url" }); }
-  if (target.protocol !== "https:" || !["www.kleinanzeigen.de", "kleinanzeigen.de"].includes(target.hostname)) {
+  if (target.protocol !== "https:" || target.port || target.username || target.password || !KA_HOSTS.includes(target.hostname)) {
     return res.status(400).json({ error: "Dozwolone są tylko adresy kleinanzeigen.de" });
   }
 
   try {
+    const remaining = await cooldown.remaining();
+    if (remaining > 0) {
+      res.setHeader("Retry-After", String(remaining));
+      return res.status(402).json({ error: "Wstrzymano pobieranie po odpowiedzi HTTP 402 z Kleinanzeigen." });
+    }
     // v6.4: limit czasu (wisząca odpowiedź nie blokuje funkcji) i kontrola domeny po przekierowaniach
     // (krótki adres /s-anzeige/<numer> przekierowuje na pełny — zostaje w kleinanzeigen.de)
     // v6.11: przekierowania obsługujemy sami (redirect: "manual") i sprawdzamy host PRZED pójściem dalej —
@@ -39,7 +51,7 @@ export default async function handler(req, res) {
       if (hop >= SCRAPE_MAX_REDIRECTS) return res.status(502).json({ error: "Za dużo przekierowań" });
       let next;
       try { next = new URL(loc, cur); } catch { return res.status(502).json({ error: "Niepoprawne przekierowanie" }); }
-      if (next.protocol !== "https:" || !KA_HOSTS.includes(next.hostname)) {
+      if (next.protocol !== "https:" || next.port || next.username || next.password || !KA_HOSTS.includes(next.hostname)) {
         return res.status(502).json({ error: `Przekierowanie poza kleinanzeigen.de (${next.hostname})` });
       }
       cur = next;
@@ -48,6 +60,13 @@ export default async function handler(req, res) {
     try { finalHost = new URL(resp.url || cur.toString()).hostname; } catch {}
     if (finalHost && !KA_HOSTS.includes(finalHost)) {
       return res.status(502).json({ error: `Przekierowanie poza kleinanzeigen.de (${finalHost})` });
+    }
+    if (resp.status === 402) {
+      const seconds = retryDelay(resp.headers?.get?.("retry-after"));
+      await cooldown.pause(seconds);
+      await resp.body?.cancel();
+      res.setHeader("Retry-After", String(seconds));
+      return res.status(402).json({ error: "Kleinanzeigen zwróciło HTTP 402. Pobieranie zostało wstrzymane." });
     }
     let html = await resp.text();
     if (html.length > SCRAPE_MAX_CHARS) return res.status(502).json({ error: `Odpowiedź za duża (${html.length} znaków)` });

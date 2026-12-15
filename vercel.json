@@ -1,8 +1,28 @@
 {
-  "rewrites": [
-    { "source": "/api/scrape", "destination": "/api/scrape.js" },
-    { "source": "/api/discord", "destination": "/api/discord.js" },
-    { "source": "/api/gemini", "destination": "/api/gemini.js" },
-    { "source": "/(.*)", "destination": "/public/index.html" }
-  ]
+    "rewrites":  [
+                     {
+                         "destination":  "/api/discord-interactions.js",
+                         "source":  "/api/discord-interactions"
+                     },
+                     {
+                         "destination":  "/api/discord-bridge.js",
+                         "source":  "/api/discord-bridge"
+                     },
+                     {
+                         "source":  "/api/scrape",
+                         "destination":  "/api/scrape.js"
+                     },
+                     {
+                         "source":  "/api/discord",
+                         "destination":  "/api/discord.js"
+                     },
+                     {
+                         "source":  "/api/gemini",
+                         "destination":  "/api/gemini.js"
+                     },
+                     {
+                         "source":  "/(.*)",
+                         "destination":  "/public/index.html"
+                     }
+                 ]
 }

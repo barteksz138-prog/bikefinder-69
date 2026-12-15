@@ -1,11 +1,16 @@
 {
-  "name": "dirtdealfinder",
-  "version": "2.0.0",
-  "description": "Automatyczny skaner okazyjnych rowerów MTB z Kleinanzeigen",
-  "scripts": {
-    "dev": "vercel dev"
-  },
-  "engines": {
-    "node": ">=18"
-  }
+    "name":  "dirtdealfinder",
+    "version":  "2.0.0",
+    "description":  "Automatyczny skaner okazyjnych rowerĂłw MTB z Kleinanzeigen",
+    "scripts":  {
+                    "dev":  "vercel dev"
+                },
+    "engines":  {
+                    "node":  "\u003e=18"
+                },
+    "dependencies":  {
+                         "@upstash/redis":  "^1.34.3",
+                         "@vercel/functions":  "^3.0.0"
+                     },
+    "type":  "module"
 }

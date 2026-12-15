@@ -1657,6 +1657,7 @@ const minYearFor = (listing) => isRoad(listing) ? ROAD_MIN_YEAR : Math.max(MIN_B
 
 // Okazja zapisana do wysyłki — tylko pola potrzebne do wiadomości na Discordzie
 const dealSnapshot = (a) => ({
+  _decisionModel: a._decisionModel ?? null, decyzja: a.decyzja,
   typ_roweru: a.typ_roweru, fakty: { rocznik: a.fakty?.rocznik ?? null, rocznik_zrodlo: a.fakty?.rocznik_zrodlo ?? "brak", rocznik_zakres: a.fakty?.rocznik_zakres ?? null },
   _summary: a._summary ?? null,
   przewidywany_zysk: a.przewidywany_zysk, transport_eur: a.transport_eur ?? null, krotki_opis: a.krotki_opis,
@@ -1692,7 +1693,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.38 (2026-12-11)";
+const APP_VERSION = "v6.39 (2026-12-15)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1901,6 +1902,10 @@ function App() {
   const [priceKnowledge, setPriceKnowledge] = useState(() => {
     try { return JSON.parse(localStorage.getItem("ddf_price_knowledge") || "[]"); } catch { return []; }
   });
+  const [discordBridgeKey, setDiscordBridgeKey] = useState(cfg.discordBridgeKey || "");
+  const bridgeChannelsRef = useRef({ near: false, uncertain: false });
+  const bridgeNextPollRef = useRef(0);
+  const discordWorkerRef = useRef(null);
   const [discordWebhook, setDiscordWebhook] = useState(cfg.discordWebhook || "");
   const [discordThread,  setDiscordThread]  = useState(cfg.discordThread || "");
   const [uncertainWebhook, setUncertainWebhook] = useState(cfg.uncertainWebhook || "");
@@ -2259,7 +2264,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, discordBridgeKey, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2269,7 +2274,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBridgeKey, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -2495,7 +2500,7 @@ function App() {
       // v5.14: koszt KAŻDEGO zapytania w logu — tokeny wejścia (w tym z cache i zapis do cache), wyjścia (z myśleniem), zdjęcia
       addLog(`💲 ${usedModel}${viaLabel} [${stage}]: wejście ${u.promptTokenCount || 0} tok (z cache ${u.cachedContentTokenCount || 0}${u.cacheWriteTokenCount ? `, zapis do cache ${u.cacheWriteTokenCount}` : ""}), wyjście ${(u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0)} tok${nImg ? `, zdjęć ${nImg}` : ""} → ${(usd * USD_PLN_RATE * 100).toFixed(2)} gr`, "info");
     }
-    return data;
+    return { ...data, _decisionModel: usedModel };
   };
 
   const sendChatMessage = async () => {
@@ -2574,6 +2579,37 @@ function App() {
       return { ok: false, status: 0, retryAfter: null, error: e?.message || "błąd sieci" };
     }
   };
+  const callDiscordBridge = async (action, data = {}) => {
+    try {
+      const response = await fetch("/api/discord-bridge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + discordBridgeKey.trim() },
+        body: JSON.stringify({ action, ...data }),
+        signal: requestSignal(DISCORD_TIMEOUT_MS, false),
+      });
+      const result = await response.json().catch(() => null);
+      return result || { ok: false, status: response.status, error: "Niepoprawna odpowiedź połączenia z botem" };
+    } catch (e) {
+      return { ok: false, status: 0, error: e?.message || "błąd sieci" };
+    }
+  };
+  const botEvaluation = (listing, analysis = {}, fallbackVerdict = "uncertain", fallbackReason) => ({
+    url: listing.href,
+    title: listing.title,
+    category: analysis.typ_roweru || (isRoad(listing) ? "road" : "mtb"),
+    verdict: ({ tak: "approved", nie: "rejected", niepewne: "uncertain" })[analysis.decyzja] || fallbackVerdict,
+    model: analysis._decisionModel || (/odrzucon[ae].*groq/i.test(analysis.krotki_opis || "")
+      ? "Groq — klasyfikacja" : "Brak zapisanego modelu"),
+    reason: fallbackReason || analysis.krotki_opis || analysis._summary || "Wymaga ręcznego sprawdzenia.",
+    priceEur: listing.price ?? null,
+  });
+  const botNoticeId = (category, listing, analysis) => category + "-" + hashStr(
+    [listing.listingId, listing.price, analysis?.krotki_opis].join("|"));
+  const sendBotListing = (category, listing, analysis, payload, verdict, reason) => callDiscordBridge("publish", {
+    category, payload, evaluation: botEvaluation(listing, analysis, verdict, reason),
+    noticeId: botNoticeId(category, listing, analysis),
+  });
+  const hasNearDiscord = () => discordBridgeKey ? bridgeChannelsRef.current.near : Boolean(nearWebhook);
   const callDiscord = (payload) => postDiscord(discordWebhook, discordThread, payload);
   const callRoadDiscord = (payload) => postDiscord(roadWebhook, "", payload); // v6.16: opcjonalny osobny kanał okazji szos / graveli
   // v5.11: komunikat o problemie (brak środków AI, blokada, budżet…) — na webhook statusu albo, gdy pusty, na kanał okazji.
@@ -2581,11 +2617,13 @@ function App() {
   const statusNotifiedRef = useRef({});
   const notifyStatus = async (kind, text) => {
     const url = statusWebhook || discordWebhook;
-    if (!url) return;
+    if (!url && !discordBridgeKey) return;
     const now = Date.now();
     if (now - (statusNotifiedRef.current[kind] || 0) < STATUS_NOTIFY_COOLDOWN_MS) return;
     statusNotifiedRef.current[kind] = now;
-    const r = await postDiscord(url, statusWebhook ? "" : discordThread, { content: `⚙️ **DirtDealFinder — problem** (${new Date().toLocaleString("pl-PL")})\n${text}`.slice(0, 1900) });
+    const statusPayload = { content: `⚙️ **DirtDealFinder — problem** (${new Date().toLocaleString("pl-PL")})\n${text}`.slice(0, 1900) };
+    const r = discordBridgeKey ? await callDiscordBridge("publish", { category: "status", payload: statusPayload })
+      : await postDiscord(url, statusWebhook ? "" : discordThread, statusPayload);
     if (!r.ok) { statusNotifiedRef.current[kind] = 0; addLog(`⚠️ Nie udało się wysłać komunikatu o problemie na Discord (${describeDiscordError(r)})`, "error"); }
   };
   const callNearDiscord = (payload) => nearWebhook
@@ -2960,6 +2998,20 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
   const searchUrlFor = (bike, range) => bike.profile === "road" ? roadSearchUrl(bike, range ? range[0] : minListingPrice, range ? range[1] : roadMaxBuyPrice) : bike.isCategory
     ? bike.categoryUrl.replace("/s-fahrraeder/", "/s-fahrraeder/anzeige:angebote/").replace(/preis:(\d+):\//, (m0, lo) => `preis:${range ? range[0] : lo}:${range ? range[1] : maxBuyPrice}/`)
     : `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/preis:${range ? range[0] : minListingPrice}:${range ? range[1] : maxBuyPrice}/${encodeURIComponent(bike.query)}/k0c217+fahrraeder.type_s:(ebike%2Cmountainbike)`;
+  const pauseAfterHttp402 = (response) => {
+    const requested = Number(response.headers.get("retry-after"));
+    const seconds = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 172800) : 21600;
+    const reopen = Date.now() + seconds * 1000;
+    scrapeBlockedUntilRef.current = Math.max(scrapeBlockedUntilRef.current, reopen);
+    detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, reopen);
+    const hostingDisabled = response.headers.get("x-vercel-error") === "DEPLOYMENT_DISABLED";
+    const source = hostingDisabled
+      ? "Vercel zwrócił HTTP 402 (DEPLOYMENT_DISABLED). Sprawdź stan hostingu."
+      : "Kleinanzeigen zwróciło HTTP 402.";
+    addLog("⛔ " + source + " Pobieranie wstrzymane do " + new Date(reopen).toLocaleString("pl-PL"), "error");
+    notifyStatus("scrape_402", source + " Skan i pobieranie szczegółów wstrzymano. Oferty oczekujące zostają w kolejce.");
+    return hostingDisabled ? "HTTP 402 — wdrożenie Vercel wyłączone" : "HTTP 402";
+  };
   const scrapeKleinanzeigen = async (bike, range) => {
     // Kategorie mają gotowy URL z filtrem Kleinanzeigen (np. type_s:mountainbike)
     // Modele/marki konkretne używają wyszukiwania po frazie + DOPIĘTEGO filtra
@@ -2972,6 +3024,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     await kaSlot();
     if (!runningRef.current) throw new Error("zatrzymano");
     const resp = await fetch(`/api/scrape?url=${encodeURIComponent(url)}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
+    if (resp.status === 402) pauseAfterHttp402(resp);
     if (!resp.ok) throw new Error(`Scrape HTTP ${resp.status}`);
     return resp.text();
   };
@@ -3028,6 +3081,9 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     let resp, html;
     try {
       resp = await fetch(`/api/scrape?url=${encodeURIComponent(listing.href)}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
+      if (resp.status === 402) {
+        return { ok: false, blocked: true, reason: pauseAfterHttp402(resp) };
+      }
       if (resp.status === 403 || resp.status === 429) return { ok: false, blocked: true, reason: `HTTP ${resp.status}` };
       if (resp.status === 404 || resp.status === 410) return { ok: false, gone: true, reason: "ogłoszenie usunięte" };
       if (!resp.ok) return { ok: false, reason: `HTTP ${resp.status}` };
@@ -3943,7 +3999,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             delete parsed.zdjecia;
           }
 
-          return parsed;
+          return { ...parsed, _decisionModel: data?._decisionModel || null };
 
         } catch (e) {
           if (e?.budget) return { _budget: true, reason: e.message };   // twardy limit budżetu — nic nie wysłano
@@ -4104,7 +4160,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // dokładniejsza przy wyniku tuż pod progiem), bez weryfikacji modelem weryfikacji (Sonnet, v6.7). Weryfikację przechodzi tylko „tak”.
     if (current.decyzja !== "tak") {
       // Bez pełnego opisu (strona ogłoszenia niedostępna) „na granicy” nie idzie — ocena z samego fragmentu jest za słaba
-      if (!listing.fullDesc && current.decyzja === "nie" && nearWebhook && nearDealOf(current)) {
+      if (!listing.fullDesc && current.decyzja === "nie" && hasNearDiscord() && nearDealOf(current)) {
         addLog(`⚠️ „Na granicy” bez pełnego opisu — nie wysyłam — ${listing.title}`, "info");
         return { ...current, _nearSkip: true };
       }
@@ -4214,7 +4270,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       analysis.ostrzezenia ? `⚠️ Do sprawdzenia: ${analysis.ostrzezenia}` : null,
       analysis._summary ? `📝 ${analysis._summary}` : null,
     ].filter(Boolean).join("\n");
-    return postWithRetry(isRoad(listing) && roadWebhook ? callRoadDiscord : callDiscord, { embeds: [embed] }, fallback);
+    const send = discordBridgeKey
+      ? (payload) => sendBotListing(isRoad(listing) ? "road" : "deal", listing, analysis, payload, "approved")
+      : isRoad(listing) && roadWebhook ? callRoadDiscord : callDiscord;
+    return postWithRetry(send, { embeds: [embed] }, fallback);
   };
 
   // Wysyłka z jedną ponowną próbą przy krótkim limicie Discorda (429). Odmowa treści (400, np. zepsute zdjęcie
@@ -4320,7 +4379,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       footer: { text: `DirtDealFinder • ${new Date().toLocaleString("pl-PL")}` },
     };
     const fallback = `🤏 **NA GRANICY:** ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€\n${listing.href}\n${msg}`;
-    return postWithRetry(callNearDiscord, { embeds: [embed] }, fallback);
+    const send = discordBridgeKey ? (payload) => sendBotListing("near", listing, a, payload, "rejected") : callNearDiscord;
+    return postWithRetry(send, { embeds: [embed] }, fallback);
   };
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -4469,6 +4529,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   });
   const pushResult = (listing, analysis, status = "skip") => {
     const id = Date.now() + Math.random();
+    if (discordBridgeKey && listing.href && analysis.decyzja) {
+      void callDiscordBridge("record", { evaluation: botEvaluation(listing, analysis) });
+    }
     setResults(prev => [{ id, listing, analysis, status, at: Date.now(), timestamp: new Date().toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) }, ...prev].slice(0, 400));
     return id;
   };
@@ -4554,7 +4617,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           const det = await fetchListingDetails(item.listing);
           touchActivity();
           if (!runningRef.current) return;
-          if (det.blocked) detailBlockedUntilRef.current = Date.now() + DETAIL_BLOCK_PAUSE_MS;
+          if (det.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
           if (det.gone) {
             outboxRef.current = outboxRef.current.filter(o => o.id !== item.id);
             persistOutbox();
@@ -4654,7 +4717,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       for (const item of outboxRef.current.filter(o => o.kind === "near")) {
         if (!runningRef.current) return;
         const drop = () => { outboxRef.current = outboxRef.current.filter(o => o.id !== item.id); persistOutbox(); };
-        if (!nearWebhook) { drop(); continue; }
+        if (!hasNearDiscord()) { drop(); continue; }
         const r = await sendNearToDiscord(item);
         if (r.ok) { drop(); addLog(`🤏 Wysłano „na granicy okazji”: ${item.listing.title} — proponuj ${item.near.offer}€`, "success"); continue; }
         if (r.stopped) return; // v5.14: STOP — zostaje w kolejce
@@ -4668,7 +4731,23 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (!uncertain) return;
     const unc = outboxRef.current.filter(o => o.kind === "uncertain");
     if (unc.length === 0) return;
-    if (!uncertainWebhook) {
+    if (discordBridgeKey && bridgeChannelsRef.current.uncertain) {
+      for (const item of unc) {
+        if (!runningRef.current) return;
+        const summary = ["❓ **Niepewny rower:** " + item.listing.title, item.reason, item.listing.href]
+          .filter(Boolean).join("\n").slice(0, 1900);
+        const send = (payload) => sendBotListing("uncertain", item.listing, item.analysis, payload, "uncertain", item.reason);
+        const r = await postWithRetry(send, { content: summary });
+        if (!r.ok) {
+          addLog("⚠️ Nie wysłano niepewnej oferty: " + describeDiscordError(r), "error");
+          break;
+        }
+        outboxRef.current = outboxRef.current.filter(o => o.id !== item.id);
+        persistOutbox();
+      }
+      return;
+    }
+    if (discordBridgeKey || !uncertainWebhook) {
       outboxRef.current = outboxRef.current.filter(o => o.kind !== "uncertain");
       persistOutbox();
       addLog(`❓ ${unc.length} niepewnych rowerów (brak webhooka „niepewne” — ustaw go w Ustawieniach, żeby dostawać listę)`, "info");
@@ -4974,7 +5053,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             rejectJob(job, { typ_roweru: groqType === "niepewne" ? "?" : groqType, decyzja: "nie", oplaca_sie: false, krotki_opis: "Ogłoszenie usunięte przed analizą" });
             continue;
           } else if (det.blocked) {
-            detailBlockedUntilRef.current = Date.now() + DETAIL_BLOCK_PAUSE_MS;
+            detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
             addLog(`⛔ Kleinanzeigen blokuje strony ogłoszeń (${det.reason}) — wstrzymuję pobieranie pełnych opisów na 30 min; oferty czekają w kolejce (do 2 h), potem ocena z fragmentu`, "error");
             notifyStatus("detail_blocked", `⛔ Kleinanzeigen blokuje strony ogłoszeń (${det.reason}). Pobieranie opisów wstrzymane na 30 min — oferty czekają w kolejce.`);
             if (waitForDetails()) { deferred++; continue; }
@@ -5122,7 +5201,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (analysis.decyzja === "tak" && job.detailNoPrice) {
           const why = `wyglądało na okazję (zysk ~${analysis.przewidywany_zysk}€), ale strona ogłoszenia nie pokazała ceny — cena z listy ${listing.price ?? "?"}€ niepotwierdzona`;
           addLog(`❓ ${why}: ${listing.title}`, "info");
-          addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: why });
+          addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: why, analysis: { ...dealSnapshot(analysis), decyzja: "niepewne" } });
           pushResult(listing, { ...analysis, decyzja: "niepewne", krotki_opis: `${why}. ${analysis.krotki_opis || ""}` }, "skip");
         } else if (analysis.decyzja === "tak") {
           addLog(`✅ OKAZJA! [${analysis.typ_roweru}] ${listing.title} | zakup: ${analysis.cena_zakupu_eur ?? "?"}€ → sprzedaż PL: ${analysis.szacowana_sprzedaz_eur ?? "?"}€ | zysk po transporcie: ~${analysis.przewidywany_zysk}€`, "success");
@@ -5132,7 +5211,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           await flushOutbox({ uncertain: false });
         } else if (analysis.decyzja === "niepewne") {
           addLog(`❓ Niepewne [${analysis.typ_roweru}] — ${listing.title} | zakup: ${analysis.cena_zakupu_eur ?? "?"}€ — ${analysis.krotki_opis || "za mało informacji"}`, "info");
-          addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: analysis.krotki_opis || "za mało informacji" });
+          addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: analysis.krotki_opis || "za mało informacji", analysis: dealSnapshot(analysis) });
           pushResult(listing, analysis, "skip");
         } else {
           const reason = analysis.odrzucenie === "czesc" ? `z opisu: sama część, nie kompletny rower`
@@ -5160,8 +5239,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           const near = analysis._nearSkip ? null : nearDealOf(analysis); // v6.13: „na granicy” z wyniku Haiku; bez pełnego opisu nie wysyłamy
           if (near) {
             analysis.krotki_opis = `${analysis.krotki_opis || ""} 🤏 Na granicy: opłaca się do ${near.maxPrice}€ — proponuj ${near.offer}€.`;
-            addLog(`🤏 Na granicy okazji: ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€${nearWebhook ? "" : " (ustaw webhook „Na granicy okazji”, żeby dostawać to na Discord)"}`, "info");
-            if (nearWebhook) {
+            addLog(`🤏 Na granicy okazji: ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€${hasNearDiscord() ? "" : " (ustaw kanał „Na granicy okazji”, żeby dostawać to na Discord)"}`, "info");
+            if (hasNearDiscord()) {
               addToOutbox({ kind: "near", listing: slimListing(listing), analysis: dealSnapshot(analysis), near });
               await flushOutbox({ uncertain: false });
             }
@@ -5248,6 +5327,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           blocked = cards.blocked === true;
         } catch (e) {
           if (!runningRef.current) break;
+          if (e.message === "Scrape HTTP 402") break;
           if (/Scrape HTTP (403|429)/.test(e.message)) blocked = true;
           else { st.discover.shift(); addLog(`⚠️ Nocne szukanie „za drogich” — ${bike.label}: ${String(e.message).slice(0, 120)} — pomijam to wyszukiwanie tej nocy`, "error"); continue; }
         }
@@ -5295,7 +5375,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       if (!runningRef.current) { st.queue.unshift(id); st.checked--; break; }
       if (det.blocked) {
         st.queue.unshift(id); st.checked--;
-        detailBlockedUntilRef.current = Date.now() + DETAIL_BLOCK_PAUSE_MS; // v6.11: przerwa jak w etapie 2 (wcześniej kolejne zapytanie co cykl)
+        detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS); // v6.11: przerwa jak w etapie 2 (wcześniej kolejne zapytanie co cykl)
         addLog(`⛔ Nocne sprawdzanie cen: Kleinanzeigen blokuje (${det.reason || "403"}) — przerwa w pobieraniu stron ogłoszeń na 30 min`, "error");
         notifyStatus("detail_blocked", `⛔ Kleinanzeigen blokuje strony ogłoszeń (${det.reason || "403"}) podczas nocnego sprawdzania cen. Pobieranie stron wstrzymane na 30 min — oferty czekają w kolejce.`);
         break;
@@ -5426,6 +5506,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         scrapeOk = !blocked && !priceBroken && !suspiciousEmpty; // prawidłowo pusta strona to poprawny wynik; captcha — nie (nie ruszamy stanu wyszukiwania)
       } catch (e) {
         if (!runningRef.current) return;
+        if (e.message === "Scrape HTTP 402") break;
         if (/Scrape HTTP (403|429)/.test(e.message)) blocked = true;
         addLog(`⚠️ ${bike.label}: błąd scraping — ${e.message}`, "error");
       }
@@ -5637,11 +5718,44 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const cycleBudgetRef = useRef(null);
   const aiWakeRef = useRef(null);
   const wakeAiWorker = () => { const w = aiWakeRef.current; aiWakeRef.current = null; if (w) w(); };
+  discordWorkerRef.current = async (cb) => {
+    if (!discordBridgeKey || Date.now() < bridgeNextPollRef.current || Date.now() < detailBlockedUntilRef.current
+        || Date.now() < aiPauseUntilRef.current || cb.halted || cb.analyses >= maxGeminiPerCycle || getAiTier() === "stop") return;
+    bridgeNextPollRef.current = Date.now() + 15000;
+    const claim = await callDiscordBridge("claim");
+    if (!runningRef.current || !claim.ok || !claim.job) return;
+
+    const { id, lease, listing: requested } = claim.job;
+    const complete = (result) => callDiscordBridge("complete", { id, lease, ...result });
+    const details = await fetchListingDetails({ href: requested.url });
+    if (!runningRef.current) return;
+    if (!details.ok) {
+      if (details.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
+      await complete({ error: "Nie udało się pobrać ogłoszenia: " + details.reason + "." });
+      return;
+    }
+    const road = /\b(rennrad|road bike|gravel|cyclocross)\b/i.test(details.title + " " + details.desc.slice(0, 300));
+    const listing = {
+      listingId: requested.id, title: details.title || "Ogłoszenie " + requested.id, href: requested.url,
+      price: details.price, desc: details.desc, fullDesc: details.desc, images: details.images,
+      sellerId: details.sellerId, bike: "Sprawdzenie z Discorda", ...(road ? { profile: "road" } : {}),
+    };
+    cb.analyses++;
+    const type = groqClassifierKey ? await classifyWithGroq(listing) : "niepewne";
+    if (!runningRef.current) return;
+    const analysis = await analyzeWithGemini(listing, type);
+    if (!runningRef.current || analysis?._aborted) return;
+    if (!analysis?.decyzja || analysis._budget || analysis._fatal) {
+      await complete({ error: "Skaner nie mógł dokończyć oceny. Sprawdź budżet i dostępność modelu w skanerze." });
+      return;
+    }
+    await complete({ evaluation: botEvaluation(listing, analysis) });
+  };
   const aiWorkerLoop = async () => {
     while (runningRef.current) {
       const cb = cycleBudgetRef.current;
       if (cb) {
-        try { await runStage2Ref.current(cb, { worker: true }); } // v6.4 (B1): nie wersja z chwili Startu
+        try { await discordWorkerRef.current?.(cb); await runStage2Ref.current(cb, { worker: true }); } // v6.4 (B1): nie wersja z chwili Startu
         catch (e) { if (runningRef.current) addLog(`❌ Nieoczekiwany błąd analizy w tle: ${e?.message || e} — oferty zostają w kolejce`, "error"); }
       }
       if (!runningRef.current) break;
@@ -5680,7 +5794,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (!hasAiRoute(geminiModel)) { addLog(`❌ ${noAiRouteMsg(geminiModel, "an")}`, "error"); setTab("settings"); return; }
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
     if (!hasAiRoute(strongModel, "ver")) { addLog(`❌ ${noAiRouteMsg(strongModel, "ver")}`, "error"); setTab("settings"); return; }
-    if (!discordWebhook) { addLog("❌ Brak Discord Webhook",    "error"); setTab("settings"); return; }
+    if (discordBridgeKey) {
+      const bridge = await callDiscordBridge("config");
+      if (!bridge.ok) { addLog("❌ Bot Discord: " + describeDiscordError(bridge), "error"); setTab("settings"); return; }
+      bridgeChannelsRef.current = bridge.channels;
+    } else if (!discordWebhook) { addLog("❌ Brak ustawień Discord", "error"); setTab("settings"); return; }
     if (runningRef.current || startingRef.current) return;
     startingRef.current = true;
     const gotLock = await acquireScanLock();
@@ -6533,8 +6651,14 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 <div className="card-title">💬 Discord</div>
                 <div className="card-sub">Kanały na okazje, oferty niepewne, „na granicy” i komunikaty o problemach.</div>
               <div className="fld">
+                <label htmlFor="discord-bridge-key">Klucz połączenia z botem Discord</label>
+                <input id="discord-bridge-key" type="password" autoComplete="off" value={discordBridgeKey}
+                  onChange={e => setDiscordBridgeKey(e.target.value)} />
+                <div className="hint">Wpisz DISCORD_BRIDGE_KEY ustawiony w Vercelu. Token bota wpisuje się wyłącznie w Vercelu.</div>
+              </div>
+              <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
-                  Webhook URL *
+                  Webhook URL (tryb dotychczasowy)
                 </label>
                 <input type="password" placeholder="https://discord.com/api/webhooks/..."
                   value={discordWebhook} onChange={e => setDiscordWebhook(e.target.value)} />
@@ -6544,9 +6668,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               </div>
 
               <button onClick={async () => {
-                if (!discordWebhook) { addLog("❌ Brak webhook URL", "error"); return; }
+                if (!discordBridgeKey && !discordWebhook) { addLog("❌ Brak ustawień Discord", "error"); return; }
                 try {
-                  const r = await callDiscord({ content: "✅ **DirtDealFinder** połączony! Okazje będą tu trafiać 🚲" });
+                  const payload = { content: "✅ **DirtDealFinder** połączony! Okazje będą tu trafiać 🚲" };
+                  const r = discordBridgeKey ? await callDiscordBridge("publish", { category: "deal", test: true, payload })
+                    : await callDiscord(payload);
                   if (r.ok) addLog("✅ Test Discord – OK!", "success");
                   else addLog(`❌ Webhook: ${describeDiscordError(r)}`, "error");
                 } catch (e) { addLog(`❌ ${e.message}`, "error"); }
@@ -6554,7 +6680,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 width: "100%", padding: "10px 0", borderRadius: 10,
                 border: "1px solid #5865f255", background: "#5865f218",
                 color: "#7c8cf8", fontWeight: 700, fontSize: 13,
-              }}>📡 Test webhook</button>
+              }}>📡 Test Discord</button>
 
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#f59e0b", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8 }}>
