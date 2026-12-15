@@ -1,6 +1,6 @@
 // v6.4: api/scrape.js — tylko kleinanzeigen.de, kontrola domeny po przekierowaniu, limit czasu i rozmiaru, przycinanie stron wyników
 import assert from "node:assert/strict";
-import handler from "./.build/scr.mjs";
+import handler from "../api/scrape.js";
 const mkRes = () => { const r = { code: 200, headers: {}, body: null, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, send(b) { this.body = b; return this; }, end() { return this; } }; return r; };
 const call = async (url) => { const res = mkRes(); await handler({ method: "GET", query: { url } }, res); return res; };
 let mock = null;
