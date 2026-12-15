@@ -1,0 +1,27 @@
+# Skaner na laptopie (od v6.39)
+
+Od 15.12.2026 skaner działa na laptopie właściciela zamiast na Vercelu (Vercel Hobby wstrzymał projekt po przekroczeniu limitu „Fluid Active CPU”, do 14.01.2027). Pliki dla Vercela zostają — po wykupieniu Pro albo po 14.01 skaner zadziała tam bez zmian.
+
+## Jak to działa
+- `server.mjs` — serwer Node bez dodatkowych bibliotek, **tylko na tym komputerze**: `http://localhost:8069` (127.0.0.1, z sieci nikt się nie połączy).
+- Podaje `public/index.html` i uruchamia te same `api/scrape.js`, `api/gemini.js`, `api/discord.js` co Vercel. Brak limitu 300 s na zapytanie.
+- **Samoaktualizacja co 10 min**: serwer sprawdza gałąź `main` na GitHubie i pobiera paczkę (tar.gz, bez Gita). Nadpisuje tylko `api/*.js`, `public/`, `server.mjs`, `*.bat` / `*.vbs`, `package.json`, `vercel.json`. Nowe `api/*.js` działają od następnego zapytania, nowy `public/index.html` — po odświeżeniu karty, nowy `server.mjs` — serwer sam się restartuje (gdy nic nie trwa, najpóźniej po 6 min). Czyli jak dotąd: **scalasz PR → po kilku minutach odświeżasz kartę**.
+- `start.bat` — pętla: po padnięciu (albo restarcie po aktualizacji) uruchamia serwer ponownie po 3 s. Kod wyjścia 2 = port zajęty (serwer już działa) → koniec.
+- `start-ukryty.vbs` — uruchamia `start.bat` bez okna; skrót do niego jest w Autostarcie Windowsa.
+- `zatrzymaj.bat` — zatrzymuje serwer.
+- Log: `logs/server.log` (także pod `http://localhost:8069/api/log?lines=200` — do podglądu z karty skanera). Dane serwera: `data/` (wersja, przeniesiona pamięć).
+
+## Instalacja (jednorazowo)
+1. Zainstaluj **Node.js LTS** z https://nodejs.org (domyślne opcje).
+2. Na GitHubie (`barteksz138-prog/bikefinder-69`) → **Code → Download ZIP**, rozpakuj, folder `bikefinder-69-main` przenieś jako **`C:\bikefinder`**.
+3. Kliknij dwa razy **`C:\bikefinder\instalacja.bat`** — sprawdzi Node, doda skrót do Autostartu, uruchomi serwer i otworzy `http://localhost:8069`.
+4. Dodaj `http://localhost:8069` do zakładek Chrome. Kartę skanera przeciągnij do grupy kart Claude (jak dotąd).
+5. Windows → Ustawienia → System → Zasilanie: **przy zasilaniu sieciowym nigdy nie usypiaj** (wyłączanie ekranu może zostać). W aplikacji producenta laptopa włącz **limit ładowania baterii** (ok. 80%).
+
+## Przeniesienie pamięci (klucze, widziane ogłoszenia, kolejka, wyniki)
+Pamięć skanera jest w przeglądarce i przypisana do adresu — `localhost:8069` startuje pusty. Dwie drogi:
+- **Automatycznie (Claude):** w starej karcie `bikefinder-69.vercel.app` (strona „paused”, ale ten sam adres → te same dane) skrypt wysyła wszystkie klucze `ddf_*` do `http://localhost:8069/api/migrate`. Chrome może zapytać o dostęp do sieci lokalnej — trzeba zezwolić. Przy pierwszym otwarciu `localhost:8069` skrypt w `<head>` wczytuje je **przed startem aplikacji** (tylko gdy nie ma jeszcze `ddf_cfg`), po czym serwer odkłada plik (`data/migrate-wczytane-*.json`). W logu: „📥 Przeniesiono pamięć skanera…”.
+- **Ręcznie:** Ustawienia → Zaawansowane → **Kopia pamięci skanera**: „📤 Zapisz kopię do pliku” / „📂 Wybierz plik kopii” + „📥 Wczytaj” (zastępuje obecną pamięć; skaner musi być zatrzymany).
+
+## Uwaga: Kleinanzeigen widzi domowy adres IP
+Wcześniej zapytania szły z serwerów Vercela. Po przeniesieniu sprawdzić pierwsze cykle (403 / captcha / dużo pustych wyników). W razie blokad — odstępy między zapytaniami.
