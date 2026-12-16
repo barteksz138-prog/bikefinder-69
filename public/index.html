@@ -1158,6 +1158,32 @@ const NIGHT_DISCOVER_BATCH = 10;                  // v6.15: nocne szukanie „za
 const NIGHT_WINDOW_H = 5;                         // v6.4: okno nocnego sprawdzania (od godziny z Ustawień)
 const NIGHT_SKIP_SEEN_MS = 12 * 60 * 60 * 1000;   // v6.4: widziane w wynikach w ostatnich 12 h — zmianę ceny skaner i tak zauważy
 const SEEN_HARD_REJ = new Set(["stary", "inny", "slowa", "czesc", "ebike", "sklep", "dirt_stary"]); // v6.4: odrzucone na stałe — obniżka nic nie zmienia             // v6.3: pusta lista tam, gdzie ostatnio było ≥ 5 ogłoszeń = podejrzana (powtórka na końcu cyklu)              // v6.3: oferta czekająca dłużej w kolejce wyprzedza nowsze (najstarsze najpierw)
+// v6.40: TRYB PRÓBNY „listy kategorii” — co cykl 1 strona najnowszych ogłoszeń z kategorii Mountainbike (i szos: Rennrad + Cross,
+// gdy tor szos włączony) + sito z fraz zaznaczonych wyszukiwań. Niczego nie analizuje i nie zapisuje do pamięci ofert — tylko porównuje
+// z tym, co znajdują wyszukiwania (ddf_feed_trial), żeby zdecydować, czy cykl może opierać się na liście (2–3 min zamiast ok. 12).
+const FEED_TRIAL_KEY = "ddf_feed_trial";
+const FEED_MAX_PAGES = 3;                          // gdy na stronie 1 nie ma żadnej karty z poprzedniego razu — dobieramy kolejne strony
+const FEED_TRIAL_KEEP_MS = 2 * 24 * 3600 * 1000;   // wpisy próby starsze niż 2 dni wypadają
+const FEED_REPORT_EVERY_MS = 60 * 60 * 1000;       // podsumowanie próby w logu co godzinę
+// Sito: czy karta (tytuł + krótki opis) pasuje do któregoś wyszukiwania — te same frazy co w linkach (wszystkie słowa jako całe słowa).
+// Wyszukiwania-kategorie (Giant, Dirt, Dirtbike) — fraza z linku (…/giant/k0c217). Cena musi mieścić się w zakresie wyszukiwania.
+const feedNormText = (t) => " " + String(t || "").toLowerCase().replace(/\.(?![\p{L}\p{N}])/gu, " ").replace(/[^\p{L}\p{N}.]+/gu, " ") + " ";
+const feedTermsOf = (b) => {
+  if (b.query) return b.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const m = String(b.categoryUrl || "").match(/\/([^/]+)\/k0c217/);
+  return m ? [decodeURIComponent(m[1]).toLowerCase()] : [];
+};
+const feedSieve = (listing, searches, priceOf) => {
+  const t = feedNormText(`${listing.title || ""} ${listing.desc || ""}`);
+  for (const b of searches) {
+    const words = feedTermsOf(b);
+    if (!words.length || !words.every(w => t.includes(" " + w + " "))) continue;
+    const [lo, hi] = priceOf(b);
+    if (listing.price != null && (listing.price < lo || listing.price > hi)) continue;
+    return b;
+  }
+  return null;
+};
 const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wyszukiwaniami (+ losowo do 1,5 s); w v5.11 było 3 s — za szybko (blokady)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
 // Ważne zdarzenia do dziennika (oprócz wszystkich błędów): start/stop, wysłane alerty, blokady, budżet, autostart
@@ -1710,7 +1736,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.39 (2026-12-15)";
+const APP_VERSION = "v6.40 (2026-12-16)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2127,6 +2153,19 @@ function App() {
   // ── Stan wyszukiwań: kiedy każde wyszukiwanie zapamiętało istniejące oferty i kiedy było ostatnio sprawdzone ──
   // Migracja z v5.5 i starszych: jest historia widzianych ID, ale nie ma stanu wyszukiwań → wszystkie
   // wyszukiwania traktujemy jako już zainicjowane, z nieznanym czasem ostatniego skanu (reguła 24 h).
+  // v6.40: tryb próbny listy kategorii (cfg.feedTrial === false wyłącza — używane w testach)
+  const feedTrialOn = cfg.feedTrial !== false;
+  const feedTrialRef = useRef(null);
+  if (feedTrialRef.current === null) {
+    let ft = null;
+    try { ft = JSON.parse(localStorage.getItem(FEED_TRIAL_KEY) || "null"); } catch {}
+    feedTrialRef.current = ft && typeof ft.ids === "object" && ft.ids ? ft : { startedAt: Date.now(), ids: {}, last: {}, pages: 0, gaps: 0, reportAt: Date.now() };
+  }
+  const persistFeedTrial = () => {
+    const ft = feedTrialRef.current, cut = Date.now() - FEED_TRIAL_KEEP_MS;
+    for (const [id, e] of Object.entries(ft.ids)) if (Math.max(e.f || 0, e.sr || 0) < cut) delete ft.ids[id];
+    safeSetItem(FEED_TRIAL_KEY, JSON.stringify(ft));
+  };
   const scanStateRef = useRef(null);
   if (scanStateRef.current === null) {
     let st = null;
@@ -2277,7 +2316,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, ...(feedTrialOn ? {} : { feedTrial: false }) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -5398,6 +5437,103 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     persistNight();
   };
 
+  // ── v6.40: TRYB PRÓBNY listy kategorii ──
+  // Co cykl: najnowsze ogłoszenia z kategorii (MTB; szosy, gdy tor włączony) → sito z fraz wyszukiwań → zapis do ddf_feed_trial.
+  // Wyszukiwania dopisują, kiedy same znalazły nową ofertę (noteFeedTrialSearch). Nic nie trafia do analizy ani do pamięci ofert.
+  const feedSearchesSel = () => [
+    ...BIKE_MODELS.filter(b => selectedBikes.includes(b.id)),
+    ...(roadEnabled ? ROAD_SEARCHES.filter(b => selectedRoad.includes(b.id)) : []),
+  ];
+  const feedPriceOf = (b) => {
+    const hi = b.profile === "road" ? roadMaxBuyPrice : maxBuyPrice;
+    const m = b.isCategory ? String(b.categoryUrl || "").match(/preis:(\d+):/) : null;
+    return [m ? Number(m[1]) : minListingPrice, hi];
+  };
+  const feedUrlOf = (kind, page) => {
+    const pg = page > 1 ? `seite:${page}/` : "";
+    return kind === "road"
+      ? `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/${pg}preis:${minListingPrice}:${roadMaxBuyPrice}/c217+fahrraeder.type_s:(cross%2Crennrad)`
+      : `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/${pg}preis:${minListingPrice}:${maxBuyPrice}/c217+fahrraeder.type_s:mountainbike`;
+  };
+  const isEmtbSearch = (id) => /e-MTB/.test(BIKE_MODELS.find(b => b.id === id)?.label || "");
+  const noteFeedTrialSearch = (bike, fresh) => {
+    if (!feedTrialOn) return;
+    const ft = feedTrialRef.current, now = Date.now();
+    let n = 0;
+    for (const l of fresh) {
+      if (l.postedAt != null && now - l.postedAt > 6 * 3600 * 1000) continue; // stara oferta (np. nowa w zakresie cen) — lista jej nie pokaże
+      const e = ft.ids[l.listingId] || (ft.ids[l.listingId] = {});
+      if (e.sr) continue;
+      e.sr = now; e.sid = bike.id; e.t = String(l.title || "").slice(0, 70); n++;
+    }
+    if (n) persistFeedTrial();
+  };
+  const feedTrialSummary = () => {
+    const ft = feedTrialRef.current, now = Date.now();
+    let both = 0, sumDelta = 0, feedLater = 0, rejected = [], missed = [], emtb = 0, cards = 0, passed = 0, feedOnly = [];
+    for (const e of Object.values(ft.ids)) {
+      if (e.f && e.nw) { cards++; if (e.m) passed++; }
+      if (e.sr) {
+        if (isEmtbSearch(e.sid)) { emtb++; continue; }
+        if (e.f && e.m) { both++; sumDelta += e.sr - e.f; if (e.f > e.sr) feedLater++; }
+        else if (e.f) rejected.push(e.t);
+        else if (now - e.sr > 20 * 60 * 1000) missed.push(e.t);
+      } else if (e.f && e.m && e.nw && now - e.f > 60 * 60 * 1000) feedOnly.push(e.t);
+    }
+    const h = ((now - ft.startedAt) / 3600e3).toFixed(1);
+    const avg = both ? Math.round(sumDelta / both / 60000) : 0;
+    const ex = (arr) => arr.slice(-4).map(t => `„${t}”`).join(", ");
+    return `🧪 Próba listy kategorii (${h} h): nowe karty ${cards}, sito przepuściło ${passed} · nowe oferty z wyszukiwań: lista miała ${both}` +
+      `${both ? ` (średnio ${avg >= 0 ? `${avg} min wcześniej` : `${-avg} min później`}${feedLater ? `, ${feedLater}× później` : ""})` : ""}` +
+      ` · sito odrzuciło ${rejected.length}${rejected.length ? ` (${ex(rejected)})` : ""}` +
+      ` · listy nie było ${missed.length}${missed.length ? ` (${ex(missed)})` : ""}` +
+      `${emtb ? ` · e-MTB ${emtb} (zostają wyszukiwaniami)` : ""} · tylko z listy ${feedOnly.length}${feedOnly.length ? ` (${ex(feedOnly)})` : ""} · strony ${ft.pages}, braki ciągłości ${ft.gaps}`;
+  };
+  const runFeedTrial = async () => {
+    if (!feedTrialOn) return;
+    const ft = feedTrialRef.current;
+    const searches = feedSearchesSel();
+    const parts = [];
+    for (const kind of roadEnabled ? ["mtb", "road"] : ["mtb"]) {
+      const prev = new Set(ft.last[kind] || []);
+      const firstRun = prev.size === 0;
+      const got = [];
+      let page = 1, err = null;
+      while (runningRef.current) {
+        await kaSlot();
+        if (!runningRef.current) return;
+        let cards;
+        try {
+          const resp = await fetch(`/api/scrape?url=${encodeURIComponent(feedUrlOf(kind, page))}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          cards = parseListings(await resp.text(), "Lista kategorii");
+        } catch (e) { err = String(e?.message || e).slice(0, 80); break; }
+        if (cards.blocked) { err = "blokada"; break; }
+        ft.pages++;
+        got.push(...cards);
+        if (firstRun || cards.some(c => prev.has(c.listingId)) || cards.length === 0) break;
+        if (page >= FEED_MAX_PAGES) { ft.gaps++; break; }
+        page++;
+      }
+      const now = Date.now();
+      let fresh = 0, pass = [];
+      for (const c of got) {
+        const e = ft.ids[c.listingId] || (ft.ids[c.listingId] = {});
+        if (e.f) continue;
+        e.f = now;
+        if (!firstRun && !prev.has(c.listingId)) { e.nw = 1; fresh++; }
+        const m = feedSieve(c, searches, feedPriceOf);
+        if (m) { e.m = m.id; e.t = e.t || String(c.title || "").slice(0, 70); if (e.nw) pass.push(m.label); }
+      }
+      if (got.length) ft.last[kind] = got.map(c => c.listingId);
+      const name = kind === "road" ? "szosy" : "MTB";
+      parts.push(err ? `${name}: błąd (${err})` : firstRun ? `${name}: start (${got.length} kart zapamiętanych)` : `${name}: ${page} str., ${fresh} nowych, sito ${pass.length}${pass.length ? ` (${pass.slice(0, 3).join(", ")})` : ""}`);
+    }
+    persistFeedTrial();
+    addLog(`🧪 Lista kategorii (próba, bez analizy): ${parts.join(" · ")}`, "info");
+    if (Date.now() - (ft.reportAt || 0) >= FEED_REPORT_EVERY_MS) { ft.reportAt = Date.now(); persistFeedTrial(); addLog(feedTrialSummary(), "info"); }
+  };
+
   const runOneCycle = async (cycleN) => {
     const cycleStartedAt = Date.now();
     purgeRoadJobsIfOff(); // v6.16
@@ -5438,6 +5574,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     // ── FAZA 1: pobieranie wyników + kolejka + etap 1 (+ od razu analiza nowych ofert) ──
     const scrapePaused = Date.now() < scrapeBlockedUntilRef.current;
     if (scrapePaused) addLog(`⛔ Wyszukiwania wstrzymane po blokadzie Kleinanzeigen — wznowię ok. ${new Date(scrapeBlockedUntilRef.current).toLocaleTimeString("pl-PL")}`, "error");
+    if (!scrapePaused) { try { await runFeedTrial(); } catch (e) { addLog(`⚠️ Próba listy kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); } }
+    if (!runningRef.current) return;
     let blockStreak = 0, scannedCount = 0, rareSkipped = 0, cardsTotal = 0, searchesWithNew = 0;
     // v6.3: lista może się wydłużyć — podejrzanie puste wyszukiwanie wraca raz na koniec cyklu
     const searchQueue = [...activeBikes];
@@ -5514,6 +5652,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       for (const l of listings) { const e = seenIdsRef.current.get(l.listingId); if (e) e.lastSeenAt = now; }
       // v6.16: ogłoszenie znane tylko torowi MTB (np. odrzucone jako „inny”), a teraz znalezione przez wyszukiwanie szos — dla tego toru jest nowe
       const fresh = listings.filter(l => { const e = seenIdsRef.current.get(l.listingId); return !e || (bike.profile === "road" && e.pf !== "r" && !pendingRef.current.has(l.listingId)); });
+      if (scanStateRef.current.searches[bike.id]?.baselineAt && fresh.length) noteFeedTrialSearch(bike, fresh); // v6.40: porównanie z listą kategorii
 
       // Oferty czekające w kolejce: aktualna cena z listy wyników (mogła się zmienić w czasie czekania)
       let pricesUpdated = 0;
