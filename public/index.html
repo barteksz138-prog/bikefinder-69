@@ -1737,7 +1737,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.41 (2026-12-16)";
+const APP_VERSION = "v6.42 (2026-12-16)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2696,13 +2696,20 @@ function App() {
       return { ok: false, status: 0, error: e?.message || "błąd sieci" };
     }
   };
+  // v6.42: kto zdecydował — model AI, Groq (etap 1) albo filtr programu bez AI (dla „Sprawdź rower” na Discordzie)
+  const decisionModelLabel = (a = {}) => {
+    if (a._decisionModel) return String(a._decisionModel);
+    const t = String(a.krotki_opis || "");
+    if (/Groq/i.test(t)) return `Groq ${GROQ_CLASSIFIER_MODEL} (etap 1)`;
+    if (/filtrem słów|filtrem roku|bez AI|brak ceny|cena zniknęła|poniżej progu|usunięte|Duplikat|e-MTB wykluczone|w pełnym opisie rocznik/i.test(t)) return "bez AI — filtr programu";
+    return "model nie zapisany (ocena sprzed v6.42)";
+  };
   const botEvaluation = (listing, analysis = {}, fallbackVerdict = "uncertain", fallbackReason) => ({
     url: listing.href,
     title: listing.title,
     category: analysis.typ_roweru || (isRoad(listing) ? "road" : "mtb"),
     verdict: ({ tak: "approved", nie: "rejected", niepewne: "uncertain" })[analysis.decyzja] || fallbackVerdict,
-    model: analysis._decisionModel || (/odrzucon[ae].*groq/i.test(analysis.krotki_opis || "")
-      ? "Groq — klasyfikacja" : "Brak zapisanego modelu"),
+    model: decisionModelLabel(analysis),
     reason: fallbackReason || analysis.krotki_opis || analysis._summary || "Wymaga ręcznego sprawdzenia.",
     priceEur: listing.price ?? null,
   });
@@ -4586,6 +4593,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     map[l.listingId] = {
       tp: titlePriceKey(l), seller: l.sellerId || null, dk: descKey(l.fullDesc), ik: imgKey(l.images), t: Date.now(), kind,
       typ: a?.typ_roweru || "?", dec: a?.decyzja || "nie", opis: String(a?._summary || a?.krotki_opis || "").slice(0, 300),
+      ...(a?._decisionModel ? { m: String(a._decisionModel).slice(0, 80) } : {}), // v6.42: model, który zdecydował („Sprawdź rower”)
       ids: old?.ids || [], href: l.href || null, watchSale: w?.watchSale ?? null, watchT: w?.watchT ?? null,
       alert: kind === "deal" ? "pending" : null, // v6.2: stan alertu okazji — oczekuje / wysłany / utracony
     };
@@ -5922,15 +5930,62 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const cycleBudgetRef = useRef(null);
   const aiWakeRef = useRef(null);
   const wakeAiWorker = () => { const w = aiWakeRef.current; aiWakeRef.current = null; if (w) w(); };
+  // v6.42: „Sprawdź rower” — najpierw pamięć skanera: dlaczego odrzucił / jak ocenił i jakim modelem (bez nowej analizy AI).
+  // Źródła od najdokładniejszego: wyniki (ostatnie 400, pełny powód), rekord roweru po analizie AI (ddf_dupes: decyzja, opis,
+  // model od v6.42, także pod innym numerem tego samego roweru), pamięć widzianych (kod powodu odrzucenia bez AI).
+  const REJ_TEXT = {
+    slowa: ["odrzucony filtrem słów w tytule (np. część, dziecięcy, rama)", "bez AI — filtr programu"],
+    stary: ["odrzucony: rocznik starszy niż dopuszczalny", "bez AI — filtr programu"],
+    ebike: ["odrzucony: e-MTB wykluczone w Ustawieniach", "bez AI — filtr programu"],
+    inny: ["odrzucony w etapie 1: to nie jest szukany typ roweru (np. miejski, trekking, część)", `Groq ${GROQ_CLASSIFIER_MODEL} (etap 1)`],
+    tanio_niepewny: ["odrzucony: niepewny typ i cena poniżej progu ofert niepewnych", "bez AI — filtr programu"],
+    brak_ceny: ["odrzucony: brak ceny w ogłoszeniu", "bez AI — filtr programu"],
+    bez_ai: ["odrzucony bez AI (e-bike / sklep / oczywista część)", "bez AI — filtr programu"],
+    czesc: ["odrzucony: z opisu wynika, że to sama część, nie kompletny rower", "AI (model nie zapisany)"],
+  };
+  const fmtWhen = (t) => t ? new Date(t).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
+  const scannerHistoryOf = (id) => {
+    const href = `https://www.kleinanzeigen.de/s-anzeige/${id}`;
+    const r = results.find(x => x.listing?.listingId === id && x.analysis?.decyzja);
+    if (r) return { listing: { ...r.listing, href: r.listing.href || href }, analysis: r.analysis, at: r.at };
+    const map = loadDupes();
+    const key = dupeKeyFor(map, id);
+    const d = key ? map[key] : null;
+    const seen = seenIdsRef.current.get(id);
+    if (d && d.dec) return {
+      listing: { listingId: id, title: null, href, price: seen?.price ?? null },
+      analysis: { decyzja: d.dec, typ_roweru: d.typ, krotki_opis: `${d.opis || "brak zapisanego powodu"}${key !== id ? ` (ten sam rower co ogłoszenie ${key})` : ""}`, _decisionModel: d.m || null },
+      at: d.t,
+    };
+    if (seen?.rej) {
+      const [txt, model] = REJ_TEXT[seen.rej] || [`odrzucony (${seen.rej})`, "model nie zapisany"];
+      return { listing: { listingId: id, title: null, href, price: seen.price ?? null }, analysis: { decyzja: "nie", krotki_opis: txt, _decisionModel: model }, at: null };
+    }
+    return seen ? { notRated: seen } : null;
+  };
   discordWorkerRef.current = async (cb) => {
-    if (!botMode || Date.now() < bridgeNextPollRef.current || Date.now() < detailBlockedUntilRef.current
-        || Date.now() < aiPauseUntilRef.current || cb.halted || cb.analyses >= maxGeminiPerCycle || getAiTier() === "stop") return;
+    if (!botMode || Date.now() < bridgeNextPollRef.current || cb.halted) return;
     bridgeNextPollRef.current = Date.now() + 15000;
     const claim = await callDiscordBridge("claim");
     if (!runningRef.current || !claim.ok || !claim.job) return;
 
     const { id, lease, listing: requested } = claim.job;
     const complete = (result) => callDiscordBridge("complete", { id, lease, ...result });
+    const hist = scannerHistoryOf(requested.id);
+    if (hist && !hist.notRated) {
+      const ev = botEvaluation({ ...hist.listing, href: requested.url, title: hist.listing.title || `Ogłoszenie ${requested.id}` }, hist.analysis);
+      ev.reason = `📜 Z pamięci skanera${hist.at ? ` (ocena z ${fmtWhen(hist.at)})` : ""}: ${ev.reason}`.slice(0, 1000);
+      addLog(`💬 Discord „Sprawdź rower”: ${requested.id} — odpowiedź z pamięci skanera (${hist.analysis.decyzja}, ${ev.model})`, "info");
+      await complete({ evaluation: ev });
+      return;
+    }
+    // Brak oceny w pamięci — nowa analiza AI (tylko gdy AI może teraz pracować)
+    const aiBusy = Date.now() < detailBlockedUntilRef.current ? "przerwa po blokadzie Kleinanzeigen"
+      : Date.now() < aiPauseUntilRef.current ? "przerwa AI" : getAiTier() === "stop" ? "budżet AI wyczerpany" : null;
+    if (aiBusy) { await complete({ error: `Skaner nie oceniał wcześniej tego roweru, a nowej oceny nie zrobi teraz (${aiBusy}). Spróbuj później.` }); return; }
+    const before = hist?.notRated
+      ? hist.notRated.overMax ? `wcześniej nieoceniany — cena ${hist.notRated.price ?? "?"} € była powyżej limitu zakupu` : "wcześniej widziany, ale nieoceniany (zapamiętany bez analizy, np. przy pierwszym skanie wyszukiwania)"
+      : "skaner nie widział wcześniej tego ogłoszenia";
     const details = await fetchListingDetails({ href: requested.url });
     if (!runningRef.current) return;
     if (!details.ok) {
@@ -5953,7 +6008,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       await complete({ error: "Skaner nie mógł dokończyć oceny. Sprawdź budżet i dostępność modelu w skanerze." });
       return;
     }
-    await complete({ evaluation: botEvaluation(listing, analysis) });
+    const fresh = botEvaluation(listing, analysis);
+    fresh.reason = `🆕 Nowa ocena (${before}): ${fresh.reason}`.slice(0, 1000);
+    await complete({ evaluation: fresh });
   };
   const aiWorkerLoop = async () => {
     while (runningRef.current) {

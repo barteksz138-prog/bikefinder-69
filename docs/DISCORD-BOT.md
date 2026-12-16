@@ -34,7 +34,7 @@ Gdy bot jest włączony, webhooki nie są używane. Gdy go wyłączysz, skaner w
 ## Korzystanie na Discordzie
 
 - Osoba z uprawnieniem **Zarządzanie serwerem** wpisuje `/panel` w kanale panelu i osobno w kanale uwag.
-- **Sprawdź rower**: przyjmuje link z Kleinanzeigen. Jeśli rower był już oceniany, bot od razu pokazuje zapisaną ocenę. W przeciwnym razie zleca ocenę skanerowi. Karta skanera musi pracować, a wynik pojawia się w tej samej wiadomości w ciągu kilku minut. W kolejce mieści się najwyżej 12 zleceń, a jedna osoba może zlecić jedno sprawdzenie na 90 s.
+- **Sprawdź rower**: przyjmuje link z Kleinanzeigen. Jeśli skaner już oceniał to ogłoszenie, bot od razu pisze, **dlaczego je odrzucił i jakim modelem** (albo że zrobił to filtr programu bez AI lub Groq w etapie 1) oraz kiedy. Nie robi przy tym nowej analizy. Ogłoszenie, którego skaner nie oceniał, dostaje nową ocenę. Karta skanera musi pracować, a odpowiedź pojawia się w tej samej wiadomości, zwykle w ciągu 15 s, przy nowej ocenie w ciągu kilku minut. W kolejce mieści się najwyżej 12 zleceń, a jedna osoba może zlecić jedno sprawdzenie na 90 s.
 - **Popraw ocenę**: zapisuje, co jest błędne i jaka powinna być ocena. Wiadomości wysłane wcześniej przez webhook nie mają tego przycisku.
 - **Pobierz dane** (kanał uwag, osoby zarządzające serwerem): bot wysyła prywatny plik JSON z uwagami, po 200 wpisów na część.
 
