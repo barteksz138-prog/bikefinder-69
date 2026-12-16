@@ -46,6 +46,17 @@ assert.equal((await r.json()).local, true);
 r = await fetch(`${BASE}/api/log?lines=5`);
 assert.equal(r.status, 200); assert.match(await r.text(), /\/api\/(discord|scrape|gemini) \d{3}/, "log zapytań");
 
+// v6.41: bot Discord — akcje skanera tylko z tego komputera, wyłączony bot odpowiada czytelnie (bez łączenia z Discordem)
+r = await fetch(`${BASE}/api/discord-bridge`, { method: "POST", headers: { Origin: "https://evil.example" }, body: JSON.stringify({ action: "config" }) });
+assert.equal(r.status, 403);
+r = await fetch(`${BASE}/api/discord-bridge`, { method: "POST", body: JSON.stringify({ action: "config", setup: { on: false, guild: "123456789012345678" } }) });
+assert.equal(r.status, 200); assert.match((await r.json()).error, /wyłączony/);
+assert.ok(fs.existsSync(path.join(process.env.DDF_DATA_DIR, "discord-bot.json")), "ustawienia bota w data/");
+r = await fetch(`${BASE}/api/discord-bridge`, { method: "POST", body: JSON.stringify({ action: "publish", category: "deal" }) });
+assert.match((await r.json()).error, /nie jest skonfigurowany/);
+r = await fetch(`${BASE}/api/discord-bridge`);
+assert.equal(r.status, 405);
+
 // 3. Przeniesienie pamięci
 r = await fetch(`${BASE}/api/migrate`, { method: "OPTIONS", headers: { Origin: VERCEL, "Access-Control-Request-Method": "POST", "Access-Control-Request-Private-Network": "true" } });
 assert.equal(r.status, 204);
@@ -84,7 +95,7 @@ try {
 // 4. Samoaktualizacja: paczka tar.gz w formacie GitHuba (katalog repo-sha/, nagłówki pax)
 const SRC = path.join(TMP, "src"), REPO_DIR = path.join(SRC, "bikefinder-69-abc123");
 const longDir = "public/" + "d".repeat(60) + "/" + "e".repeat(60);
-for (const [f, body] of [["api/x.js", "export default 1"], ["public/index.html", "<html>nowa</html>"], ["tests/t.mjs", "test"], ["docs/a.md", "a"], ["start.bat", "echo"], [`${longDir}/plik.txt`, "dlugi"]]) {
+for (const [f, body] of [["api/x.js", "export default 1"], ["lib/bot.mjs", "export const x = 1"], ["lib/inne.txt", "nie"], ["public/index.html", "<html>nowa</html>"], ["tests/t.mjs", "test"], ["docs/a.md", "a"], ["start.bat", "echo"], [`${longDir}/plik.txt`, "dlugi"]]) {
   fs.mkdirSync(path.dirname(path.join(REPO_DIR, f)), { recursive: true }); fs.writeFileSync(path.join(REPO_DIR, f), body);
 }
 const tgz = path.join(TMP, "p.tar.gz");
@@ -95,7 +106,7 @@ const DEST = path.join(TMP, "inst");
 fs.mkdirSync(path.join(DEST, "public"), { recursive: true });
 fs.writeFileSync(path.join(DEST, "public/index.html"), "<html>stara</html>");
 let changed = applyFiles(files, DEST).sort();
-assert.deepEqual(changed, ["api/x.js", `${longDir}/plik.txt`, "public/index.html", "start.bat"].sort());
+assert.deepEqual(changed, ["api/x.js", "lib/bot.mjs", `${longDir}/plik.txt`, "public/index.html", "start.bat"].sort()); // v6.41: lib/*.mjs (bot Discord)
 assert.equal(fs.readFileSync(path.join(DEST, "public/index.html"), "utf8"), "<html>nowa</html>");
 assert.ok(!fs.existsSync(path.join(DEST, "tests")), "testy i notatki nie są kopiowane");
 changed = applyFiles(files, DEST);

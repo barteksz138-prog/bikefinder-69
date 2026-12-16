@@ -20,7 +20,7 @@ const REPO = "barteksz138-prog/bikefinder-69";
 const UPDATE_EVERY_MS = 10 * 60 * 1000;
 const AUTO_UPDATE = process.env.DDF_NO_UPDATE !== "1";
 // Pliki, które aktualizacja nadpisuje (reszta paczki — testy, notatki — nie jest potrzebna do działania)
-const UPDATE_PATHS = [/^api\/[^/]+\.js$/, /^public\/.+/, /^server\.mjs$/, /^[^/]+\.(bat|vbs)$/, /^package\.json$/, /^vercel\.json$/];
+const UPDATE_PATHS = [/^api\/[^/]+\.js$/, /^lib\/[^/]+\.mjs$/, /^public\/.+/, /^server\.mjs$/, /^[^/]+\.(bat|vbs)$/, /^package\.json$/, /^vercel\.json$/];
 // Stara strona na Vercelu może wysłać pamięć skanera (przeniesienie) — tylko z tych adresów
 const MIGRATE_ORIGINS = new Set(["https://bikefinder-69.vercel.app", `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
 const MAX_BODY = 10 * 1024 * 1024;
@@ -59,6 +59,34 @@ const loadHandler = async (name) => {
   return handlerCache.get(key);
 };
 const API = { "/api/scrape": "scrape", "/api/gemini": "gemini", "/api/discord": "discord" };
+
+// ── v6.41: bot Discord (lib/discord-service.mjs) — ładowany dynamicznie: brak pliku (np. pierwsza aktualizacja
+// starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
+const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
+let botPromise = null;
+const loadBot = () => {
+  if (!botPromise) {
+    botPromise = (async () => {
+      if (!fs.existsSync(BOT_FILE)) return null;
+      const m = await import(pathToFileURL(BOT_FILE).href);
+      return m.createDiscordService({ dataDir: DATA_DIR, log });
+    })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
+  }
+  return botPromise;
+};
+async function handleBridge(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ ok: false, status: 405, error: "Dozwolony tylko POST." });
+  // tylko z karty skanera na tym komputerze (serwer i tak słucha wyłącznie na 127.0.0.1)
+  const origin = req.headers.origin;
+  if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return res.status(403).json({ ok: false, status: 403, error: "Niedozwolony adres" });
+  let body;
+  try { body = JSON.parse((await readBody(req, 256 * 1024)).toString("utf8") || "{}"); }
+  catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, status: 400, error: "Niepoprawny JSON" }); }
+  const bot = await loadBot();
+  if (!bot) return res.status(503).json({ ok: false, status: 503, error: "Moduł bota Discord niedostępny — poczekaj na aktualizację serwera (do 10 min)." });
+  const [code, out] = await bot.bridge(body);
+  return res.status(code).json(out);
+}
 
 // Odpowiedź w stylu Vercela: res.status(…).json(…) / .send(…) / .end()
 const vercelRes = (res) => {
@@ -147,6 +175,7 @@ export const server = http.createServer(async (req, res) => {
       return await handler(req, res);
     }
     if (url.pathname === "/api/migrate") return await handleMigrate(req, res, url);
+    if (url.pathname === "/api/discord-bridge") return await handleBridge(req, res);
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {
@@ -222,7 +251,8 @@ export async function checkForUpdate() {
     const r = await fetch(`https://api.github.com/repos/${REPO}/commits/main`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "dirtdealfinder-local" }, signal: AbortSignal.timeout(20000) });
     if (!r.ok) { log(`aktualizacja: GitHub odpowiedział ${r.status}`); return; }
     const sha = (await r.json())?.sha;
-    if (!sha || sha === readVersion().sha) return;
+    // v6.41: brak plików lib/ (serwer sprzed v6.41 ich nie pobierał) — pobieramy paczkę jeszcze raz, nawet przy tej samej wersji
+    if (!sha || (sha === readVersion().sha && fs.existsSync(BOT_FILE))) return;
     const t = await fetch(`https://codeload.github.com/${REPO}/tar.gz/${sha}`, { signal: AbortSignal.timeout(60000) });
     if (!t.ok) { log(`aktualizacja: pobieranie paczki — ${t.status}`); return; }
     const files = untar(zlib.gunzipSync(Buffer.from(await t.arrayBuffer())));
@@ -231,7 +261,7 @@ export async function checkForUpdate() {
     fs.writeFileSync(VERSION_FILE, JSON.stringify({ sha, at: new Date().toISOString() }));
     log(`aktualizacja: wersja ${sha.slice(0, 7)} — zmienione: ${changed.join(", ") || "nic"}`);
     if (changed.some(c => c.startsWith("api/"))) handlerGen++;      // nowe handlery od następnego zapytania
-    if (changed.includes("server.mjs")) {                            // nowy serwer — restart, gdy nic nie trwa
+    if (changed.includes("server.mjs") || changed.some(c => c.startsWith("lib/"))) { // lib/ (bot Discord) — też restart                            // nowy serwer — restart, gdy nic nie trwa
       restartWanted = true;
       if (inFlight === 0) restartNow();
       else setTimeout(restartNow, 6 * 60 * 1000);                   // najpóźniej po 6 min
@@ -247,6 +277,7 @@ if (isMain) {
   });
   server.listen(PORT, HOST, () => {
     log(`DirtDealFinder działa: http://localhost:${PORT}  (wersja ${readVersion().sha?.slice(0, 7) || "z dysku"})`);
+    loadBot(); // v6.41: bot Discord łączy się sam, gdy jest włączony w ustawieniach (data/discord-bot.json)
     if (AUTO_UPDATE) { setTimeout(checkForUpdate, 15000); setInterval(checkForUpdate, UPDATE_EVERY_MS); }
   });
 }
