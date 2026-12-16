@@ -63,7 +63,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
       if (feedKind && !world.feed) { st.searchCalls[key] = (st.searchCalls[key] || 0) + 1; return route.fulfill({ body: "<html><body></body></html>", contentType: "text/html" }); }
       st.searchCalls[key] = (st.searchCalls[key] || 0) + 1;
       const cards = feedKind ? world.feed(feedKind, st.searchCalls[key], st, decodeURIComponent(target)) : world.search(key, st.searchCalls[key], st, decodeURIComponent(target)); // v6.3: + adres wyszukiwania
-      if (cards && cards.status) return route.fulfill({ status: cards.status, body: "", contentType: "text/html" }); // v6.15: blokada wyszukiwania (np. 403)
+      if (cards && cards.status) return route.fulfill({ status: cards.status, headers: cards.headers, body: "", contentType: "text/html" }); // v6.15: blokada wyszukiwania (np. 403)
       for (const c of cards) st.cardPrices[c.id] = c.price; // v5.14: strona ogłoszenia pokazuje tę samą cenę co karta (jak na prawdziwym Kleinanzeigen)
       return route.fulfill({ body: `<html><body>${cards.map(card).join("")}</body></html>`, contentType: "text/html" });
     }

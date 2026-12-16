@@ -1,3 +1,18 @@
+// v6.41 (z PR #48): HTTP 402 od Kleinanzeigen wstrzymuje pobieranie (Retry-After, domyślnie 6 h, najwyżej 48 h).
+// Przerwa w pamięci tego procesu — na laptopie jest jeden serwer, Redis niepotrzebny.
+const DEFAULT_HTTP_402_PAUSE = 6 * 60 * 60;
+const MAX_HTTP_402_PAUSE = 48 * 60 * 60;
+export function retryDelay(value, now = Date.now()) {
+  if (!value) return DEFAULT_HTTP_402_PAUSE;
+  const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - now) / 1000);
+  return Number.isNaN(seconds) ? DEFAULT_HTTP_402_PAUSE : Math.max(1, Math.min(MAX_HTTP_402_PAUSE, seconds));
+}
+let pausedUntil = 0;
+const cooldown = {
+  async remaining() { return Math.max(0, Math.ceil((pausedUntil - Date.now()) / 1000)); },
+  async pause(seconds) { pausedUntil = Math.max(pausedUntil, Date.now() + seconds * 1000); },
+};
+
 const SCRAPE_TIMEOUT_MS = 20000;      // v6.4
 const SCRAPE_MAX_CHARS = 4_000_000;  // v6.4: strona wyników ~650 tys., ogłoszenia ~270 tys. znaków
 const SCRAPE_MAX_REDIRECTS = 5;      // v6.11
@@ -6,6 +21,7 @@ export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Expose-Headers", "Retry-After");
   if (req.method === "OPTIONS") return res.status(200).end();
   if (req.method !== "GET") return res.status(405).end();
   const { url } = req.query;
@@ -16,11 +32,16 @@ export default async function handler(req, res) {
   // nie pomyliła odrzuconego linku z blokadą ze strony Kleinanzeigen.
   let target;
   try { target = new URL(url); } catch { return res.status(400).json({ error: "Niepoprawny url" }); }
-  if (target.protocol !== "https:" || !["www.kleinanzeigen.de", "kleinanzeigen.de"].includes(target.hostname)) {
+  if (target.protocol !== "https:" || target.port || target.username || target.password || !KA_HOSTS.includes(target.hostname)) {
     return res.status(400).json({ error: "Dozwolone są tylko adresy kleinanzeigen.de" });
   }
 
   try {
+    const remaining = await cooldown.remaining();
+    if (remaining > 0) {
+      res.setHeader("Retry-After", String(remaining));
+      return res.status(402).json({ error: "Wstrzymano pobieranie po odpowiedzi HTTP 402 z Kleinanzeigen." });
+    }
     // v6.4: limit czasu (wisząca odpowiedź nie blokuje funkcji) i kontrola domeny po przekierowaniach
     // (krótki adres /s-anzeige/<numer> przekierowuje na pełny — zostaje w kleinanzeigen.de)
     // v6.11: przekierowania obsługujemy sami (redirect: "manual") i sprawdzamy host PRZED pójściem dalej —
@@ -39,7 +60,7 @@ export default async function handler(req, res) {
       if (hop >= SCRAPE_MAX_REDIRECTS) return res.status(502).json({ error: "Za dużo przekierowań" });
       let next;
       try { next = new URL(loc, cur); } catch { return res.status(502).json({ error: "Niepoprawne przekierowanie" }); }
-      if (next.protocol !== "https:" || !KA_HOSTS.includes(next.hostname)) {
+      if (next.protocol !== "https:" || next.port || next.username || next.password || !KA_HOSTS.includes(next.hostname)) {
         return res.status(502).json({ error: `Przekierowanie poza kleinanzeigen.de (${next.hostname})` });
       }
       cur = next;
@@ -48,6 +69,13 @@ export default async function handler(req, res) {
     try { finalHost = new URL(resp.url || cur.toString()).hostname; } catch {}
     if (finalHost && !KA_HOSTS.includes(finalHost)) {
       return res.status(502).json({ error: `Przekierowanie poza kleinanzeigen.de (${finalHost})` });
+    }
+    if (resp.status === 402) {
+      const seconds = retryDelay(resp.headers?.get?.("retry-after"));
+      await cooldown.pause(seconds);
+      await resp.body?.cancel();
+      res.setHeader("Retry-After", String(seconds));
+      return res.status(402).json({ error: "Kleinanzeigen zwróciło HTTP 402. Pobieranie zostało wstrzymane." });
     }
     let html = await resp.text();
     if (html.length > SCRAPE_MAX_CHARS) return res.status(502).json({ error: `Odpowiedź za duża (${html.length} znaków)` });
