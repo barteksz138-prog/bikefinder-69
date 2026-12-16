@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { listingUrl } from "../lib/listing-url.mjs";
 import { interactionResponse } from "../lib/discord-interactions.mjs";
-import { makeEvaluation } from "../lib/discord-bot.mjs";
+import { makeEvaluation, evaluationMessage } from "../lib/discord-bot.mjs";
 import { fileReviewStore, memoryJobs } from "../lib/discord-store.mjs";
 import { createDiscordService, configProblems, cleanConfig } from "../lib/discord-service.mjs";
 
@@ -60,6 +60,12 @@ await test("Interakcje: /panel tylko z uprawnieniem, okno „Sprawdź rower”, 
   const id = "11111111-2222-3333-4444-555555555555";
   assert.equal(interactionResponse(inter(3, { custom_id: "bike:correct:" + id }), opts).data.custom_id, "bike:save:" + id);
   assert.match(interactionResponse(inter(2, { name: "panel" }, { guild_id: "999999999999999999" }), opts).data.content, /skonfigurowanym serwerze/);
+});
+
+await test("Wynik słowami skanera: Okazja / Na granicy / Niepewne / Odrzucone; nieznany wynik odrzucony", () => {
+  const val = (verdict) => evaluationMessage(makeEvaluation({ ...evalIn, verdict })).embeds[0].fields.find(x => x.name === "Wynik").value;
+  assert.deepEqual(["approved", "near", "uncertain", "rejected"].map(val), ["Okazja", "Na granicy", "Niepewne", "Odrzucone"]);
+  assert.throws(() => makeEvaluation({ ...evalIn, verdict: "maybe" }));
 });
 
 await test("Magazyn w plikach: ocena, najnowsza dla ogłoszenia, uwagi bez duplikatów, stronicowanie, trwałość", async () => {
@@ -174,7 +180,7 @@ await test("Sprawdź rower: zlecenie z Discorda → skaner pobiera (claim) → w
   const [, done] = await svc.bridge({ action: "complete", id: claim.job.id, lease: claim.job.lease, evaluation: { ...evalIn, url: undefined } });
   assert.equal(done.ok, true);
   const result = f.calls.filter(c => c.method === "PATCH").at(-1);
-  assert.equal(result.body.embeds[0].fields.find(x => x.name === "Wynik").value, "Odrzucony");
+  assert.equal(result.body.embeds[0].fields.find(x => x.name === "Wynik").value, "Odrzucone");
   const [code] = await svc.bridge({ action: "complete", id: claim.job.id, lease: claim.job.lease, error: "x" });
   assert.equal(code, 409, "zlecenie już zakończone");
   svc.stop();
