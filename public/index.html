@@ -1737,7 +1737,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.42 (2026-12-16)";
+const APP_VERSION = "v6.43 (2026-12-16)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2708,7 +2708,9 @@ function App() {
     url: listing.href,
     title: listing.title,
     category: analysis.typ_roweru || (isRoad(listing) ? "road" : "mtb"),
-    verdict: ({ tak: "approved", nie: "rejected", niepewne: "uncertain" })[analysis.decyzja] || fallbackVerdict,
+    // v6.43: „na granicy” — osobny wynik (wcześniej szło jako odrzucone)
+    verdict: fallbackVerdict === "near" || /🤏\s*Na granicy/.test(String(analysis.krotki_opis || "")) ? "near"
+      : ({ tak: "approved", nie: "rejected", niepewne: "uncertain" })[analysis.decyzja] || fallbackVerdict,
     model: decisionModelLabel(analysis),
     reason: fallbackReason || analysis.krotki_opis || analysis._summary || "Wymaga ręcznego sprawdzenia.",
     priceEur: listing.price ?? null,
@@ -4490,7 +4492,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       footer: { text: `DirtDealFinder • ${new Date().toLocaleString("pl-PL")}` },
     };
     const fallback = `🤏 **NA GRANICY:** ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€\n${listing.href}\n${msg}`;
-    const send = botMode ? (payload) => sendBotListing("near", listing, a, payload, "rejected") : callNearDiscord;
+    const send = botMode ? (payload) => sendBotListing("near", listing, a, payload, "near") : callNearDiscord;
     return postWithRetry(send, { embeds: [embed] }, fallback);
   };
 
