@@ -74,6 +74,52 @@ const loadBot = () => {
   }
   return botPromise;
 };
+// ── v6.44: powiadomienia o przerwach (lib/watchdog.mjs) — też ładowane dynamicznie ──
+const WATCHDOG_FILE = path.join(ROOT, "lib", "watchdog.mjs");
+let wdPromise = null;
+const loadWatchdog = () => {
+  if (!wdPromise) {
+    wdPromise = (async () => {
+      if (!fs.existsSync(WATCHDOG_FILE)) return null;
+      const m = await import(pathToFileURL(WATCHDOG_FILE).href);
+      return m.createWatchdog({ dataDir: DATA_DIR, log, getBot: loadBot });
+    })().catch((e) => { log(`watchdog: nie wczytano modułu — ${e?.message || e}`); wdPromise = null; return null; });
+  }
+  return wdPromise;
+};
+const localOnly = (req, res) => {
+  const origin = req.headers.origin;
+  if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) { res.status(403).json({ ok: false, status: 403, error: "Niedozwolony adres" }); return false; }
+  return true;
+};
+async function readJsonBody(req, res) {
+  try { return JSON.parse((await readBody(req, 64 * 1024)).toString("utf8") || "{}"); }
+  catch { res.status(400).json({ ok: false, status: 400, error: "Niepoprawny JSON" }); return null; }
+}
+// Znak życia karty skanera (co 2 min)
+async function handleHeartbeat(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ ok: false });
+  if (!localOnly(req, res)) return;
+  const body = await readJsonBody(req, res); if (!body) return;
+  const wd = await loadWatchdog();
+  return res.status(200).json(wd ? await wd.heartbeat(body) : { ok: false, error: "moduł powiadomień niedostępny" });
+}
+// v6.44: uwagi i prompty z Discorda (do odczytu przez Claude z karty skanera); POST { id, done } — oznaczenie jako załatwione
+async function handleNotes(req, res, url) {
+  if (!localOnly(req, res)) return;
+  const bot = await loadBot();
+  if (!bot) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
+  if (req.method === "POST") {
+    const body = await readJsonBody(req, res); if (!body) return;
+    const ok = await bot.store.markDone(String(body.id || ""), body.done !== false);
+    return res.status(ok ? 200 : 404).json({ ok });
+  }
+  const type = url.searchParams.get("type");
+  const all = await bot.store.allCorrections();
+  const entries = all.filter(e => !type || (type === "prompt" ? e.type === "prompt" : e.type !== "prompt"))
+    .filter(e => url.searchParams.get("open") !== "1" || !e.done);
+  return res.status(200).json({ ok: true, count: entries.length, entries });
+}
 async function handleBridge(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, status: 405, error: "Dozwolony tylko POST." });
   // tylko z karty skanera na tym komputerze (serwer i tak słucha wyłącznie na 127.0.0.1)
@@ -176,6 +222,8 @@ export const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === "/api/migrate") return await handleMigrate(req, res, url);
     if (url.pathname === "/api/discord-bridge") return await handleBridge(req, res);
+    if (url.pathname === "/api/heartbeat") return await handleHeartbeat(req, res);
+    if (url.pathname === "/api/uwagi") return await handleNotes(req, res, url);
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {
@@ -278,6 +326,12 @@ if (isMain) {
   server.listen(PORT, HOST, () => {
     log(`DirtDealFinder działa: http://localhost:${PORT}  (wersja ${readVersion().sha?.slice(0, 7) || "z dysku"})`);
     loadBot(); // v6.41: bot Discord łączy się sam, gdy jest włączony w ustawieniach (data/discord-bot.json)
+    // v6.44: co minutę „żyję” + raport po przerwie (pierwsze sprawdzenie po 20 s — bot zdąży się połączyć)
+    const wdTick = async () => { try { const wd = await loadWatchdog(); if (wd) await wd.tick(); } catch (e) { log(`watchdog: ${e?.message || e}`); } };
+    setTimeout(wdTick, 20000); setInterval(wdTick, 60000);
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+      try { process.on(sig, async () => { try { const wd = await loadWatchdog(); if (wd) await wd.shutdown(sig === "SIGINT" ? "zatrzymanie ręczne" : "zamykanie systemu"); } finally { process.exit(0); } }); } catch {}
+    }
     if (AUTO_UPDATE) { setTimeout(checkForUpdate, 15000); setInterval(checkForUpdate, UPDATE_EVERY_MS); }
   });
 }

@@ -68,6 +68,29 @@ await test("Wynik słowami skanera: Okazja / Na granicy / Niepewne / Odrzucone; 
   assert.throws(() => makeEvaluation({ ...evalIn, verdict: "maybe" }));
 });
 
+await test("v6.44: prompt dla Claude z panelu — przycisk w obu panelach, okno, zapis razem z uwagami, oznaczanie jako załatwione", async () => {
+  const f = mockFetch();
+  const svc = createDiscordService({ dataDir: tmp(), fetchImpl: f, WebSocketImpl: FakeWS, log: () => {} });
+  await svc.bridge({ action: "config", setup: CFG });
+  const env = { DISCORD_GUILD_ID: GUILD, DISCORD_FEEDBACK_CHANNEL_ID: FEED };
+  const opts = { env, store: svc.store, defer: () => ({ type: 5 }), queueCheck: () => "queued" };
+  const ids = (r) => r.data.components[0].components.map(c => c.custom_id);
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), ["bike:check", "bike:prompt"]);
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts)), ["bike:download:0", "bike:prompt"]);
+  const m = interactionResponse(inter(3, { custom_id: "bike:prompt" }), opts);
+  assert.equal(m.type, 9); assert.equal(m.data.custom_id, "bike:prompt-save");
+  await svc.handleInteraction(inter(5, { custom_id: "bike:prompt-save", components: [input("prompt", "Dodaj wyszukiwanie YT Decoy")] }, { member: { user: { id: "u7", username: "kolega" }, permissions: "0" } }));
+  assert.match(f.calls.find(c => c.method === "PATCH").body.content, /Zapisane/);
+  const all = await svc.store.allCorrections();
+  assert.equal(all.length, 1);
+  assert.equal(all[0].type, "prompt"); assert.equal(all[0].prompt, "Dodaj wyszukiwanie YT Decoy"); assert.equal(all[0].submittedByName, "kolega");
+  assert.deepEqual((await svc.store.correctionPage(0)).entries.map(e => e.type), ["prompt"], "w eksporcie „Pobierz dane”");
+  assert.equal(await svc.store.markDone(all[0].id), true);
+  assert.ok((await svc.store.allCorrections())[0].done);
+  assert.equal(await svc.store.markDone("nie-ma"), false);
+  svc.stop();
+});
+
 await test("Magazyn w plikach: ocena, najnowsza dla ogłoszenia, uwagi bez duplikatów, stronicowanie, trwałość", async () => {
   const dir = tmp();
   const st = fileReviewStore(dir);

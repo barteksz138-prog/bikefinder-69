@@ -76,6 +76,10 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
       const json = r && r.__json !== undefined ? r.__json : r;
       return route.fulfill({ status: (r && r.__status) || 200, contentType: "application/json", body: JSON.stringify(json) }).catch(() => {});
     }
+    if (url.startsWith("http://app.localhost/api/heartbeat")) { // v6.44: znak życia skanera dla serwera (powiadomienie „skaner stoi”)
+      (st.heartbeats ||= []).push(JSON.parse(req.postData() || "{}"));
+      return route.fulfill({ contentType: "application/json", body: "{\"ok\":true}" });
+    }
     if (url.startsWith("http://app.localhost/api/discord")) {
       const body = JSON.parse(req.postData());
       st.discord.push(body);
