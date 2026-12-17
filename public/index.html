@@ -1184,6 +1184,12 @@ const feedSieve = (listing, searches, priceOf) => {
   }
   return null;
 };
+// v6.44: problemy, po których przychodzi komunikat „działa znowu” (inne — np. pełna pamięć przeglądarki — bez niego)
+const STATUS_LABELS = {
+  scrape_blocked: "wyszukiwania Kleinanzeigen", scrape_402: "pobieranie stron Kleinanzeigen (HTTP 402)", price_parse: "odczyt cen na liście wyników",
+  detail_blocked: "strony ogłoszeń Kleinanzeigen", detail_price: "odczyt ceny na stronach ogłoszeń",
+  ai_down: "analizy AI", ai_fatal: "analizy AI (klucz / saldo)", budget: "budżet AI", groq_tpd: "Groq (etap 1)", cycle_error: "cykl skanowania",
+};
 const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wyszukiwaniami (+ losowo do 1,5 s); w v5.11 było 3 s — za szybko (blokady)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
 // Ważne zdarzenia do dziennika (oprócz wszystkich błędów): start/stop, wysłane alerty, blokady, budżet, autostart
@@ -1737,7 +1743,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.43 (2026-12-16)";
+const APP_VERSION = "v6.44 (2026-12-17)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2727,15 +2733,35 @@ function App() {
   // v5.11: komunikat o problemie (brak środków AI, blokada, budżet…) — na webhook statusu albo, gdy pusty, na kanał okazji.
   // Ten sam rodzaj problemu najwyżej co 6 h, żeby nie zasypać kanału.
   const statusNotifiedRef = useRef({});
+  // v6.44 (prośba właściciela): po komunikacie o problemie — drugi komunikat, gdy problem minie („działa znowu”).
+  // Otwarte problemy w localStorage (ddf_open_problems), żeby odświeżenie karty ich nie gubiło.
+  const openProblemsRef = useRef(null);
+  if (openProblemsRef.current === null) { try { openProblemsRef.current = JSON.parse(localStorage.getItem("ddf_open_problems") || "{}") || {}; } catch { openProblemsRef.current = {}; } }
+  const persistOpenProblems = () => safeSetItem("ddf_open_problems", JSON.stringify(openProblemsRef.current));
+  const sendStatusPayload = (statusPayload) => botMode ? callDiscordBridge("publish", { category: "status", payload: statusPayload })
+    : postDiscord(statusWebhook || discordWebhook, statusWebhook ? "" : discordThread, statusPayload);
+  const resolveStatus = async (...kinds) => {
+    const open = openProblemsRef.current;
+    const done = kinds.filter(k => open[k]);
+    if (!done.length) return;
+    if (!(statusWebhook || discordWebhook) && !botMode) { done.forEach(k => delete open[k]); persistOpenProblems(); return; }
+    const since = Math.min(...done.map(k => open[k].since));
+    const labels = [...new Set(done.map(k => STATUS_LABELS[k] || k))].join(", ");
+    done.forEach(k => { delete open[k]; statusNotifiedRef.current[k] = 0; });
+    persistOpenProblems();
+    const r = await sendStatusPayload({ content: `✅ **DirtDealFinder — działa znowu** (${new Date().toLocaleString("pl-PL")})\n${labels} — problem trwał ${fmtDuration(Date.now() - since)}.`.slice(0, 1900) });
+    addLog(`✅ Problem minął: ${labels}`, "success");
+    if (!r.ok) addLog(`⚠️ Nie udało się wysłać komunikatu „działa znowu” na Discord (${describeDiscordError(r)})`, "error");
+  };
   const notifyStatus = async (kind, text) => {
     const url = statusWebhook || discordWebhook;
     if (!url && !botMode) return;
     const now = Date.now();
+    if (STATUS_LABELS[kind] && !openProblemsRef.current[kind]) { openProblemsRef.current[kind] = { since: now }; persistOpenProblems(); }
     if (now - (statusNotifiedRef.current[kind] || 0) < STATUS_NOTIFY_COOLDOWN_MS) return;
     statusNotifiedRef.current[kind] = now;
     const statusPayload = { content: `⚙️ **DirtDealFinder — problem** (${new Date().toLocaleString("pl-PL")})\n${text}`.slice(0, 1900) };
-    const r = botMode ? await callDiscordBridge("publish", { category: "status", payload: statusPayload })
-      : await postDiscord(url, statusWebhook ? "" : discordThread, statusPayload);
+    const r = await sendStatusPayload(statusPayload);
     if (!r.ok) { statusNotifiedRef.current[kind] = 0; addLog(`⚠️ Nie udało się wysłać komunikatu o problemie na Discord (${describeDiscordError(r)})`, "error"); }
   };
   const callNearDiscord = (payload) => nearWebhook
@@ -3073,6 +3099,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
           const reasonNote = reasonLine ? ` — powód: "${reasonLine}"` : "";
           addLog(`${icon} Groq (${ms}ms): typ="${typ}"${rawNote}${reasonNote} — ${listing.title}`, "info");
           listing._groqReason = reasonLine || null; // v5.12: powód pokazujemy w Wynikach przy odrzuceniu
+          resolveStatus("groq_tpd"); // v6.44
           return typ;
         } catch (e) {
           const ms = Date.now() - startedAt;
@@ -3253,6 +3280,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       return { ok: false, reason: "nie znaleziono opisu na stronie", doc };
     }
 
+    { const p = priceFromDetailDoc(doc); resolveStatus("detail_blocked", ...(p != null ? ["detail_price"] : [])); } // v6.44
     return {
       ok: true,
       desc: desc.length > DESC_MAX_CHARS ? desc.slice(0, DESC_MAX_CHARS) + "…" : desc,
@@ -5306,6 +5334,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           continue;
         }
         aiFailStreakRef.current = 0; aiStalledRef.current = false;
+        resolveStatus("ai_down", "ai_fatal", "budget"); // v6.44
 
         // Analiza zakończona — oferta schodzi z kolejki; okazje i niepewne idą do listy "do wysłania"
         removeJob(listing.listingId);
@@ -5748,6 +5777,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       for (const l of listings) { const e = seenIdsRef.current.get(l.listingId); if (e) e.lastSeenAt = now; }
       // v6.16: ogłoszenie znane tylko torowi MTB (np. odrzucone jako „inny”), a teraz znalezione przez wyszukiwanie szos — dla tego toru jest nowe
       const fresh = listings.filter(l => { const e = seenIdsRef.current.get(l.listingId); return !e || (bike.profile === "road" && e.pf !== "r" && !pendingRef.current.has(l.listingId)); });
+      if (listings.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse"); // v6.44: wyszukiwanie z wynikami = Kleinanzeigen działa
       if (scanStateRef.current.searches[bike.id]?.baselineAt && fresh.length) noteFeedTrialSearch(bike, fresh); // v6.40: porównanie z listą kategorii
 
       // Oferty czekające w kolejce: aktualna cena z listy wyników (mogła się zmienić w czasie czekania)
@@ -5920,6 +5950,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     setLastCycleMs(took);
     const delays = alertDelaysRef.current;
     const avgDelay = delays.length ? delays.reduce((x, y) => x + y, 0) / delays.length : null;
+    resolveStatus("cycle_error"); // v6.44
     addLog(`✔ Cykl #${cycleN} zakończony w ${fmtDuration(took)} — czekam 60 s przed kolejnym${pendingRef.current.size ? ` · w kolejce: ${pendingRef.current.size}` : ""}${outboxRef.current.length ? ` · do wysłania: ${outboxRef.current.length}` : ""}${avgDelay != null ? ` · średnio ${fmtDuration(avgDelay)} od wykrycia do alertu (ostatnie ${delays.length})` : ""}`, "info");
   };
   runCycleRef.current = runOneCycle;
@@ -6062,6 +6093,22 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const t2 = botMode ? setInterval(push, 30000) : null;
     return () => { alive = false; clearTimeout(t1); if (t2) clearInterval(t2); };
   }, [discordBot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // v6.44: znak życia dla serwera na laptopie co 2 min — gdy karta się zamknie / zawiesi, serwer po 30 min wyśle „skaner stoi”.
+  // Razem z adresem webhooka problemów, żeby serwer mógł wysłać powiadomienie także bez bota.
+  useEffect(() => {
+    let alive = true;
+    const beat = () => {
+      if (!alive) return;
+      fetch("/api/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        running: running === true, activityAt: lastActivityRef.current || Date.now(),
+        webhook: statusWebhook || discordWebhook || "", thread: statusWebhook ? "" : (discordThread || ""),
+      }) }).catch(() => {});
+    };
+    beat();
+    const t = setInterval(beat, 2 * 60 * 1000);
+    return () => { alive = false; clearInterval(t); };
+  }, [running, statusWebhook, discordWebhook, discordThread]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Continuous loop ────────────────────────────────────────────────────
   const startLoop = async () => {

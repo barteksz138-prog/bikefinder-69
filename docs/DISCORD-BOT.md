@@ -35,9 +35,19 @@ Gdy bot jest włączony, webhooki nie są używane. Gdy go wyłączysz, skaner w
 
 - Osoba z uprawnieniem **Zarządzanie serwerem** wpisuje `/panel` w kanale panelu i osobno w kanale uwag.
 - **Sprawdź rower**: przyjmuje link z Kleinanzeigen. Jeśli skaner już oceniał to ogłoszenie, bot od razu pisze, **dlaczego je odrzucił i jakim modelem** (albo że zrobił to filtr programu bez AI lub Groq w etapie 1) oraz kiedy. Nie robi przy tym nowej analizy. Ogłoszenie, którego skaner nie oceniał, dostaje nową ocenę. Karta skanera musi pracować, a odpowiedź pojawia się w tej samej wiadomości, zwykle w ciągu 15 s, przy nowej ocenie w ciągu kilku minut. W kolejce mieści się najwyżej 12 zleceń, a jedna osoba może zlecić jedno sprawdzenie na 90 s.
+- **💡 Napisz do Claude** (w obu panelach): każdy może wpisać prośbę albo pomysł na zmianę w skanerze, do 2000 znaków. Wpis trafia do tego samego pliku co uwagi (`data\discord-uwagi.json`, pole `type: "prompt"`) i do eksportu „Pobierz dane”. Claude czyta je z karty skanera (`/api/uwagi?type=prompt&open=1`) i oznacza załatwione.
 - **Popraw ocenę**: zapisuje, co jest błędne i jaka powinna być ocena. Wiadomości wysłane wcześniej przez webhook nie mają tego przycisku.
 - **Pobierz dane** (kanał uwag, osoby zarządzające serwerem): bot wysyła prywatny plik JSON z uwagami, po 200 wpisów na część.
 
 ## Kleinanzeigen i HTTP 402
 
 Gdy Kleinanzeigen odpowie kodem HTTP 402, serwer wstrzymuje pobieranie stron na czas z nagłówka `Retry-After`. Bez nagłówka przerwa trwa 6 h, najwyżej 48 h. Oferty czekające w kolejce zostają.
+
+## Powiadomienia o przerwach (v6.44)
+
+Wiadomości idą na kanał problemów: przez bota, a gdy bot jest wyłączony, na webhook problemów.
+
+- **„✅ działa znowu”** przychodzi po każdym komunikacie o problemie (blokada Kleinanzeigen, AI, Groq, budżet, odczyt cen), gdy problem minie. Zawiera czas trwania problemu.
+- **„🔴 skaner nie działał od … do …”** przychodzi po powrocie laptopa: po włączeniu, wybudzeniu albo ponownym uruchomieniu serwera, jeśli przerwa trwała ponad 5 minut. W chwili wyłączenia wyłączony laptop nie może niczego wysłać.
+- **„🔴 skaner stoi”** przychodzi, gdy serwer działa, ale karta skanera od 30 minut nie daje znaku życia albo nic nie robi (zamknięta, zawieszona, bez internetu). Po wznowieniu przychodzi „🟢 skaner znowu działa”. Po kliknięciu Stop w skanerze nie przychodzi nic.
+- **„⚠️ serwer się wyłącza”** przychodzi przy zwykłym zamykaniu, o ile Windows da na to czas.

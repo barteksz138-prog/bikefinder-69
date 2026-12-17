@@ -56,6 +56,16 @@ r = await fetch(`${BASE}/api/discord-bridge`, { method: "POST", body: JSON.strin
 assert.match((await r.json()).error, /nie jest skonfigurowany/);
 r = await fetch(`${BASE}/api/discord-bridge`);
 assert.equal(r.status, 405);
+// v6.44: znak życia karty i odczyt uwag / promptów
+r = await fetch(`${BASE}/api/heartbeat`, { method: "POST", body: JSON.stringify({ running: false, webhook: "" }) });
+assert.equal(r.status, 200); assert.equal((await r.json()).ok, true);
+assert.ok(fs.existsSync(path.join(process.env.DDF_DATA_DIR, "watchdog.json")), "stan powiadomień w data/");
+r = await fetch(`${BASE}/api/heartbeat`, { method: "POST", headers: { Origin: "https://evil.example" }, body: "{}" });
+assert.equal(r.status, 403);
+r = await fetch(`${BASE}/api/uwagi`);
+assert.equal(r.status, 200); assert.deepEqual((await r.json()).entries, []);
+r = await fetch(`${BASE}/api/uwagi`, { method: "POST", body: JSON.stringify({ id: "brak" }) });
+assert.equal(r.status, 404);
 
 // 3. Przeniesienie pamięci
 r = await fetch(`${BASE}/api/migrate`, { method: "OPTIONS", headers: { Origin: VERCEL, "Access-Control-Request-Method": "POST", "Access-Control-Request-Private-Network": "true" } });
