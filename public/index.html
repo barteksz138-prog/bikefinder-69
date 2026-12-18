@@ -1195,7 +1195,12 @@ const STATUS_LABELS = {
   scrape_blocked: "wyszukiwania Kleinanzeigen", scrape_402: "pobieranie stron Kleinanzeigen (HTTP 402)", price_parse: "odczyt cen na liście wyników",
   detail_blocked: "strony ogłoszeń Kleinanzeigen", detail_price: "odczyt ceny na stronach ogłoszeń",
   ai_down: "analizy AI", ai_fatal: "analizy AI (klucz / saldo)", budget: "budżet AI", groq_tpd: "Groq (etap 1)", cycle_error: "cykl skanowania",
+  offline: "połączenie z internetem", // v6.46
 };
+// v6.46: klucz dnia dla statystyk (czas lokalny laptopa)
+const localDayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// v6.46: tyle błędów połączenia z rzędu (serwer nie dosięga Kleinanzeigen: HTTP 500 / 502 / 504 / brak odpowiedzi) = brak internetu
+const OFFLINE_AFTER_ERRORS = 3;
 const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wyszukiwaniami (+ losowo do 1,5 s); w v5.11 było 3 s — za szybko (blokady)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
 // Ważne zdarzenia do dziennika (oprócz wszystkich błędów): start/stop, wysłane alerty, blokady, budżet, autostart
@@ -1750,7 +1755,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.45 (2026-12-17)";
+const APP_VERSION = "v6.46 (2026-12-18)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2727,6 +2732,15 @@ function App() {
     model: decisionModelLabel(analysis),
     reason: fallbackReason || analysis.krotki_opis || analysis._summary || "Wymaga ręcznego sprawdzenia.",
     priceEur: listing.price ?? null,
+    // v6.46: szczegóły analizy — zapisywane razem z uwagą „Popraw ocenę”
+    details: {
+      typ: analysis.typ_roweru, rocznik: analysis.fakty?.rocznik ?? null, rocznik_zrodlo: analysis.fakty?.rocznik_zrodlo, rocznik_zakres: analysis.fakty?.rocznik_zakres,
+      widelec: analysis.widelec?.model ? `${analysis.widelec.model}${analysis.widelec.zrodlo ? ` (${analysis.widelec.zrodlo})` : ""}` : null,
+      rama: analysis.rama?.material, rama_zrodlo: analysis.rama?.zrodlo, stan: analysis.fakty?.stan,
+      cena_zakupu_eur: analysis.cena_zakupu_eur ?? null, szacowana_sprzedaz_eur: analysis.szacowana_sprzedaz_eur ?? null, przewidywany_zysk: analysis.przewidywany_zysk ?? null,
+      rozmiar_ramy: analysis.rozmiar_ramy, bez_wartosci: analysis.bez_wartosci, bez_wartosci_powod: analysis.bez_wartosci_powod, ostrzezenia: analysis.ostrzezenia,
+      zdjecia: analysis._photos ?? null,
+    },
   });
   const botNoticeId = (category, listing, analysis) => category + "-" + hashStr(
     [listing.listingId, listing.price, analysis?.krotki_opis].join("|"));
@@ -2735,6 +2749,9 @@ function App() {
     noticeId: botNoticeId(category, listing, analysis),
   });
   const hasNearDiscord = () => botMode ? bridgeChannelsRef.current.near : Boolean(nearWebhook);
+  // v6.46 (prośba z Discorda): szosy i gravele — „na granicy” i niepewne tylko na kanał szos (bot: kanał szos; webhook: szos albo okazji)
+  const hasNearFor = (l) => isRoad(l) ? (botMode || Boolean(roadWebhook || discordWebhook)) : hasNearDiscord();
+  const callRoadOrDeal = (payload) => roadWebhook ? callRoadDiscord(payload) : callDiscord(payload);
   const callDiscord = (payload) => postDiscord(discordWebhook, discordThread, payload);
   const callRoadDiscord = (payload) => postDiscord(roadWebhook, "", payload); // v6.16: opcjonalny osobny kanał okazji szos / graveli
   // v5.11: komunikat o problemie (brak środków AI, blokada, budżet…) — na webhook statusu albo, gdy pusty, na kanał okazji.
@@ -4538,7 +4555,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       footer: { text: `DirtDealFinder • ${new Date().toLocaleString("pl-PL")}` },
     };
     const fallback = `🤏 **NA GRANICY:** ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€\n${listing.href}\n${msg}`;
-    const send = botMode ? (payload) => sendBotListing("near", listing, a, payload, "near") : callNearDiscord;
+    const send = botMode ? (payload) => sendBotListing(isRoad(listing) ? "road" : "near", listing, a, payload, "near")
+      : isRoad(listing) ? callRoadOrDeal : callNearDiscord; // v6.46: szosy na kanał szos
     return postWithRetry(send, { embeds: [embed] }, fallback);
   };
 
@@ -4687,8 +4705,26 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const t = setTimeout(fin, Math.max(0, ms));
     stopWaitersRef.current.add(fin);
   });
+  // v6.46 (prośba z Discorda): dzienne statystyki — liczniki dnia (ddf_daily_stats), wysyłane do bota co minutę
+  const dailyStatsRef = useRef(null);
+  if (dailyStatsRef.current === null) { try { dailyStatsRef.current = JSON.parse(localStorage.getItem("ddf_daily_stats") || "{}") || {}; } catch { dailyStatsRef.current = {}; } }
+  const statsDirtyRef = useRef(true);
+  const bumpStat = (key, n = 1) => {
+    const day = localDayKey();
+    const all = dailyStatsRef.current;
+    const d = all[day] || (all[day] = { nowe: 0, ocenione: 0, okazje: 0, granica: 0, niepewne: 0, odrzucone: 0 });
+    d[key] = (d[key] || 0) + n;
+    for (const k of Object.keys(all).sort().slice(0, -14)) delete all[k];
+    safeSetItem("ddf_daily_stats", JSON.stringify(all));
+    statsDirtyRef.current = true;
+  };
   const pushResult = (listing, analysis, status = "skip") => {
     const id = Date.now() + Math.random();
+    if (analysis?.decyzja) {
+      bumpStat("ocenione");
+      const near = /🤏\s*Na granicy/.test(String(analysis.krotki_opis || ""));
+      bumpStat(analysis.decyzja === "tak" ? "okazje" : analysis.decyzja === "niepewne" ? "niepewne" : near ? "granica" : "odrzucone");
+    }
     if (botMode && listing.href && analysis.decyzja) {
       void callDiscordBridge("record", { evaluation: botEvaluation(listing, analysis) });
     }
@@ -4877,7 +4913,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       for (const item of outboxRef.current.filter(o => o.kind === "near")) {
         if (!runningRef.current) return;
         const drop = () => { outboxRef.current = outboxRef.current.filter(o => o.id !== item.id); persistOutbox(); };
-        if (!hasNearDiscord()) { drop(); continue; }
+        if (!hasNearFor(item.listing)) { drop(); continue; }
         const r = await sendNearToDiscord(item);
         if (r.ok) { drop(); addLog(`🤏 Wysłano „na granicy okazji”: ${item.listing.title} — proponuj ${item.near.offer}€`, "success"); continue; }
         if (r.stopped) return; // v5.14: STOP — zostaje w kolejce
@@ -4889,7 +4925,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       }
     }
     if (!uncertain) return;
-    const unc = outboxRef.current.filter(o => o.kind === "uncertain");
+    // v6.46 (prośba z Discorda): niepewne szosy / gravele — nie na kanał niepewnych, tylko na kanał szos, każda osobno
+    for (const item of outboxRef.current.filter(o => o.kind === "uncertain" && isRoad(o.listing))) {
+      if (!runningRef.current) return;
+      const summary = ["❓ **Niepewny 🚴:** " + item.listing.title + (item.listing.price != null ? ` (${item.listing.price}€)` : ""), item.reason, item.listing.href]
+        .filter(Boolean).join("\n").slice(0, 1900);
+      if (!botMode && !roadWebhook && !discordWebhook) { outboxRef.current = outboxRef.current.filter(o => o.id !== item.id); persistOutbox(); continue; }
+      const send = botMode ? (payload) => sendBotListing("road", item.listing, item.analysis, payload, "uncertain", item.reason) : callRoadOrDeal;
+      const r = await postWithRetry(send, { content: summary });
+      if (!r.ok) { addLog("⚠️ Nie wysłano niepewnej szosy / gravela: " + describeDiscordError(r), "error"); break; }
+      outboxRef.current = outboxRef.current.filter(o => o.id !== item.id);
+      persistOutbox();
+    }
+    const unc = outboxRef.current.filter(o => o.kind === "uncertain" && !isRoad(o.listing));
     if (unc.length === 0) return;
     if (botMode && bridgeChannelsRef.current.uncertain) {
       for (const item of unc) {
@@ -5401,8 +5449,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           if (analysis.bez_wartosci === true && analysis.decyzja === "nie") addLog(`🚫 Bez „na granicy”: ${String(analysis.bez_wartosci_powod || "rower bez wartości").slice(0, 80)} — ${listing.title}`, "info");
           if (near) {
             analysis.krotki_opis = `${analysis.krotki_opis || ""} 🤏 Na granicy: opłaca się do ${near.maxPrice}€ — proponuj ${near.offer}€.`;
-            addLog(`🤏 Na granicy okazji: ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€${hasNearDiscord() ? "" : " (ustaw kanał „Na granicy okazji”, żeby dostawać to na Discord)"}`, "info");
-            if (hasNearDiscord()) {
+            addLog(`🤏 Na granicy okazji: ${listing.title} — ${listing.price}€, opłaca się do ${near.maxPrice}€, proponuj ${near.offer}€${hasNearFor(listing) ? "" : " (ustaw kanał „Na granicy okazji”, żeby dostawać to na Discord)"}`, "info");
+            if (hasNearFor(listing)) {
               addToOutbox({ kind: "near", listing: slimListing(listing), analysis: dealSnapshot(analysis), near });
               await flushOutbox({ uncertain: false });
             }
@@ -5720,6 +5768,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (!scrapePaused) { try { await runFeedTrial(); } catch (e) { addLog(`⚠️ Próba listy kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); } }
     if (!runningRef.current) return;
     let blockStreak = 0, scannedCount = 0, rareSkipped = 0, cardsTotal = 0, searchesWithNew = 0;
+    let netErrStreak = 0; // v6.46: błędy połączenia z rzędu (brak internetu)
     // v6.3: lista może się wydłużyć — podejrzanie puste wyszukiwanie wraca raz na koniec cyklu
     const searchQueue = [...activeBikes];
     for (let bikeIdx = 0; bikeIdx < searchQueue.length && !scrapePaused; bikeIdx++) {
@@ -5769,6 +5818,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (!runningRef.current) return;
         if (e.message === "Scrape HTTP 402") break;
         if (/Scrape HTTP (403|429)/.test(e.message)) blocked = true;
+        // v6.46: brak internetu — po kilku błędach połączenia z rzędu jeden komunikat i koniec wyszukiwań w tym cyklu
+        // (wcześniej każde z ~90 wyszukiwań zapisywało osobny błąd)
+        if (/Scrape HTTP (500|502|504)|Failed to fetch|NetworkError|Load failed/i.test(e.message)) {
+          netErrStreak++;
+          if (netErrStreak >= OFFLINE_AFTER_ERRORS) {
+            const since = openProblemsRef.current.offline?.since || Date.now();
+            addLog(`🔌 Brak połączenia z internetem (${netErrStreak} wyszukiwania pod rząd: błąd połączenia) — przerywam wyszukiwania w tym cyklu, spróbuję w następnym`, "error");
+            notifyStatus("offline", `🔌 Skaner nie ma połączenia z internetem (od ${new Date(since).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}) — wyszukiwania stoją, wznowią się same. Sprawdź Wi-Fi / router na laptopie.`);
+            break;
+          }
+        } else netErrStreak = 0;
         addLog(`⚠️ ${bike.label}: błąd scraping — ${e.message}`, "error");
       }
       // ── Bezpiecznik: 2 zablokowane wyszukiwania pod rząd → przerwa we wszystkich zapytaniach do Kleinanzeigen ──
@@ -5783,7 +5843,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         }
         continue;
       }
-      if (scrapeOk) blockStreak = 0;
+      if (scrapeOk) { blockStreak = 0; netErrStreak = 0; }
       if (priceBroken) {
         addLog(`⚠️ ${bike.label}: nie odczytano cen większości ogłoszeń — pomijam to wyszukiwanie w tym cyklu (oferty NIE są oznaczane jako widziane, nic nie przepada)`, "error");
         notifyStatus("price_parse", `⚠️ Program nie odczytuje cen na liście wyników Kleinanzeigen (np. „${bike.label}”) — prawdopodobnie zmienił się wygląd strony. Wyszukiwania z takim wynikiem są pomijane, oferty nie przepadają. Skopiuj z logu linię „🔍 Diagnostyka ceny” do czatu.`);
@@ -5796,8 +5856,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       for (const l of listings) { const e = seenIdsRef.current.get(l.listingId); if (e) e.lastSeenAt = now; }
       // v6.16: ogłoszenie znane tylko torowi MTB (np. odrzucone jako „inny”), a teraz znalezione przez wyszukiwanie szos — dla tego toru jest nowe
       const fresh = listings.filter(l => { const e = seenIdsRef.current.get(l.listingId); return !e || (bike.profile === "road" && e.pf !== "r" && !pendingRef.current.has(l.listingId)); });
-      if (listings.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse"); // v6.44: wyszukiwanie z wynikami = Kleinanzeigen działa
-      if (scanStateRef.current.searches[bike.id]?.baselineAt && fresh.length) noteFeedTrialSearch(bike, fresh); // v6.40: porównanie z listą kategorii
+      if (listings.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline"); // v6.44: wyszukiwanie z wynikami = Kleinanzeigen działa (v6.46: i internet)
+      if (scanStateRef.current.searches[bike.id]?.baselineAt && fresh.length) { noteFeedTrialSearch(bike, fresh); bumpStat("nowe", fresh.length); } // v6.40: porównanie z listą kategorii; v6.46: statystyki dnia
 
       // Oferty czekające w kolejce: aktualna cena z listy wyników (mogła się zmienić w czasie czekania)
       let pricesUpdated = 0;
@@ -6112,6 +6172,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const t2 = botMode ? setInterval(push, 30000) : null;
     return () => { alive = false; clearTimeout(t1); if (t2) clearInterval(t2); };
   }, [discordBot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // v6.46: statystyki dnia do bota (embed dnia + liczniki w nazwach kanałów) — co minutę, gdy się zmieniły; dziś i wczoraj
+  useEffect(() => {
+    if (!botMode) return;
+    const t = setInterval(() => {
+      if (!statsDirtyRef.current) return;
+      statsDirtyRef.current = false;
+      const all = dailyStatsRef.current, today = localDayKey(), yesterday = localDayKey(Date.now() - 864e5);
+      const days = Object.fromEntries([yesterday, today].filter(d => all[d]).map(d => [d, all[d]]));
+      callDiscordBridge("stats", { days, today }).then(r => { if (!r.ok) statsDirtyRef.current = true; });
+    }, 60 * 1000);
+    return () => clearInterval(t);
+  }, [botMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v6.44: znak życia dla serwera na laptopie co 2 min — gdy karta się zamknie / zawiesi, serwer po 30 min wyśle „skaner stoi”.
   // Razem z adresem webhooka problemów, żeby serwer mógł wysłać powiadomienie także bez bota.

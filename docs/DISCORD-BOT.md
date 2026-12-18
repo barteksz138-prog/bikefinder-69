@@ -13,7 +13,7 @@ Wymagany Node.js 22 lub nowszy (aktualna wersja LTS ze strony nodejs.org).
 3. Zakładka **General Information**: pole **Interactions Endpoint URL** zostaw **puste**. Gdy jest wypełnione, kliknięcia nie dotrą do laptopa.
 4. Zakładka **OAuth2 → URL Generator**:
    - zaznacz zakresy `bot` i `applications.commands`;
-   - w uprawnieniach zaznacz: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files;
+   - w uprawnieniach zaznacz: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files i Manage Channels (Manage Channels jest potrzebne tylko do kanałów-liczników);
    - otwórz wygenerowany link i dodaj bota na swój serwer.
 
 ## 2. Skopiuj ID
@@ -51,3 +51,12 @@ Wiadomości idą na kanał problemów: przez bota, a gdy bot jest wyłączony, n
 - **„🔴 skaner nie działał od … do …”** przychodzi po powrocie laptopa: po włączeniu, wybudzeniu albo ponownym uruchomieniu serwera, jeśli przerwa trwała ponad 5 minut. W chwili wyłączenia wyłączony laptop nie może niczego wysłać.
 - **„🔴 skaner stoi”** przychodzi, gdy serwer działa, ale karta skanera od 30 minut nie daje znaku życia albo nic nie robi (zamknięta, zawieszona, bez internetu). Po wznowieniu przychodzi „🟢 skaner znowu działa”. Po kliknięciu Stop w skanerze nie przychodzi nic.
 - **„⚠️ serwer się wyłącza”** przychodzi przy zwykłym zamykaniu, o ile Windows da na to czas.
+
+## Jeden panel, statystyki dnia i migawki ogłoszeń (v6.46)
+
+- **Jeden panel:** `/panel` w dowolnym kanale pokazuje trzy przyciski: **Sprawdź rower**, **💡 Napisz do Claude** i **Pobierz dane**. „Pobierz dane” działa tylko dla osób z uprawnieniem Zarządzanie serwerem. Stare panele działają dalej. Żeby mieć nowy układ, wpisz `/panel` jeszcze raz.
+- **`/ustaw kanal rodzaj:…`** (tylko zarządzający; opcjonalnie `kanal:` — domyślnie ten, w którym piszesz):
+  - **Statystyki dnia:** w tym kanale bot trzyma jedną wiadomość na dzień: nowe ogłoszenia, sprawdzone, okazje, na granicy, niepewne i odrzucone. Wiadomość jest aktualizowana na bieżąco, mniej więcej co minutę. Następnego dnia powstaje nowa, a poprzednie zostają.
+  - **Licznik: sprawdzone rowery** i **Licznik: wysłane okazje:** bot zmienia nazwę kanału, np. „🔍 Sprawdzono dziś: 123” albo „🔥 Okazje dziś: 4”. Discord pozwala zmienić nazwę najwyżej 2 razy na 10 minut, więc licznik w nazwie odświeża się co około 10 minut. Najlepiej użyć kanałów głosowych, bo zachowują spacje i wielkie litery. Bot potrzebuje do tego uprawnienia **Zarządzanie kanałami** (Manage Channels) w tych kanałach.
+- **Szosy i gravele:** oferty niepewne i „na granicy” idą tylko na kanał szos, a nie na kanał niepewnych ani „na granicy”.
+- **Popraw ocenę:** uwaga zapisuje się razem z **pełnym opisem ogłoszenia i jego zdjęciami** (`data\uwagi-zdjecia\<id uwagi>\`) oraz szczegółami analizy (rocznik, widelec, rama, wycena). Dzięki temu da się do niej wrócić także po usunięciu ogłoszenia.

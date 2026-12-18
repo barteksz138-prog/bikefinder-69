@@ -55,7 +55,7 @@ await test("Interakcje: /panel tylko z uprawnieniem, okno „Sprawdź rower”, 
   assert.match(interactionResponse(inter(2, { name: "panel" }, { member: member("0") }), opts).data.content, /Zarządzanie serwerem/);
   const panel = interactionResponse(inter(2, { name: "panel" }), opts);
   assert.equal(panel.data.components[0].components[0].custom_id, "bike:check");
-  assert.equal(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts).data.components[0].components[0].custom_id, "bike:download:0");
+  assert.equal(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts).data.components[0].components[0].custom_id, "bike:check", "v6.46: ten sam panel w każdym kanale");
   assert.equal(interactionResponse(inter(3, { custom_id: "bike:check" }), opts).type, 9);
   const id = "11111111-2222-3333-4444-555555555555";
   assert.equal(interactionResponse(inter(3, { custom_id: "bike:correct:" + id }), opts).data.custom_id, "bike:save:" + id);
@@ -75,8 +75,8 @@ await test("v6.44: prompt dla Claude z panelu — przycisk w obu panelach, okno,
   const env = { DISCORD_GUILD_ID: GUILD, DISCORD_FEEDBACK_CHANNEL_ID: FEED };
   const opts = { env, store: svc.store, defer: () => ({ type: 5 }), queueCheck: () => "queued" };
   const ids = (r) => r.data.components[0].components.map(c => c.custom_id);
-  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), ["bike:check", "bike:prompt"]);
-  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts)), ["bike:download:0", "bike:prompt"]);
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), ["bike:check", "bike:prompt", "bike:download:0"], "v6.46: jeden panel");
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts)), ["bike:check", "bike:prompt", "bike:download:0"]);
   const m = interactionResponse(inter(3, { custom_id: "bike:prompt" }), opts);
   assert.equal(m.type, 9); assert.equal(m.data.custom_id, "bike:prompt-save");
   await svc.handleInteraction(inter(5, { custom_id: "bike:prompt-save", components: [input("prompt", "Dodaj wyszukiwanie YT Decoy")] }, { member: { user: { id: "u7", username: "kolega" }, permissions: "0" } }));
@@ -88,6 +88,78 @@ await test("v6.44: prompt dla Claude z panelu — przycisk w obu panelach, okno,
   assert.equal(await svc.store.markDone(all[0].id), true);
   assert.ok((await svc.store.allCorrections())[0].done);
   assert.equal(await svc.store.markDone("nie-ma"), false);
+  svc.stop();
+});
+
+await test("v6.46: „Pobierz dane” w każdym kanale (tylko zarządzający), /ustaw kanal — statystyki i liczniki", async () => {
+  const set = [];
+  const env = { DISCORD_GUILD_ID: GUILD, DISCORD_FEEDBACK_CHANNEL_ID: FEED };
+  let deferred = null;
+  const opts = { env, store: { correctionPage: async () => ({ entries: [{ id: "a" }], next: null }) }, defer: (w) => { deferred = w; return { type: 5 }; }, queueCheck: () => "queued", setStatsChannel: async (k, c) => { set.push([k, c]); return true; } };
+  assert.match(interactionResponse(inter(3, { custom_id: "bike:download:0" }, { member: member("0") }), opts).data.content, /Zarządzanie serwerem/);
+  assert.equal(interactionResponse(inter(3, { custom_id: "bike:download:0" }), opts).type, 5, "zarządzający pobiera z dowolnego kanału");
+  assert.equal((await deferred()).file.name, "bikefinder69-uwagi-1.json");
+  const ustaw = (rodzaj, kanal, extra) => inter(2, { name: "ustaw", options: [{ name: "kanal", type: 1, options: [{ name: "rodzaj", value: rodzaj }, ...(kanal ? [{ name: "kanal", value: kanal }] : [])] }] }, extra);
+  assert.match(interactionResponse(ustaw("stats", null, { member: member("0") }), opts).data.content, /Zarządzanie serwerem/);
+  assert.equal(interactionResponse(ustaw("stats", null, { channel_id: "523456789012345678" }), opts).type, 5);
+  assert.match((await deferred()).content, /Statystyki dnia/);
+  interactionResponse(ustaw("checked", "623456789012345678"), opts);
+  assert.match((await deferred()).content, /Zarządzanie kanałami/);
+  assert.deepEqual(set, [["stats", "523456789012345678"], ["checked", "623456789012345678"]]);
+});
+
+await test("v6.46: statystyki dnia — embed wysłany raz i edytowany, nowy dzień = nowa wiadomość; liczniki w nazwach kanałów najwyżej co 10 min", async () => {
+  let t = Date.UTC(2026, 11, 18, 10, 0);
+  const calls = [];
+  let n = 0;
+  const rest = async (method, route, body) => { calls.push({ method, route, body }); return { ok: true, status: 200, json: async () => ({ id: "m" + (++n) }) }; };
+  const { createStats } = await import("../lib/discord-stats.mjs");
+  const st = createStats({ dataDir: tmp(), rest, now: () => t });
+  await st.setChannel("stats", "523456789012345678");
+  await st.setChannel("checked", "623456789012345678");
+  await st.setChannel("deals", "723456789012345678");
+  const c = (o) => ({ nowe: 10, ocenione: 5, okazje: 1, granica: 1, niepewne: 0, odrzucone: 3, ...o });
+  await st.update({ today: "2026-12-18", days: { "2026-12-18": c() } });
+  const post = calls.filter(x => x.method === "POST");
+  assert.equal(post.length, 1); assert.match(post[0].body.embeds[0].title, /Statystyki dnia — 18\.12\.2026/);
+  assert.equal(post[0].body.embeds[0].fields.find(f => f.name.includes("Sprawdzone")).value, "5");
+  const ren = () => calls.filter(x => x.method === "PATCH" && /^\/channels\/\d+$/.test(x.route)).map(x => x.body.name);
+  assert.deepEqual(ren(), ["🔍 Sprawdzono dziś: 5", "🔥 Okazje dziś: 1"]);
+  t += 30000;
+  await st.update({ today: "2026-12-18", days: { "2026-12-18": c({ ocenione: 6 }) } });
+  assert.equal(calls.filter(x => x.method === "PATCH" && x.route.endsWith("/messages/m1")).length, 1, "edycja tej samej wiadomości");
+  assert.deepEqual(ren(), ["🔍 Sprawdzono dziś: 5", "🔥 Okazje dziś: 1"], "nazwa bez zmian przed upływem 10 min");
+  t += 10 * 60000; await st.tick();
+  assert.equal(ren().at(-1), "🔍 Sprawdzono dziś: 6");
+  t += 14 * 3600e3;
+  await st.update({ today: "2026-12-19", days: { "2026-12-18": c({ ocenione: 6 }), "2026-12-19": c({ ocenione: 1, okazje: 0 }) } });
+  const posts = calls.filter(x => x.method === "POST");
+  assert.equal(posts.length, 2); assert.match(posts[1].body.embeds[0].title, /19\.12\.2026/);
+});
+
+await test("v6.46: uwaga „Popraw ocenę” zapisuje pełny opis i zdjęcia ogłoszenia (z galerii, bez polecanych ofert); szczegóły analizy w ocenie", async () => {
+  const dir = tmp();
+  const IMG = (i) => `https://img.kleinanzeigen.de/api/v1/prod-ads/images/dc/dcf7ec8a-2818-4e01-8325-8caeed6251${String(i).padStart(2, "0")}`;
+  const html = `<h1 id="viewad-title" x>\n Testowy rower</h1><h2 id="viewad-price">\n 320 € VB</h2><p id="viewad-description-text" class="x">Verkaufe mein<br>Rad &amp; Zubehör</p>` +
+    `<img data-imgsrc="${IMG(1)}?rule=$_59.AUTO"><img data-imgsrc="${IMG(2)}?rule=$_59.AUTO"><img data-imgsrc="${IMG(1)}?rule=$_2.AUTO"><img src="${IMG(9)}?rule=$_2.AUTO">`;
+  const f = async (url, opts = {}) => {
+    if (String(url).includes("kleinanzeigen.de/s-anzeige")) return { ok: true, status: 200, text: async () => html };
+    if (String(url).includes("img.kleinanzeigen.de")) return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array(2000).buffer };
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({}) , text: async () => "" };
+  };
+  const svc = createDiscordService({ dataDir: dir, fetchImpl: f, WebSocketImpl: FakeWS, log: () => {}, statsTickMs: 0 });
+  await svc.bridge({ action: "config", setup: CFG });
+  const ev = makeEvaluation({ ...evalIn, details: { rocznik: 2019, widelec: "RST Dirt (opis)", szacowana_sprzedaz_eur: 600, zly: { x: 1 } } });
+  assert.deepEqual(ev.details, { rocznik: 2019, widelec: "RST Dirt (opis)", szacowana_sprzedaz_eur: 600 }, "tylko dozwolone pola");
+  await svc.store.recordEvaluation(ev);
+  await svc.handleInteraction(inter(5, { custom_id: "bike:save:" + ev.evaluationId, components: [input("reason", "RST, nic nie warte"), input("expected", "Odrzucone")] }));
+  await svc.snapshotFor({ id: "i1", evaluation: ev }); // to samo, co dzieje się w tle — czekamy na koniec
+  const c = (await svc.store.allCorrections())[0];
+  assert.equal(c.listing.title, "Testowy rower"); assert.equal(c.listing.price, 320);
+  assert.equal(c.listing.desc, "Verkaufe mein\nRad & Zubehör");
+  assert.deepEqual(c.listing.photos, ["01.jpg", "02.jpg"], "2 zdjęcia z galerii (polecane pominięte)");
+  assert.ok(fs.existsSync(path.join(dir, "uwagi-zdjecia", "i1", "02.jpg")));
+  assert.equal(c.evaluation.details.rocznik, 2019);
   svc.stop();
 });
 
@@ -152,7 +224,7 @@ await test("Gateway: HELLO → IDENTIFY, READY → rejestracja /panel, kliknięc
   assert.equal(ws.sent[0].op, 2); assert.equal(ws.sent[0].d.token, CFG.token); assert.equal(ws.sent[0].d.intents, 1);
   ws.emit({ op: 0, s: 1, t: "READY", d: { application: { id: "app1" }, user: { username: "BikeBot" } } });
   await tick();
-  assert.ok(f.calls.some(c => c.method === "PUT" && c.url.endsWith(`/applications/app1/guilds/${GUILD}/commands`) && c.body[0].name === "panel"));
+  assert.ok(f.calls.some(c => c.method === "PUT" && c.url.endsWith(`/applications/app1/guilds/${GUILD}/commands`) && c.body[0].name === "panel" && c.body[1].name === "ustaw"), "v6.46: /ustaw rejestrowane");
   assert.equal(svc.status().connected, true);
   // zapisana ocena → „Sprawdź rower” z linkiem odpowiada od razu z magazynu (odpowiedź odroczona + edycja)
   const ev = makeEvaluation(evalIn);
