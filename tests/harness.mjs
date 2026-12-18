@@ -89,7 +89,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
     return route.fulfill({ status: 404, body: "" });
   });
   const fullCfg = { claudeKey: "sk-ant-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
-    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, ...cfg };
+    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, solV645: true, ...cfg }; // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev na Sol
   if (!keepContext) {
     await page.addInitScript(({ c, extra }) => {
       if (!sessionStorage.getItem("__init")) {
