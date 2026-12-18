@@ -82,7 +82,9 @@ await test("Migracja starych ustawień (Terra + Sonnet): tabelka jak dawna kolej
       ["gpt-6.1-terra", "gpt-6.1-terra", "claude-haiku-5-5", "gpt-6.1-terra"]);
     assert.deepEqual(await Promise.all(["ApiDuck", "CheapDev", "Klucz Anthropic", "Freemodel"].map(p => val(`${p} — weryfikacja`))),
       Array(4).fill("claude-sonnet-5-5"));
-    assert.equal(await app.page.locator('option[value="deepseek-v4.1-flash"]').count(), 0, "DeepSeek nie do wyboru");
+    // v6.47: DeepSeek wraca — tylko u CheapDev i tylko jako model analizy
+    assert.equal(await app.page.locator('option[value="deepseek-v4.1-flash"]').count(), 1, "DeepSeek tylko w CheapDev — analiza");
+    assert.equal(await app.page.getByLabel("CheapDev — analiza").locator('option[value="deepseek-v4.1-flash"]').count(), 1);
     await app.page.getByLabel("CheapDev — weryfikacja").selectOption("claude-haiku-5-5");
     await app.waitUntil(async () => (await app.page.evaluate(() => JSON.parse(localStorage.getItem("ddf_cfg") || "{}").relayModels?.cheapdev?.ver)) === "claude-haiku-5-5", 8000, "zapis");
     const c = await app.page.evaluate(() => JSON.parse(localStorage.getItem("ddf_cfg")));

@@ -1061,18 +1061,24 @@ const isClaudeModel = (m) => /^claude-/i.test(m || "");
 // v6.21: modele GPT przez pośrednika Freemodel (format OpenAI); zapas przy błędzie Freemodel — Haiku przez klucz Anthropic
 // v6.24: GPT także przez ApiDuck (kolejka Freemodel → ApiDuck → Haiku przez Anthropic)
 const isGptModel = (m) => /^gpt-/i.test(m || "");
+// v6.47: DeepSeek V4.1 Flash przez CheapDev (format OpenAI, jak GPT) — model analizy do wyboru w tabelce dostawców
+const isDeepseekModel = (m) => /^deepseek-/i.test(m || "");
+const isOpenAiRelayModel = (m) => isGptModel(m) || isDeepseekModel(m);
 // v6.32 (decyzja właściciela 4.12.2026): model analizy i weryfikacji wybierany OSOBNO u każdego dostawcy
-// (ApiDuck, CheapDev, klucz Anthropic, Freemodel), kolejność dostawców ustawiana w Ustawieniach. DeepSeek usunięty z wyboru.
+// (ApiDuck, CheapDev, klucz Anthropic, Freemodel), kolejność dostawców ustawiana w Ustawieniach. DeepSeek usunięty z wyboru (v6.47: wraca u CheapDev jako model analizy).
 // "relays" w polu modelu = Claude / GPT według tabelki; faktyczny model to model pierwszego dostępnego dostawcy.
 const RELAY_SEL = "relays";
 const RELAY_IDS = ["apiduck", "cheapdev", "anthropic", "freemodel"];
 const RELAY_INFO = {
   apiduck:   { label: "ApiDuck",         models: ["gpt-6.1-terra", "claude-haiku-5-5", "claude-sonnet-5-5"] },
-  cheapdev:  { label: "CheapDev",        models: ["gpt-6.1-terra", "gpt-6.2-sol", "claude-haiku-5-5", "claude-sonnet-5-5"] }, // v6.45: + Sol
+  cheapdev:  { label: "CheapDev",        models: ["gpt-6.1-terra", "gpt-6.2-sol", "deepseek-v4.1-flash", "claude-haiku-5-5", "claude-sonnet-5-5"] }, // v6.45: + Sol; v6.47: + DeepSeek
   anthropic: { label: "Klucz Anthropic", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
   freemodel: { label: "Freemodel",       models: ["gpt-6.1-terra", "claude-sonnet-5-5"] }, // Haiku Freemodel odrzuca
 };
-const RELAY_MODEL_LABELS = { "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6.2-sol": "GPT-6.2 Sol", "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5" };
+const RELAY_MODEL_LABELS = { "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6.2-sol": "GPT-6.2 Sol", "deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5" };
+// v6.47 (decyzja właściciela 18.12.2026, test 20 + 60 ogłoszeń): DeepSeek tylko do analizy — weryfikacja okazji zostaje na mocnym modelu
+const RELAY_AN_ONLY = ["deepseek-v4.1-flash"];
+const relayModelsFor = (p, role) => RELAY_INFO[p].models.filter(m => role === "an" || !RELAY_AN_ONLY.includes(m));
 const isRelayModel = (m) => isClaudeModel(m) || isGptModel(m);
 // Model dla dostawcy z dawnych ustawień (jeden model dla wszystkich): czego dostawca nie obsługuje — jak dawniej
 // (GPT przez klucz Anthropic → Haiku; Haiku przez Freemodel → nie używaj)
@@ -1085,7 +1091,7 @@ const initRelayModels = (cfg) => {
   for (const p of RELAY_IDS) {
     const pick = (role, legacy) => {
       const v = saved?.[p]?.[role];
-      if (saved && typeof v === "string" && (v === "" || RELAY_INFO[p].models.includes(v))) return v;
+      if (saved && typeof v === "string" && (v === "" || relayModelsFor(p, role).includes(v))) return v;
       return legacyRelayModel(p, legacy);
     };
     out[p] = { an: pick("an", legacyAn), ver: pick("ver", legacyVer) };
@@ -1099,7 +1105,7 @@ const initRelayOrder = (cfg) => {
   const o = Array.isArray(cfg.relayOrder) ? cfg.relayOrder.filter(p => RELAY_IDS.includes(p)) : [];
   return [...new Set([...o, ...RELAY_IDS])];
 };
-const aiName = (m) => isGptModel(m) ? "GPT" : "Claude";
+const aiName = (m) => isGptModel(m) ? "GPT" : isDeepseekModel(m) ? "DeepSeek" : "Claude";
 
 // ── Kolejka ofert i powiadomień (v5.6) ────────────────────────────────────────────────
 // Oferta jest "załatwiona" dopiero po analizie albo po trwałym odrzuceniu z konkretnym powodem,
@@ -1755,7 +1761,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.46 (2026-12-18)";
+const APP_VERSION = "v6.47 (2026-12-18)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2403,7 +2409,7 @@ function App() {
     return relayChain(role).map(({ p, model: m }) => {
       const apiKey = relayKeyOf(p);
       const body = p === "anthropic" ? { provider: "anthropic", apiKey }
-        : isGptModel(m) ? { provider: p === "freemodel" ? "freemodel-gpt" : `${p}-openai`, apiKey }
+        : isOpenAiRelayModel(m) ? { provider: p === "freemodel" ? "freemodel-gpt" : `${p}-openai`, apiKey }
         : { provider: "anthropic", relay: p, apiKey };
       return { via: p === "anthropic" ? "" : RELAY_INFO[p].label, model: m, body };
     });
@@ -2429,7 +2435,7 @@ function App() {
       let gc = body.generationConfig || {};
       // v6.32: dostawca ma inny model niż wywołujący — poziom myślenia przenoszony 1:1 (GPT reasoning_effort ↔ effort Claude)
       if (isClaudeModel(usedModel) && !gc.claudeEffort && ["low", "medium", "high"].includes(gc.reasoningEffort)) gc = { ...gc, claudeEffort: gc.reasoningEffort };
-      if (isGptModel(usedModel) && !gc.reasoningEffort && ["low", "medium", "high"].includes(gc.claudeEffort)) gc = { ...gc, reasoningEffort: gc.claudeEffort };
+      if (isOpenAiRelayModel(usedModel) && !gc.reasoningEffort && ["low", "medium", "high"].includes(gc.claudeEffort)) gc = { ...gc, reasoningEffort: gc.claudeEffort };
       let data = null, err = null, thrown = null, timedOut = false;
       try {
         data = await callProxy({ ...body, model: usedModel, ...r.body, generationConfig: gc }, { session: routeOpts.session, ...(routeOpts.timeoutMs != null ? { timeoutMs: routeOpts.timeoutMs } : {}) });
@@ -6894,7 +6900,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                         onChange={e => { const v = e.target.value; setRelayModels(m => ({ ...m, [p]: { ...m[p], [role]: v } })); }}
                         style={{ fontSize: 12, padding: "7px 8px", opacity: hasKey ? 1 : 0.55 }}>
                         <option value="">— nie używaj —</option>
-                        {RELAY_INFO[p].models.map(m => <option key={m} value={m}>{RELAY_MODEL_LABELS[m] || m}</option>)}
+                        {relayModelsFor(p, role).map(m => <option key={m} value={m}>{RELAY_MODEL_LABELS[m] || m}</option>)}
                       </select>
                     );
                     return (
