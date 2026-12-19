@@ -39,8 +39,9 @@ await test("GPT: ApiDuck 402 → Terra przez CheapDev (format OpenAI, klucz cd-)
     assert.equal(a[1].provider, "cheapdev-openai"); assert.equal(a[1].apiKey, "cd-test");
     assert.ok(Array.isArray(a[1].imageUrls) && a[1].imageUrls.length > 0, "zdjęcia do CheapDev");
     const v = genReqs(app.st).filter(isVer);
-    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "cheapdev:claude-sonnet-5-5"]);
-    assert.equal(v[1].provider, "anthropic"); assert.equal(v[1].apiKey, "cd-test");
+  // v6.50: po 402 (brak salda) pośrednik pomijany 60 min — weryfikacja już go nie pyta
+    assert.deepEqual(v.map(hop), ["cheapdev:claude-sonnet-5-5"]);
+    assert.equal(v[0].provider, "anthropic"); assert.equal(v[0].apiKey, "cd-test");
     assert.ok(!genReqs(app.st).some(isFm), "Freemodel nieużywany");
     await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam gpt-6\.1-terra przez CheapDev/);
     await app.waitLog(/💲 gpt-6\.1-terra przez CheapDev \[analiza\]/);
@@ -51,7 +52,8 @@ await test("Sonnet: ApiDuck i CheapDev padają → klucz Anthropic, Freemodel ni
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : isCd(b) ? ERR("CheapDev") : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const v = genReqs(app.st).filter(isVer);
-    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "cheapdev:claude-sonnet-5-5", "anthropic:claude-sonnet-5-5"]);
+  // v6.50: po 402 (brak salda) pośrednik pomijany 60 min — weryfikacja już go nie pyta
+    assert.deepEqual(v.map(hop), ["anthropic:claude-sonnet-5-5"]);
     assert.ok(!genReqs(app.st).some(isFm));
   });
 });
