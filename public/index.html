@@ -1177,6 +1177,17 @@ const FEED_TRIAL_KEY = "ddf_feed_trial";
 const FEED_MAX_PAGES = 3;                          // gdy na stronie 1 nie ma żadnej karty z poprzedniego razu — dobieramy kolejne strony
 const FEED_TRIAL_KEEP_MS = 2 * 24 * 3600 * 1000;   // wpisy próby starsze niż 2 dni wypadają
 const FEED_REPORT_EVERY_MS = 60 * 60 * 1000;       // podsumowanie próby w logu co godzinę
+// v6.48 (decyzja właściciela 19.12.2026, po 61 h próby): SZYBKI TOR — listy kategorii co 2,5 min, oferty z sita od razu do
+// analizy; pełne przejście wszystkich wyszukiwań raz na godzinę jako siatka bezpieczeństwa. Próba pokazała, że lista MTB ma ok. 86%
+// nowych ofert z wyszukiwań; brakowało głównie dirtów („Andere Fahrräder” = type_s:sonstiges, BMX) i e-MTB (type_s:ebike) —
+// dlatego trzy listy (sprawdzone na żywo 19.12: każdy filtr typu działa, nieznany typ jest po cichu ignorowany).
+const FAST_LANE_KEY = "ddf_fast_lane";
+const FAST_LANE_EVERY_MS = 150 * 1000;            // co tyle (od początku poprzedniego) szybki przegląd list
+const FULL_PASS_EVERY_MS = 60 * 60 * 1000;        // pełne przejście wszystkich wyszukiwań
+const NIGHT_FAST_BATCH = 20;                      // nocne sprawdzanie cen w szybkim przeglądzie — mniejsze porcje, ale częściej
+const NIGHT_FAST_DISCOVER_BATCH = 3;
+const FEED_TYPE_FILTER = { mtb: "mountainbike", dirt: "(bmx%2Csonstiges)", ebike: "ebike", road: "(cross%2Crennrad)" };
+const FEED_KIND_NAMES = { mtb: "MTB", dirt: "dirty (BMX / inne)", ebike: "e-bike", road: "szosy" };
 // Sito: czy karta (tytuł + krótki opis) pasuje do któregoś wyszukiwania — te same frazy co w linkach (wszystkie słowa jako całe słowa).
 // Wyszukiwania-kategorie (Giant, Dirt, Dirtbike) — fraza z linku (…/giant/k0c217). Cena musi mieścić się w zakresie wyszukiwania.
 const feedNormText = (t) => " " + String(t || "").toLowerCase().replace(/\.(?![\p{L}\p{N}])/gu, " ").replace(/[^\p{L}\p{N}.]+/gu, " ") + " ";
@@ -1185,11 +1196,13 @@ const feedTermsOf = (b) => {
   const m = String(b.categoryUrl || "").match(/\/([^/]+)\/k0c217/);
   return m ? [decodeURIComponent(m[1]).toLowerCase()] : [];
 };
+// v6.48: słowo frazy może mieć doklejony numer wersji („Fuel EX” łapie „Fuel EX8”, „EX9.8”), ale nie inne litery („Torquemada”)
+const feedHasWord = (t, w) => t.includes(" " + w + " ") || new RegExp(" " + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+(?:\\.\\d+)? ").test(t);
 const feedSieve = (listing, searches, priceOf) => {
   const t = feedNormText(`${listing.title || ""} ${listing.desc || ""}`);
   for (const b of searches) {
     const words = feedTermsOf(b);
-    if (!words.length || !words.every(w => t.includes(" " + w + " "))) continue;
+    if (!words.length || !words.every(w => feedHasWord(t, w))) continue;
     const [lo, hi] = priceOf(b);
     if (listing.price != null && (listing.price < lo || listing.price > hi)) continue;
     return b;
@@ -1761,7 +1774,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.47 (2026-12-18)";
+const APP_VERSION = "v6.48 (2026-12-19)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1837,12 +1850,13 @@ function ScanStatus({ statusRef, activityRef, aiRef }) {
   let main = "aktywne skanowanie";
   if (st.phase === "start") main = "początek cyklu — zaległe powiadomienia i kolejka";
   else if (st.phase === "search") main = `Wyszukiwanie ${st.i}/${st.n}: ${st.label}`;
+  else if (st.phase === "feed") main = `⚡ Lista kategorii: ${st.label}`; // v6.48
   else if (st.phase === "detail") main = `Strona ogłoszenia: ${st.title}`;
   else if (st.phase === "night") main = `🌙 Nocne sprawdzanie cen ${st.i}/${st.n}`;
   else if (st.phase === "ai") main = `Analiza AI: ${st.title}`;
   else if (st.phase === "pause") {
     const left = Math.round((st.until - now) / 1000);
-    main = left >= 0 ? `przerwa — następny cykl za ${left} s` : `przerwa przedłuża się o ${-left} s`;
+    main = left >= 0 ? `przerwa — ${st.fast ? "następny przegląd list" : "następny cykl"} za ${left} s` : `przerwa przedłuża się o ${-left} s`;
   }
   const ai = aiRef?.current; // v6.3: wykonawca AI pracuje równolegle z wyszukiwaniami
   const aiTxt = ai?.phase === "ai" ? `Analiza AI: ${ai.title}` : ai?.phase === "detail" ? `Strona ogłoszenia: ${ai.title}` : null;
@@ -2083,6 +2097,7 @@ function App() {
 
   const runningRef   = useRef(false);
   const runCycleRef  = useRef(null);
+  const runFastCycleRef = useRef(null); // v6.48: szybki przegląd list kategorii
   const runStage2Ref = useRef(null);  // v6.4 (B1): jak runCycleRef — wykonawca AI woła najnowszą wersję runStage2  // zawsze NAJNOWSZA wersja runOneCycle — zmiana ustawień działa od następnego cyklu
   const sessionAbortRef = useRef(null); // przerywa trwające zapytania (AI, Kleinanzeigen) po kliknięciu STOP
   const groqKeyIndexRef = useRef(0); // wskaźnik round-robin do rotacji kluczy Groq między wywołaniami
@@ -2186,8 +2201,17 @@ function App() {
   // ── Stan wyszukiwań: kiedy każde wyszukiwanie zapamiętało istniejące oferty i kiedy było ostatnio sprawdzone ──
   // Migracja z v5.5 i starszych: jest historia widzianych ID, ale nie ma stanu wyszukiwań → wszystkie
   // wyszukiwania traktujemy jako już zainicjowane, z nieznanym czasem ostatniego skanu (reguła 24 h).
-  // v6.40: tryb próbny listy kategorii (cfg.feedTrial === false wyłącza — używane w testach)
-  const feedTrialOn = cfg.feedTrial !== false;
+  // v6.48: szybki tor (listy kategorii co 2,5 min + pełne przejście co godzinę); cfg.fastLane === false — dawny cykl (testy)
+  const [fastLane, setFastLane] = useState(cfg.fastLane !== false);
+  const fastLaneRef = useRef(null);
+  if (fastLaneRef.current === null) {
+    let fl = null;
+    try { fl = JSON.parse(localStorage.getItem(FAST_LANE_KEY) || "null"); } catch {}
+    fastLaneRef.current = { last: (fl && typeof fl.last === "object" && fl.last) || {}, lastFullAt: Number(fl?.lastFullAt) || 0, lastFeedAt: 0, gaps: Number(fl?.gaps) || 0 };
+  }
+  const persistFastLane = () => { const f = fastLaneRef.current; safeSetItem(FAST_LANE_KEY, JSON.stringify({ last: f.last, lastFullAt: f.lastFullAt, gaps: f.gaps })); };
+  // v6.40: tryb próbny listy kategorii (cfg.feedTrial === false wyłącza — używane w testach); v6.48: tylko bez szybkiego toru
+  const feedTrialOn = cfg.feedTrial !== false && cfg.fastLane === false;
   const feedTrialRef = useRef(null);
   if (feedTrialRef.current === null) {
     let ft = null;
@@ -2214,6 +2238,10 @@ function App() {
   // w tym czasie zapisać widziane ogłoszenia, kolejkę, powiadomienia, stan wyszukiwań i licznik kosztów)
   const reloadPersistedState = () => {
     seenIdsRef.current = loadSeenMap();
+    try { // v6.48: stan szybkiego toru (inna karta mogła go zmienić)
+      const fl = JSON.parse(localStorage.getItem(FAST_LANE_KEY) || "null");
+      if (fl && typeof fl === "object") Object.assign(fastLaneRef.current, { last: (typeof fl.last === "object" && fl.last) || {}, lastFullAt: Number(fl.lastFullAt) || 0, gaps: Number(fl.gaps) || 0 });
+    } catch {}
     pendingRef.current = loadPending();
     try {
       const raw = JSON.parse(localStorage.getItem("ddf_outbox") || "[]");
@@ -2349,7 +2377,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, ...(feedTrialOn ? {} : { feedTrial: false }) };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, fastLane, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2359,7 +2387,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [fastLane, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -5174,8 +5202,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       });
     if (candidates.length === 0) return;
     const candIds = new Set(candidates.map(j => j.listing.listingId));
-    if (final && candidates.length > maxGeminiPerCycle - cb.analyses) {
-      addLog(`⚖️ ${candidates.length} ofert czeka na analizę AI, w tym cyklu zostało ${Math.max(0, maxGeminiPerCycle - cb.analyses)} z ${maxGeminiPerCycle} — reszta poczeka na następny cykl (najpierw pewne typy i najnowsze)`, "info");
+    const capAi = cb.cap ?? maxGeminiPerCycle; // v6.48: szybki przegląd ma mniejszy limit
+    if (final && candidates.length > capAi - cb.analyses) {
+      addLog(`⚖️ ${candidates.length} ofert czeka na analizę AI, w tym cyklu zostało ${Math.max(0, capAi - cb.analyses)} z ${capAi} — reszta poczeka na następny cykl (najpierw pewne typy i najnowsze)`, "info");
     }
     let deferred = 0;
     try {
@@ -5189,7 +5218,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const listing = job.listing;
         let groqType = job.groqType || "niepewne";
 
-        if (cb.analyses >= maxGeminiPerCycle) { deferred++; continue; }
+        if (cb.analyses >= capAi) { deferred++; continue; }
 
         // ── Pełny opis i zdjęcia ze strony ogłoszenia (bez nich oferta czeka, zamiast być ocenianą z fragmentu) ──
         // Opis pobrany dawno (oferta długo czekała w kolejce) — pobierz jeszcze raz: cena i dostępność mogły się zmienić
@@ -5398,6 +5427,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: `analiza AI nie powiodła się ${job.attempts}× — sprawdź ręcznie` });
             addLog(`⚠️ Analiza nie powiodła się ${job.attempts}× — przenoszę do niepewnych: ${listing.title}`, "error");
             pushResult(listing, { typ_roweru: "?", decyzja: "niepewne", oplaca_sie: false, krotki_opis: `Analiza AI nie powiodła się ${job.attempts}× — do ręcznego sprawdzenia` }, "error");
+            await flushOutbox({ deals: false }); // v6.48: niepewne od razu, nie na końcu cyklu
           } else {
             addLog(`🔁 Analiza nie powiodła się — oferta zostaje w kolejce (próba ${job.attempts}/${MAX_ANALYSIS_ATTEMPTS}, następna za ${job.attempts === 1 ? 10 : 30} min) — ${listing.title}`, "error");
           }
@@ -5418,6 +5448,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           addLog(`❓ ${why}: ${listing.title}`, "info");
           addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: why, analysis: { ...dealSnapshot(analysis), decyzja: "niepewne" } });
           pushResult(listing, { ...analysis, decyzja: "niepewne", krotki_opis: `${why}. ${analysis.krotki_opis || ""}` }, "skip");
+          await flushOutbox({ deals: false }); // v6.48
         } else if (analysis.decyzja === "tak") {
           addLog(`✅ OKAZJA! [${analysis.typ_roweru}] ${listing.title} | zakup: ${analysis.cena_zakupu_eur ?? "?"}€ → sprzedaż PL: ${analysis.szacowana_sprzedaz_eur ?? "?"}€ | zysk po transporcie: ~${analysis.przewidywany_zysk}€`, "success");
           setStats(st => ({ ...st, deals: st.deals + 1 }));
@@ -5428,6 +5459,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           addLog(`❓ Niepewne [${analysis.typ_roweru}] — ${listing.title} | zakup: ${analysis.cena_zakupu_eur ?? "?"}€ — ${analysis.krotki_opis || "za mało informacji"}`, "info");
           addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: analysis.krotki_opis || "za mało informacji", analysis: dealSnapshot(analysis) });
           pushResult(listing, analysis, "skip");
+          await flushOutbox({ deals: false }); // v6.48: powiadomienie zaraz po analizie (wcześniej lista niepewnych szła na końcu cyklu)
         } else {
           const reason = analysis.odrzucenie === "czesc" ? `z opisu: sama część, nie kompletny rower`
             : analysis.odrzucenie === "sztywny" ? `sztywny widelec (bez amortyzacji)`
@@ -5503,7 +5535,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const m = BIKE_MODELS.find(b => !b.isCategory && b.query && b.query.toLowerCase().split(/\s+/).every(w => t.includes(` ${w} `)));
     return m ? m.label : "Nocne sprawdzanie cen";
   };
-  const runNightCheck = async () => {
+  const runNightCheck = async ({ batch = NIGHT_BATCH, discoverBatch = NIGHT_DISCOVER_BATCH } = {}) => { // v6.48: mniejsze porcje w szybkim przeglądzie
     if (!nightCheckEnabled || !inNightWindow()) return;
     const key = nightKey();
     let st = nightStateRef.current;
@@ -5528,7 +5560,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     // zapamiętywane (overMax, bez AI); znane „za drogie” dostają aktualną cenę z karty i tej nocy nie wymagają strony ogłoszenia.
     if (st.discover && st.discover.length > 0) {
       let done = 0;
-      while (st.discover.length > 0 && done < NIGHT_DISCOVER_BATCH && runningRef.current) {
+      while (st.discover.length > 0 && done < discoverBatch && runningRef.current) {
         const bike = BIKE_MODELS.find(b => b.id === st.discover[0]);
         if (!bike || !selectedBikes.includes(bike.id)) { st.discover.shift(); continue; }
         if (done > 0) await sleep(SEARCH_GAP_MS + Math.random() * 1500);
@@ -5577,10 +5609,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       st.queue = nightCandidates().slice(0, nightCheckMax);
       st.total = st.queue.length;
       persistNight();
-      addLog(`🌙 Nocne sprawdzanie cen: ${st.queue.length} ogłoszeń (z wyceną do obserwacji i „za drogie” do ${nightOverMaxCap} €) — po ${NIGHT_BATCH} na cykl, bez AI, chyba że obniżka coś zmienia`, "info");
+      addLog(`🌙 Nocne sprawdzanie cen: ${st.queue.length} ogłoszeń (z wyceną do obserwacji i „za drogie” do ${nightOverMaxCap} €) — po ${batch} na cykl, bez AI, chyba że obniżka coś zmienia`, "info");
     }
     let n = 0;
-    while (st.queue.length > 0 && n < NIGHT_BATCH && runningRef.current) {
+    while (st.queue.length > 0 && n < batch && runningRef.current) {
       const id = st.queue.shift(); n++; st.checked++;
       const e = seenIdsRef.current.get(id);
       if (!e) continue;
@@ -5648,9 +5680,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   };
   const feedUrlOf = (kind, page) => {
     const pg = page > 1 ? `seite:${page}/` : "";
-    return kind === "road"
-      ? `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/${pg}preis:${minListingPrice}:${roadMaxBuyPrice}/c217+fahrraeder.type_s:(cross%2Crennrad)`
-      : `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/${pg}preis:${minListingPrice}:${maxBuyPrice}/c217+fahrraeder.type_s:mountainbike`;
+    const hi = kind === "road" ? roadMaxBuyPrice : maxBuyPrice;
+    return `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/${pg}preis:${minListingPrice}:${hi}/c217+fahrraeder.type_s:${FEED_TYPE_FILTER[kind] || FEED_TYPE_FILTER.mtb}`;
   };
   const isEmtbSearch = (id) => /e-MTB/.test(BIKE_MODELS.find(b => b.id === id)?.label || "");
   const noteFeedTrialSearch = (bike, fresh) => {
@@ -5731,6 +5762,117 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (Date.now() - (ft.reportAt || 0) >= FEED_REPORT_EVERY_MS) { ft.reportAt = Date.now(); persistFeedTrial(); addLog(feedTrialSummary(), "info"); }
   };
 
+  // ── v6.48: SZYBKI TOR — listy kategorii (MTB, dirty z BMX / „Andere Fahrräder”, e-bike; szosy, gdy tor włączony) ──
+  // Nowe karty (nie z poprzedniej listy i nieznane skanerowi) przechodzą przez sito z fraz zaznaczonych wyszukiwań; trafienie
+  // = nowa oferta tego wyszukiwania (ta sama droga co z wyszukiwania: pamięć, etap 1, kolejka AI). Karty spoza sita nie są
+  // zapamiętywane — pełne przejście wyszukiwań (co godzinę) zobaczy je normalnie. Pierwsza lista danego rodzaju tylko zapamiętuje.
+  const newPhase1Stats = () => ({ blacklist: 0, groqInny: 0, noPrice: 0, priceThreshold: 0, confident: 0, uncertain: 0, oldBike: 0, priceDrops: 0, tooExpensive: 0, tooCheap: 0, freeDetect: 0, classifierDown: 0, skippedOld: 0, queued: 0 });
+  const runFeedLane = async () => {
+    const fl = fastLaneRef.current;
+    fl.lastFeedAt = Date.now();
+    if (Date.now() < scrapeBlockedUntilRef.current) return { queued: 0, skipped: true };
+    const searches = feedSearchesSel();
+    const kinds = ["mtb", "dirt", "ebike", ...(roadEnabled ? ["road"] : [])];
+    const parts = [], queuedLabels = [];
+    let queued = 0, problems = 0;
+    for (const kind of kinds) {
+      if (!runningRef.current) return { queued };
+      const prev = new Set(fl.last[kind] || []);
+      const firstRun = prev.size === 0;
+      const got = [];
+      let page = 1, err = null;
+      while (runningRef.current) {
+        await kaSlot();
+        if (!runningRef.current) return { queued };
+        setScanStatus({ phase: "feed", label: FEED_KIND_NAMES[kind] });
+        let cards;
+        try {
+          const resp = await fetch(`/api/scrape?url=${encodeURIComponent(feedUrlOf(kind, page))}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          cards = parseListings(await resp.text(), "Lista kategorii");
+          touchActivity();
+        } catch (e) { if (e?.name === "AbortError") return { queued }; err = String(e?.message || e).slice(0, 80); break; }
+        if (cards.blocked) { err = "blokada (captcha)"; break; }
+        if (cards.priceParseBroken) { err = "nie odczytano cen"; break; }
+        got.push(...cards);
+        if (firstRun || cards.some(c => prev.has(c.listingId)) || cards.length === 0) break;
+        if (page >= FEED_MAX_PAGES) { fl.gaps++; break; }
+        page++;
+      }
+      if (err) {
+        problems++; parts.push(`${FEED_KIND_NAMES[kind]}: błąd (${err})`);
+        if (/blokada|HTTP (403|429)/.test(err)) { // jak bezpiecznik wyszukiwań: przerwa we wszystkich zapytaniach do Kleinanzeigen
+          scrapeBlockedUntilRef.current = Date.now() + SCRAPE_BLOCK_PAUSE_MS;
+          detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, scrapeBlockedUntilRef.current);
+          addLog(`⛔ Kleinanzeigen blokuje listę kategorii (${err}) — przerwa ${Math.round(SCRAPE_BLOCK_PAUSE_MS / 60000)} min we wszystkich zapytaniach, potem wznawiam sam`, "error");
+          notifyStatus("scrape_blocked", `⛔ Kleinanzeigen blokuje zapytania (captcha / HTTP 403/429). Skaner robi ${Math.round(SCRAPE_BLOCK_PAUSE_MS / 60000)} min przerwy i wznowi się sam.`);
+          break;
+        }
+        continue;
+      }
+      if (got.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline");
+      if (got.length) {
+        const ids = [...new Set(got.map(c => c.listingId))];
+        fl.last[kind] = ids;
+      }
+      if (firstRun) { if (got.length) parts.push(`${FEED_KIND_NAMES[kind]}: start (${got.length} kart zapamiętanych)`); continue; }
+      const now = Date.now();
+      let kindQueued = 0;
+      const uniq = new Map();
+      for (const c of got) if (!prev.has(c.listingId) && !uniq.has(c.listingId)) uniq.set(c.listingId, c);
+      for (const c of uniq.values()) {
+        const known = seenIdsRef.current.get(c.listingId);
+        if (known) { known.lastSeenAt = now; continue; } // znana oferta — zmiany cen sprawdza pełne przejście
+        if (pendingRef.current.has(c.listingId)) continue;
+        const m = feedSieve(c, searches, feedPriceOf);
+        if (!m) continue;
+        const st = scanStateRef.current.searches[m.id];
+        if (!st?.baselineAt) continue; // wyszukiwanie jeszcze nie zainicjowane — pierwsze skanowanie samo zapamięta istniejące oferty
+        const l = { ...c, bike: m.label, ...(m.profile === "road" ? { profile: "road" } : {}) };
+        saveSeenEntry(l, false);
+        if (enqueueJob(l, "new")) { kindQueued++; queuedLabels.push(m.label); st.lastNewAt = now; }
+      }
+      if (kindQueued) { bumpStat("nowe", kindQueued); queued += kindQueued; }
+      if (kindQueued || page > 1) parts.push(`${FEED_KIND_NAMES[kind]}: ${page} str., ${uniq.size} nowych kart, do analizy ${kindQueued}`);
+    }
+    persistFastLane();
+    if (queued) {
+      persistSeenMap(); persistPending(); persistScanState();
+      setStats(s => ({ ...s, scanned: s.scanned + queued }));
+      const ph = newPhase1Stats();
+      await runStage1(ph);
+      wakeAiWorker();
+    }
+    // błędy bez nowych ofert (np. chwilowy brak internetu) — w logu najwyżej co 10 min, żeby nie zasypać go co 2,5 min
+    const errOnly = problems && !queued;
+    if (errOnly && Date.now() - (fl.errLogAt || 0) < 10 * 60 * 1000) return { queued, problems };
+    if (errOnly) fl.errLogAt = Date.now();
+    if (queued || problems || parts.some(t => /start/.test(t))) {
+      addLog(`⚡ Listy kategorii: ${queued ? `${queued} nowych ofert do analizy (${[...new Set(queuedLabels)].slice(0, 4).join(", ")}) · ` : ""}${parts.join(" · ") || "bez nowych ofert"}`, queued ? "success" : problems ? "error" : "info");
+    }
+    return { queued, problems };
+  };
+  // Szybki przegląd (między pełnymi przejściami): zaległe powiadomienia, porcja nocnego sprawdzania cen, listy kategorii.
+  // Własny limit analiz: ćwierć limitu cyklu (min. 5) — szybkich przeglądów jest ok. 24 na godzinę.
+  const runFastCycle = async () => {
+    const startedAt = Date.now();
+    setScanStatus({ phase: "start" });
+    cleanupQueues();
+    const cb = { analyses: 0, detailFetches: 0, lastDetailFetchAt: 0, halted: false, attempted: new Set(), cap: Math.max(5, Math.ceil(maxGeminiPerCycle / 4)) };
+    cycleBudgetRef.current = cb;
+    await flushOutbox();
+    if (!runningRef.current) return;
+    try { await runNightCheck({ batch: NIGHT_FAST_BATCH, discoverBatch: NIGHT_FAST_DISCOVER_BATCH }); } catch (e) { addLog(`⚠️ Nocne sprawdzanie cen: błąd ${String(e?.message || e).slice(0, 150)} — spróbuję w następnym cyklu`, "error"); }
+    if (!runningRef.current) return;
+    await runStage1(newPhase1Stats());
+    wakeAiWorker();
+    await runFeedLane();
+    if (!runningRef.current) return;
+    await flushOutbox();
+    setLastCycleMs(Date.now() - startedAt);
+    resolveStatus("cycle_error");
+  };
+
   const runOneCycle = async (cycleN) => {
     const cycleStartedAt = Date.now();
     purgeRoadJobsIfOff(); // v6.16
@@ -5771,7 +5913,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     // ── FAZA 1: pobieranie wyników + kolejka + etap 1 (+ od razu analiza nowych ofert) ──
     const scrapePaused = Date.now() < scrapeBlockedUntilRef.current;
     if (scrapePaused) addLog(`⛔ Wyszukiwania wstrzymane po blokadzie Kleinanzeigen — wznowię ok. ${new Date(scrapeBlockedUntilRef.current).toLocaleTimeString("pl-PL")}`, "error");
-    if (!scrapePaused) { try { await runFeedTrial(); } catch (e) { addLog(`⚠️ Próba listy kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); } }
+    if (!scrapePaused) {
+      try { if (fastLane) await runFeedLane(); else await runFeedTrial(); } // v6.48: szybki tor — listy kategorii także w pełnym przejściu
+      catch (e) { addLog(`⚠️ Lista kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); }
+    }
     if (!runningRef.current) return;
     let blockStreak = 0, scannedCount = 0, rareSkipped = 0, cardsTotal = 0, searchesWithNew = 0;
     let netErrStreak = 0; // v6.46: błędy połączenia z rzędu (brak internetu)
@@ -5791,6 +5936,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       if (scannedCount > 0) await sleep(SEARCH_GAP_MS + Math.random() * 1500);
       scannedCount++;
       if (!runningRef.current) return;
+      // v6.48: w czasie pełnego przejścia (kilkanaście minut) listy kategorii dalej co 2,5 min — nowe oferty nie czekają do końca
+      if (fastLane && Date.now() - fastLaneRef.current.lastFeedAt >= FAST_LANE_EVERY_MS) {
+        try { await runFeedLane(); } catch (e) { addLog(`⚠️ Lista kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); }
+        if (!runningRef.current) return;
+      }
       // v5.14: bez rutynowych linii na każde wyszukiwanie (log trzymał przez nie tylko ok. 25 min) — podsumowanie na końcu fazy 1
       setScanStatus({ phase: "search", i: Math.min(bikeIdx + 1, activeBikes.length), n: activeBikes.length, label: isRetry ? `${bike.label} (powtórka)` : bike.label });
 
@@ -6033,12 +6183,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
     const took = Date.now() - cycleStartedAt;
     setLastCycleMs(took);
+    if (fastLane) { fastLaneRef.current.lastFullAt = cycleStartedAt; persistFastLane(); } // v6.48: następne pełne przejście za godzinę od startu tego
     const delays = alertDelaysRef.current;
     const avgDelay = delays.length ? delays.reduce((x, y) => x + y, 0) / delays.length : null;
     resolveStatus("cycle_error"); // v6.44
-    addLog(`✔ Cykl #${cycleN} zakończony w ${fmtDuration(took)} — czekam 60 s przed kolejnym${pendingRef.current.size ? ` · w kolejce: ${pendingRef.current.size}` : ""}${outboxRef.current.length ? ` · do wysłania: ${outboxRef.current.length}` : ""}${avgDelay != null ? ` · średnio ${fmtDuration(avgDelay)} od wykrycia do alertu (ostatnie ${delays.length})` : ""}`, "info");
+    addLog(`✔ Cykl #${cycleN} zakończony w ${fmtDuration(took)} — ${fastLane ? `pełne przejście wyszukiwań; do następnego (ok. ${new Date(cycleStartedAt + FULL_PASS_EVERY_MS).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}) listy kategorii co ${Math.round(FAST_LANE_EVERY_MS / 1000 / 60 * 10) / 10} min` : "czekam 60 s przed kolejnym"}${pendingRef.current.size ? ` · w kolejce: ${pendingRef.current.size}` : ""}${outboxRef.current.length ? ` · do wysłania: ${outboxRef.current.length}` : ""}${avgDelay != null ? ` · średnio ${fmtDuration(avgDelay)} od wykrycia do alertu (ostatnie ${delays.length})` : ""}`, "info");
   };
   runCycleRef.current = runOneCycle;
+  runFastCycleRef.current = runFastCycle; // v6.48
+  fastLaneRef.current.on = fastLane;
   runStage2Ref.current = runStage2; // v6.4 (B1): wykonawca AI zawsze z NAJNOWSZYMI ustawieniami
 
   // ── v6.3: wykonawca AI — osobny przebieg obok pętli zbierania ofert ──
@@ -6248,19 +6401,25 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const workerDone = aiWorkerLoop(); // v6.3: analizy AI w tle
     try {
       while (runningRef.current) {
-        setCycleNum(n);
+        // v6.48: szybki tor — pełne przejście wyszukiwań co godzinę (i na starcie, gdy ostatnie było dawniej), pomiędzy szybkie przeglądy
+        const fastOn = fastLaneRef.current.on;
+        const fastNow = fastOn && Date.now() - (fastLaneRef.current.lastFullAt || 0) < FULL_PASS_EVERY_MS;
+        const cycleStart = Date.now();
+        if (!fastNow) setCycleNum(n);
         try {
-          await runCycleRef.current(n);
+          if (fastNow) await runFastCycleRef.current();
+          else await runCycleRef.current(n);
         } catch (e) {
           if (runningRef.current) {
-            addLog(`❌ Nieoczekiwany błąd w cyklu #${n}: ${e?.message || e} — kolejny cykl za 60 s`, "error");
+            addLog(`❌ Nieoczekiwany błąd w ${fastNow ? "szybkim przeglądzie" : `cyklu #${n}`}: ${e?.message || e} — kolejny ${fastNow ? "za chwilę" : "cykl za 60 s"}`, "error");
             notifyStatus("cycle_error", `❌ Nieoczekiwany błąd w cyklu skanowania: ${String(e?.message || e).slice(0, 300)} — skaner działa dalej.`);
           }
         }
         if (!runningRef.current) break;
-        setScanStatus({ phase: "pause", until: Date.now() + 60000 });
-        await sleepOrStop(60000); // v6.4 (B2): jedno odliczanie zamiast 60 po 1 s
-        n++;
+        const waitMs = fastLaneRef.current.on ? Math.max(15000, cycleStart + FAST_LANE_EVERY_MS - Date.now()) : 60000;
+        setScanStatus({ phase: "pause", until: Date.now() + waitMs, fast: fastLaneRef.current.on });
+        await sleepOrStop(waitMs); // v6.4 (B2): jedno odliczanie zamiast 60 po 1 s
+        if (!fastNow) n++;
       }
     } finally {
       runningRef.current = false;
@@ -7155,7 +7314,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               </section>
               <details id="s-adv" className="card">
                 <summary className="card-title" style={{ cursor: "pointer" }}>⚙️ Zaawansowane</summary>
-                <div className="card-sub" style={{ marginTop: 4 }}>Rzadko zmieniane: limit analiz na cykl, nocne sprawdzanie cen, e-MTB, zdjęcia, wątek Discorda.</div>
+                <div className="card-sub" style={{ marginTop: 4 }}>Rzadko zmieniane: szybki tor, limit analiz na cykl, nocne sprawdzanie cen, e-MTB, zdjęcia, wątek Discorda.</div>
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
                   Maks. rowerów wysyłanych do analizy AI na jeden cykl
@@ -7171,6 +7330,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 </div>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Jeśli w kolejce czeka więcej ofert niż ten limit — najpierw idą rowery o PEWNEJ klasyfikacji (full/dirt/elektryk górski) i najnowsze, a reszta czeka w kolejce na następny cykl (nie przepada). Chroni przed nagłym skokiem kosztów, gdy pojawi się dużo nowych ogłoszeń.
+                </div>
+              </div>
+
+              <div className="fld">
+                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+                  <input type="checkbox" aria-label="Szybki tor" checked={fastLane} onChange={e => setFastLane(e.target.checked)}
+                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>⚡ Szybki tor: listy kategorii co {Math.round(FAST_LANE_EVERY_MS / 6000) / 10} min, pełne przejście wyszukiwań co {Math.round(FULL_PASS_EVERY_MS / 60000)} min</span>
+                </label>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Co {Math.round(FAST_LANE_EVERY_MS / 6000) / 10} min skaner czyta najnowsze ogłoszenia z kategorii Mountainbike, BMX / „Andere Fahrräder” (dirty) i e-bike{roadEnabled ? " oraz szos" : ""}. Te, które pasują do zaznaczonych wyszukiwań (fraza + zakres cen), od razu idą do analizy. Wszystkie wyszukiwania są sprawdzane po kolei raz na godzinę — łapią to, czego na listach nie było, i obniżki cen. Limit analiz w szybkim przeglądzie: ćwierć limitu na cykl (min. 5). Wyłączone = dawny cykl (wszystkie wyszukiwania, 60 s przerwy).
                 </div>
               </div>
 
