@@ -481,6 +481,28 @@ const ROAD_NIGHT_CAP_FACTOR = 1.5;    // nocne sprawdzanie „za drogich” szos
 const MTB_TYPES = ["full", "dirt", "elektryk_gorski"];
 const ROAD_TYPES = ["szosa", "gravel"];
 const isRoad = (l) => l?.profile === "road";
+// v6.52 (decyzja właściciela 19.12.2026): szosy / gravele — TYLKO okazje (bez „niepewnych” i „na granicy”) i rozmiar pasujący
+// na właściciela (176–177 cm wzrostu, przekrok 81 cm): rama 53–56 cm albo M / M-L. Inny lub nieznany rozmiar — okazja tylko
+// przy zysku co najmniej 65% ceny zakupu (po transporcie).
+const ROAD_FIT_CM_MIN = 53, ROAD_FIT_CM_MAX = 56;
+const ROAD_FIT_LETTERS = new Set(["M", "M/L", "ML"]);
+const ROAD_OTHER_SIZE_MIN_PROFIT = 65;
+const ROAD_SIZE_TOKEN = String.raw`(?:\d{2}(?:[.,]\d)?\s*(?:cm)?|XXS|XS|S\/M|M\/L|L\/XL|ML|XXL|XL|S|M|L)`;
+const roadSizeOne = (t) => {
+  const u = String(t || "").toUpperCase();
+  const cm = u.match(/(?:^|[^\d])(4[4-9]|5\d|6[0-4])(?:[.,]\d)?\s*(?:CM)?(?![\d])/);
+  if (cm) { const n = +cm[1]; return n >= ROAD_FIT_CM_MIN && n <= ROAD_FIT_CM_MAX; }
+  const L = u.match(/(?:^|[^A-Z])(XXS|XS|S\/M|M\/L|L\/XL|ML|XXL|XL|S|M|L)(?![A-Z])/);
+  return L ? ROAD_FIT_LETTERS.has(L[1]) : null;
+};
+// true = pasuje, false = inny rozmiar, null = nie wiadomo (liczone jak „inny”)
+const roadSizeFits = (rozmiar, listing) => {
+  const r = roadSizeOne(rozmiar);
+  if (r != null) return r;
+  const src = `${listing?.title || ""} ${listing?.fullDesc || listing?.desc || ""}`;
+  const m = src.match(new RegExp(String.raw`(?:rahmen(?:höhe|hoehe|größe|groesse|grösse)?|\bRH|\bgr(?:öße|oesse|össe|\.)|\bgröße|\bsize)\s*[:.]?\s*(` + ROAD_SIZE_TOKEN + String.raw`)(?![\p{L}\d])`, "iu"));
+  return m ? roadSizeOne(m[1]) : null;
+};
 const goodTypesOf = (l) => isRoad(l) ? ROAD_TYPES : MTB_TYPES;
 
 // Wyszukiwania szos i graveli — linki sprawdzone na żywo 15.11.2026 (wbudowana przeglądarka):
@@ -965,7 +987,7 @@ Odpowiedz WYŁĄCZNIE w JSON (zero markdown, zero komentarzy, zero tekstu poza J
   "przewidywany_zysk": liczba w EUR (sprzedaż − zakup − transport ${transportCostEur}€) lub 0,
   "niepewne_kategoria": "nisza_custom" | "za_malo_opisu" | "nieznany_model" | "inne" | null,
   "ostrzezenia": "krótko PO POLSKU (max 15 słów): podejrzenia do sprawdzenia przez użytkownika albo null",
-  "rozmiar_ramy": "rozmiar ramy z tytułu / opisu, np. \\"56 cm\\", \\"M\\", \\"RH 54\\" — albo null",
+  "rozmiar_ramy": "rozmiar ramy z tytułu / opisu (albo napisu na ramie), np. \\"56 cm\\", \\"M\\", \\"RH 54\\" — albo null. WAŻNE: właściciel ma 176 cm wzrostu — okazja w rozmiarze innym niż 53–56 cm / M / M-L (albo bez rozmiaru) przejdzie tylko przy zysku ≥ 65% ceny zakupu, więc podaj rozmiar dokładnie i nie zgaduj",
   "argumenty_negocjacji": "TYLKO gdy decyzja \\"nie\\" z powodu za małego zysku: 1–2 konkretne rzeczy do naprawy / wymiany w TYM rowerze (widoczne w opisie lub na zdjęciach), PO NIEMIECKU, krótko jak w rozmowie (2–5 słów), rozdzielone średnikiem — np. \\"Kette verschlissen; Bremsbeläge fällig\\". BEZ rocznika, porównań z rynkiem / innymi ofertami, cen, cytatów ze sprzedawcy i nazw osprzętu. Gdy nic takiego nie ma albo w pozostałych przypadkach: null",
   "powod_decyzji": "JEDNO krótkie zdanie (max 20 słów): które pasmo z bazy (np. 'baza: karbon, szczękowe, Ultegra 11s') i co przeważyło. Dla \\"niepewne\\": prawdziwa przyczyna."
 }
@@ -1804,7 +1826,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.51 (2026-12-19)";
+const APP_VERSION = "v6.52 (2026-12-19)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -4206,6 +4228,27 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
               parsed.decyzja = "nie";
             }
           }
+          // ── v6.52 (decyzja właściciela 19.12.2026): SZOSY / GRAVELE — tylko okazje, rozmiar na 176 cm wzrostu ──
+          if (road && !parsed.odrzucenie && typ !== "inny") {
+            const fit = roadSizeFits(parsed.rozmiar_ramy, listing);
+            parsed.rozmiar_pasuje = fit;
+            const pctR = cenaNum > 0 && zyskLiczony != null && sprzedazNum != null ? (zyskLiczony / cenaNum) * 100 : null;
+            if (parsed.decyzja === "tak" && fit !== true && !(pctR != null && pctR >= ROAD_OTHER_SIZE_MIN_PROFIT)) {
+              addLog(`ℹ️ Szosa / gravel w rozmiarze ${parsed.rozmiar_ramy ? `„${parsed.rozmiar_ramy}”` : "nieznanym"} (pasuje ${ROAD_FIT_CM_MIN}–${ROAD_FIT_CM_MAX} cm / M) — zysk ${pctR != null ? `${pctR.toFixed(0)}%` : "?"} < ${ROAD_OTHER_SIZE_MIN_PROFIT}% → „nie” — ${listing.title}`, "info");
+              parsed.decyzja = "nie";
+              parsed.szosa_rozmiar_odrz = `rozmiar ${parsed.rozmiar_ramy || "nieznany"} nie pasuje (${ROAD_FIT_CM_MIN}–${ROAD_FIT_CM_MAX} cm / M), a zysk ${pctR != null ? `${pctR.toFixed(0)}%` : "?"} < ${ROAD_OTHER_SIZE_MIN_PROFIT}%`;
+              parsed.powod_decyzji = `${parsed.szosa_rozmiar_odrz[0].toUpperCase()}${parsed.szosa_rozmiar_odrz.slice(1)}`;
+            }
+            if (parsed.decyzja === "niepewne") {
+              addLog(`ℹ️ Szosa / gravel „niepewne” → „nie” (szosy tylko jako okazje) — ${listing.title}`, "info");
+              parsed.decyzja = "nie";
+              parsed.szosa_niepewne_odrz = true;
+              parsed.powod_decyzji = `szosa „niepewna” — szosy tylko jako okazje${parsed.powod_decyzji ? `; ${parsed.powod_decyzji}` : ""}`;
+            }
+            parsed.bez_wartosci = true; // bez „na granicy”
+            parsed.bez_wartosci_powod = parsed.bez_wartosci_powod || "szosa / gravel — tylko okazje";
+          }
+
           // ── v6.50 (decyzja właściciela 19.12.2026, Levo HT jako „na granicy”): e-MTB HARDTAIL tylko jako mega okazja —
           // zysk co najmniej ${EHARDTAIL_PROFIT_FACTOR}× próg; nigdy „niepewne” ani „na granicy”
           if (parsed.hardtail && !parsed.odrzucenie) {
@@ -5580,6 +5623,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             : analysis.odrzucenie === "ebike" ? `e-bike — wykluczone w Ustawieniach`
             : analysis.odrzucenie === "sklep" ? `nowy rower ze sklepu`
             : analysis.typ_roweru === "inny" ? `typ: inny — odrzucone automatycznie`
+            : analysis.szosa_rozmiar_odrz ? analysis.szosa_rozmiar_odrz
+            : analysis.szosa_niepewne_odrz ? `szosa „niepewna” — szosy tylko jako okazje`
             : `zysk za mały`;
           addLog(`⏭ ${aiName(geminiModel)}: NIE opłaca się (${reason}) — [${analysis.typ_roweru}] ${listing.title} | zakup: ${analysis.cena_zakupu_eur ?? "?"}€ → sprzedaż PL: ${analysis.szacowana_sprzedaz_eur ?? "?"}€`, "info");
           // v6.1: zapamiętaj wycenę (sprzedaż + transport) — gdy po spadku ceny zysk spełni próg dla NOWEJ ceny,

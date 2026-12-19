@@ -79,7 +79,7 @@ await test("zapisana lista słów z v6.16 jest podmieniana na nową; własna lis
   } finally { await close(app2); }
 });
 
-await test("„tak” bez ustalonego rocznika → niepewne (nie okazja); z rocznikiem 2014+ → okazja", async () => {
+await test("„tak” bez ustalonego rocznika → niepewne → (v6.52: szosy tylko okazje) „nie”; z rocznikiem 2014+ → okazja", async () => {
   const NOYEAR = card(50, "Cube Litening Super HPC Carbon Rennrad Ultegra Größe 62", 499);
   const YEAR = card(51, "Canyon Endurace CF SL 8.0 Ultegra 2x11 Carbon", 500);
   const base = { typ_roweru: "szosa", decyzja: "tak", cena_zakupu_eur: 500, szacowana_sprzedaz_eur: 900, przewidywany_zysk: 330, naped: NAPED, rama: { material: "karbon", zrodlo: "tekst", dowod: null, sprzedaz_alu_eur: null } };
@@ -94,7 +94,7 @@ await test("„tak” bez ustalonego rocznika → niepewne (nie okazja); z roczn
     assert.match(deals(app.st)[0].payload.embeds[0].title, /Canyon Endurace CF SL 8\.0/);
     const res = JSON.parse(await app.ls("ddf_results"));
     const r = res.find(x => x.listing.listingId === NOYEAR.id);
-    assert.equal(r.analysis.decyzja, "niepewne"); assert.equal(r.analysis.niepewne_kategoria, "za_malo_opisu");
+    assert.equal(r.analysis.decyzja, "nie"); // v6.52: „niepewne” szosy → „nie”
     assert.match(r.analysis.ostrzezenia || "", /brak dowodu rocznika 2014\+/);
   } finally { await close(app); }
 });

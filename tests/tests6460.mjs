@@ -20,18 +20,20 @@ const run = async ({ roadCards = [], ai, cfg = {}, world = {} } = {}) => {
   return app;
 };
 
-await test("Niepewna szosa → kanał szos (nie kanał niepewnych); statystyki dnia w pamięci skanera", async () => {
+await test("Niepewna szosa (v6.52: szosy tylko okazje) → „nie”, nic na kanale szos ani niepewnych; statystyki dnia w pamięci skanera", async () => {
   const S = { id: "3000006461", title: "Canyon Endurace CF 2016", price: 500 };
   const app = await run({ roadCards: [S], cfg: { roadEnabled: true, selectedRoad: ["road_canyon_endurace"], roadWebhook: ROAD_HOOK, uncertainWebhook: UNC_HOOK },
     ai: (b) => b.action ? {} : geminiResp(analysisJson({ decyzja: "niepewne", niepewne_kategoria: "za_malo_opisu", typ_roweru: "szosa", cena_zakupu_eur: 500, szacowana_sprzedaz_eur: null, przewidywany_zysk: 0,
       naped: { grupa: "Shimano Ultegra 6800", biegi: "2x11", zrodlo: "opis", hamulce: "szczekowe" } }), { imagesAttached: b.imageUrls?.length || 0 }) });
   try {
-    await app.waitUntil(() => app.st.discord.some(d => d.webhookUrl === ROAD_HOOK && /Niepewny 🚴/.test(d.payload.content || "")), 60000, "niepewna szosa na kanale szos");
+    await app.waitUntil(async () => (JSON.parse(await app.ls("ddf_results") || "[]")).some(x => x.listing.listingId === S.id), 60000, "szosa oceniona");
     await app.waitLog(/Cykl #3 zakończony/, 90000);
-    assert.ok(!app.st.discord.some(d => d.webhookUrl === UNC_HOOK), "nic na kanale niepewnych");
+    const r = JSON.parse(await app.ls("ddf_results")).find(x => x.listing.listingId === S.id);
+    assert.equal(r.analysis.decyzja, "nie");
+    assert.ok(!app.st.discord.some(d => d.webhookUrl === UNC_HOOK || d.webhookUrl === ROAD_HOOK), "nic na kanałach");
     const stats = JSON.parse(await app.ls("ddf_daily_stats"));
     const today = Object.values(stats).at(-1);
-    assert.ok(today.ocenione >= 1 && today.niepewne >= 1 && today.nowe >= 1, JSON.stringify(today));
+    assert.ok(today.ocenione >= 1 && today.nowe >= 1, JSON.stringify(today));
   } finally { await close(app); }
 });
 
