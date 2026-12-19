@@ -58,11 +58,12 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
         return route.fulfill({ body: detailHtml(withPrice), contentType: "text/html" });
       }
       // v6.40: lista kategorii (tryb próbny) — osobny klucz „feed”, żeby nie mieszać się z licznikami wyszukiwań
-      const feedKind = /\/c217\+fahrraeder\.type_s:mountainbike$/.test(target) ? "feed" : /\/c217\+fahrraeder\.type_s:\(cross/.test(target) ? "feedroad" : null;
+      const feedKind = /\/c217\+fahrraeder\.type_s:mountainbike$/.test(target) ? "feed" : /\/c217\+fahrraeder\.type_s:\(cross/.test(target) ? "feedroad"
+        : /\/c217\+fahrraeder\.type_s:\(bmx/.test(target) ? "feeddirt" : /\/c217\+fahrraeder\.type_s:ebike$/.test(target) ? "feedebike" : null; // v6.48: + dirty, e-bike
       const key = feedKind || (/Trek%20Slash|Trek Slash/.test(target) ? "slash" : /Canyon%20Torque|Canyon Torque/.test(target) ? "torque" : "other");
       if (feedKind && !world.feed) { st.searchCalls[key] = (st.searchCalls[key] || 0) + 1; return route.fulfill({ body: "<html><body></body></html>", contentType: "text/html" }); }
       st.searchCalls[key] = (st.searchCalls[key] || 0) + 1;
-      const cards = feedKind ? world.feed(feedKind, st.searchCalls[key], st, decodeURIComponent(target)) : world.search(key, st.searchCalls[key], st, decodeURIComponent(target)); // v6.3: + adres wyszukiwania
+      const cards = await (feedKind ? world.feed(feedKind, st.searchCalls[key], st, decodeURIComponent(target)) : world.search(key, st.searchCalls[key], st, decodeURIComponent(target))); // v6.3: + adres wyszukiwania; v6.48: może być Promise (wolne wyszukiwanie)
       if (cards && cards.status) return route.fulfill({ status: cards.status, headers: cards.headers, body: "", contentType: "text/html" }); // v6.15: blokada wyszukiwania (np. 403)
       for (const c of cards) st.cardPrices[c.id] = c.price; // v5.14: strona ogłoszenia pokazuje tę samą cenę co karta (jak na prawdziwym Kleinanzeigen)
       return route.fulfill({ body: `<html><body>${cards.map(card).join("")}</body></html>`, contentType: "text/html" });
@@ -89,7 +90,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
     return route.fulfill({ status: 404, body: "" });
   });
   const fullCfg = { claudeKey: "sk-ant-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
-    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, solV645: true, ...cfg }; // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev na Sol
+    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, fastLane: false, solV645: true, ...cfg }; // v6.48: fastLane — stare testy na dawnym cyklu // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev na Sol
   if (!keepContext) {
     await page.addInitScript(({ c, extra }) => {
       if (!sessionStorage.getItem("__init")) {
