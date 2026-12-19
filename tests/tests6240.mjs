@@ -54,7 +54,8 @@ await test("GPT: błąd ApiDuck → Terra przez CheapDev, weryfikacja Sonnetem p
     assert.deepEqual(a.slice(0, 2).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:gpt-6.1-terra"]);
     assert.ok(!genReqs(app.st).some(b => b.model === DS), "DeepSeek nie zastępuje już Terry");
     const v = genReqs(app.st).filter(isVer);
-    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "cheapdev:claude-sonnet-5-5"]);
+  // v6.50: po 402 (brak salda) pośrednik pomijany 60 min — weryfikacja już go nie pyta
+    assert.deepEqual(v.map(hop), ["cheapdev:claude-sonnet-5-5"]);
     await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam gpt-6\.1-terra przez CheapDev/);
     await app.waitLog(/💲 gpt-6\.1-terra przez CheapDev \[analiza\]/);
     await app.waitLog(/💲 claude-sonnet-5-5 przez CheapDev \[weryfikacja\]/);

@@ -47,7 +47,8 @@ await test("Każdy dostawca swoim modelem: ApiDuck 402 → analiza Haiku (CheapD
     assert.deepEqual(a.slice(0, 3).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:claude-haiku-5-5", "anthropic:claude-sonnet-5-5"]);
     assert.equal(a[1].generationConfig.claudeEffort, a[0].generationConfig.reasoningEffort, "poziom myślenia GPT → effort Claude");
     const v = genReqs(app.st).filter(isVer);
-    assert.deepEqual(v.map(hop), ["apiduck:claude-sonnet-5-5", "anthropic:claude-haiku-5-5"]);
+  // v6.50: po 402 (brak salda) pośrednik pomijany 60 min — weryfikacja już go nie pyta
+    assert.deepEqual(v.map(hop), ["anthropic:claude-haiku-5-5"]);
     await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam claude-haiku-5-5 przez CheapDev/);
     await app.waitLog(/💲 claude-haiku-5-5 \[weryfikacja\]/);
   });

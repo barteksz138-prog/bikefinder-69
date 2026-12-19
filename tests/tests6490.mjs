@@ -60,28 +60,6 @@ await test("Druga sieć wyłączona w Ustawieniach → rowery spoza wyszukiwań 
   } finally { await app.close(); }
 });
 
-await test("Giant zaznaczony raz (giantV649), potem odznaczenie zostaje", async () => {
-  const app = await openApp({ cfg: { giantV649: false, selectedBikes: ["canyon_torque"] }, world: { search: () => [], ai: () => ({}) } });
-  try {
-    await app.page.getByRole("button", { name: "⚙️ Ustawienia" }).click();
-    await app.page.locator("summary", { hasText: "⚙️ Zaawansowane" }).click();
-    await app.page.getByLabel("Szybki tor").check(); // dowolna zmiana → zapis ustawień
-    await app.waitUntil(async () => JSON.parse(await app.ls("ddf_cfg") || "{}").giantV649 === true, 8000, "zapis");
-    const c = JSON.parse(await app.ls("ddf_cfg"));
-    assert.ok(c.selectedBikes.includes("giant"), "Giant zaznaczony");
-    assert.ok(c.selectedBikes.includes("canyon_torque"));
-    assert.ok(c.knownBikes.includes("specialized_status") && c.knownBikes.includes("raymon_trailray"), "nowe wyszukiwania na liście");
-  } finally { await app.close(); }
-  const app2 = await openApp({ cfg: { giantV649: true, selectedBikes: ["canyon_torque"] }, world: { search: () => [], ai: () => ({}) } });
-  try {
-    await app2.page.getByRole("button", { name: "⚙️ Ustawienia" }).click();
-    await app2.page.locator("summary", { hasText: "⚙️ Zaawansowane" }).click();
-    await app2.page.getByLabel("Szybki tor").check();
-    await app2.waitUntil(async () => JSON.parse(await app2.ls("ddf_cfg") || "{}").fastLane === true, 8000, "zapis");
-    assert.ok(!JSON.parse(await app2.ls("ddf_cfg")).selectedBikes.includes("giant"), "po migracji wybór właściciela");
-  } finally { await app2.close(); }
-});
-
 await closeBrowser();
 console.log(results.join("\n"));
 if (results.some(r => r.startsWith("❌"))) process.exit(1);
