@@ -137,6 +137,14 @@ const BIKE_MODELS = [
   { id: "focus_sam",    label: "Focus Sam",    query: "Focus Sam" },
   { id: "focus_thron",  label: "Focus Thron",  query: "Focus Thron" },
   { id: "focus_jam2",   label: "Focus Jam² (e-MTB, pisownia „Jam2”)", query: "Focus Jam2" }, // „Focus Jam” nie łapie „Jam2” pisanego razem
+  // v6.49 (decyzja właściciela 19.12.2026): modele z listy kategorii, których nie łapało żadne wyszukiwanie — liczby sprawdzone
+  // na żywo 19.12.2026 (200–1400 €, typ ebike + mountainbike): Status 14, TWO15 11, Wild Edge 5, Trailray 9. Haibike Heet SL
+  // pominięty (6 ofert, wszystkie ramy 26"/27,5" sprzed 2017 — i tak odpadają na roczniku).
+  // sieve — odmiany pisowni dla sita szybkiego toru (wyszukiwanie Kleinanzeigen łapie je samo)
+  { id: "specialized_status", label: "Specialized Status",   query: "Specialized Status" },
+  { id: "cube_two15",   label: "Cube TWO15",   query: "Cube TWO15", sieve: [["cube", "two15"], ["cube", "two", "15"]] },
+  { id: "bulls_wild_edge", label: "Bulls Wild Edge", query: "Bulls Wild Edge", sieve: [["bulls", "wild", "edge"], ["bulls", "wildedge"]] },
+  { id: "raymon_trailray", label: "Raymon TrailRay (e-MTB)", query: "Raymon TrailRay" },
   { id: "gt_force",     label: "GT Force",     query: "GT Force" },
   { id: "gt_fury",      label: "GT Fury",      query: "GT Fury" },
   { id: "rose_bruce",   label: "Rose The Bruce", query: "Rose The Bruce" },
@@ -1188,6 +1196,11 @@ const NIGHT_FAST_BATCH = 20;                      // nocne sprawdzanie cen w szy
 const NIGHT_FAST_DISCOVER_BATCH = 3;
 const FEED_TYPE_FILTER = { mtb: "mountainbike", dirt: "(bmx%2Csonstiges)", ebike: "ebike", road: "(cross%2Crennrad)" };
 const FEED_KIND_NAMES = { mtb: "MTB", dirt: "dirty (BMX / inne)", ebike: "e-bike", road: "szosy" };
+// v6.49 (decyzja właściciela 19.12.2026): DRUGA SIEĆ — nowe karty z list MTB / dirty / e-bike spoza wyszukiwań, od 700 €, ze słowem
+// typu (fully, enduro, downhill / DH, freeride, dirt, trail, e-MTB…) → jak nowa oferta: etap 1 (Groq odsiewa inne typy), potem AI.
+const UNKNOWN_NET_MIN_EUR = 700;
+const UNKNOWN_NET_LABEL = "🕸 Spoza wyszukiwań (od 700 €)";
+const UNKNOWN_NET_RE = /(^|[^\p{L}\p{N}])(fully|full[\s-]?suspension|vollgefedert|enduro|downhill|dh|freeride|dirt[\s-]?(jump(er)?|bike)?|dirtjump(er)?|dirtbike|slopestyle|trail(bike)?|all[\s-]?mountain|e-?mtb|e-?mountain[\s-]?bike|e-?fully)(?![\p{L}])/iu;
 // Sito: czy karta (tytuł + krótki opis) pasuje do któregoś wyszukiwania — te same frazy co w linkach (wszystkie słowa jako całe słowa).
 // Wyszukiwania-kategorie (Giant, Dirt, Dirtbike) — fraza z linku (…/giant/k0c217). Cena musi mieścić się w zakresie wyszukiwania.
 const feedNormText = (t) => " " + String(t || "").toLowerCase().replace(/\.(?![\p{L}\p{N}])/gu, " ").replace(/[^\p{L}\p{N}.]+/gu, " ") + " ";
@@ -1201,8 +1214,8 @@ const feedHasWord = (t, w) => t.includes(" " + w + " ") || new RegExp(" " + w.re
 const feedSieve = (listing, searches, priceOf) => {
   const t = feedNormText(`${listing.title || ""} ${listing.desc || ""}`);
   for (const b of searches) {
-    const words = feedTermsOf(b);
-    if (!words.length || !words.every(w => feedHasWord(t, w))) continue;
+    const alts = Array.isArray(b.sieve) ? b.sieve : [feedTermsOf(b)]; // v6.49: odmiany pisowni
+    if (!alts.some(words => words.length && words.every(w => feedHasWord(t, w)))) continue;
     const [lo, hi] = priceOf(b);
     if (listing.price != null && (listing.price < lo || listing.price > hi)) continue;
     return b;
@@ -1774,7 +1787,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.48 (2026-12-19)";
+const APP_VERSION = "v6.49 (2026-12-19)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2020,6 +2033,8 @@ function App() {
       ? cfg.knownBikes
       : BIKE_MODELS.map(b => b.id).filter(id => !BIKES_ADDED_AFTER_V51.includes(id));
     const added = BIKE_MODELS.map(b => b.id).filter(id => !known.includes(id) && !filtered.includes(id));
+    // v6.49 (decyzja właściciela 19.12.2026): Giant (cała marka) raz zaznaczony — potem wybór w Ustawieniach jak zawsze
+    if (!cfg.giantV649 && !filtered.includes("giant") && !added.includes("giant")) added.push("giant");
     return [...filtered, ...added];
   });
 
@@ -2203,6 +2218,7 @@ function App() {
   // wyszukiwania traktujemy jako już zainicjowane, z nieznanym czasem ostatniego skanu (reguła 24 h).
   // v6.48: szybki tor (listy kategorii co 2,5 min + pełne przejście co godzinę); cfg.fastLane === false — dawny cykl (testy)
   const [fastLane, setFastLane] = useState(cfg.fastLane !== false);
+  const [unknownNet, setUnknownNet] = useState(cfg.unknownNet !== false); // v6.49: druga sieć (tylko z szybkim torem)
   const fastLaneRef = useRef(null);
   if (fastLaneRef.current === null) {
     let fl = null;
@@ -2377,7 +2393,7 @@ function App() {
   }, [results]);
 
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, fastLane, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2387,7 +2403,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [fastLane, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [fastLane, unknownNet, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -5774,7 +5790,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const searches = feedSearchesSel();
     const kinds = ["mtb", "dirt", "ebike", ...(roadEnabled ? ["road"] : [])];
     const parts = [], queuedLabels = [];
-    let queued = 0, problems = 0;
+    let queued = 0, problems = 0, netQueued = 0;
     for (const kind of kinds) {
       if (!runningRef.current) return { queued };
       const prev = new Set(fl.last[kind] || []);
@@ -5825,7 +5841,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (known) { known.lastSeenAt = now; continue; } // znana oferta — zmiany cen sprawdza pełne przejście
         if (pendingRef.current.has(c.listingId)) continue;
         const m = feedSieve(c, searches, feedPriceOf);
-        if (!m) continue;
+        if (!m) {
+          // v6.49: druga sieć — rower spoza wyszukiwań, ale drogi i z typem w tytule / opisie karty
+          if (unknownNet && kind !== "road" && c.price != null && c.price >= UNKNOWN_NET_MIN_EUR && c.price <= maxBuyPrice
+            && UNKNOWN_NET_RE.test(`${c.title || ""} ${c.desc || ""}`)) {
+            const l = { ...c, bike: UNKNOWN_NET_LABEL, viaNet: true };
+            saveSeenEntry(l, false);
+            if (enqueueJob(l, "new")) { kindQueued++; netQueued++; queuedLabels.push("🕸 spoza wyszukiwań"); }
+          }
+          continue;
+        }
         const st = scanStateRef.current.searches[m.id];
         if (!st?.baselineAt) continue; // wyszukiwanie jeszcze nie zainicjowane — pierwsze skanowanie samo zapamięta istniejące oferty
         const l = { ...c, bike: m.label, ...(m.profile === "road" ? { profile: "road" } : {}) };
@@ -7341,6 +7366,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 </label>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Co {Math.round(FAST_LANE_EVERY_MS / 6000) / 10} min skaner czyta najnowsze ogłoszenia z kategorii Mountainbike, BMX / „Andere Fahrräder” (dirty) i e-bike{roadEnabled ? " oraz szos" : ""}. Te, które pasują do zaznaczonych wyszukiwań (fraza + zakres cen), od razu idą do analizy. Wszystkie wyszukiwania są sprawdzane po kolei raz na godzinę — łapią to, czego na listach nie było, i obniżki cen. Limit analiz w szybkim przeglądzie: ćwierć limitu na cykl (min. 5). Wyłączone = dawny cykl (wszystkie wyszukiwania, 60 s przerwy).
+                </div>
+              </div>
+
+              <div className="fld">
+                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: fastLane ? "pointer" : "default", opacity: fastLane ? 1 : 0.55 }}>
+                  <input type="checkbox" aria-label="Druga sieć" checked={unknownNet} disabled={!fastLane} onChange={e => setUnknownNet(e.target.checked)}
+                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>🕸 Druga sieć: rowery spoza wyszukiwań od {UNKNOWN_NET_MIN_EUR} €</span>
+                </label>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Działa z szybkim torem. Nowa oferta z list MTB / dirtów / e-bike, która nie pasuje do żadnego wyszukiwania, ale kosztuje od {UNKNOWN_NET_MIN_EUR} € do limitu zakupu i ma w tytule lub opisie karty słowo typu (Fully, Enduro, Downhill / DH, Freeride, Dirt, Trail, E-MTB…), idzie do oceny: najpierw Groq (etap 1) odsiewa inne typy, potem analiza AI. W wynikach i na Discordzie jako „{UNKNOWN_NET_LABEL}”.
                 </div>
               </div>
 
