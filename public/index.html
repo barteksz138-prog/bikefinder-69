@@ -1152,6 +1152,10 @@ const RELAY_OUTAGE_RE = /HTTP 5\d\d|unavailable|overloaded|timed? ?out|TimeoutEr
 // albo 200 bez treści) to nie awaria — od razu jedno ponowienie u tego samego dostawcy; przerwa dopiero, gdy się powtórzy.
 const RELAY_EMPTY_RE = /upstream_empty|пустой ответ|odpowiedź bez treści|empty (response|completion)/i;
 // v6.50: brak salda / limitu (ApiDuck 19.12: HTTP 402 insufficient_balance_error po ok. 20 s) — dostawca pomijany godzinę, nie 0 min
+// v6.51 (decyzja właściciela 19.12.2026, wieczorem CheapDev zwracał pustą odpowiedź DeepSeeka dwa razy z rzędu): do 3 ponowień
+// u tego samego dostawcy z rosnącą przerwą; pusta odpowiedź sama nie wyłącza dostawcy — dopiero gdy 2 kolejne oferty wyczerpią ponowienia
+const RELAY_EMPTY_RETRY_DELAYS_MS = [3000, 8000, 15000];
+const RELAY_EMPTY_PAUSE_AFTER = 2;
 const RELAY_NO_BALANCE_RE = /HTTP 402|insufficient[_ ]balance|allowance exhausted|credit balance is too low|quota exceeded/i;
 const RELAY_NO_BALANCE_PAUSE_MS = 60 * 60 * 1000;
 // v6.50: dirt z oszacowanym rocznikiem (górna granica zakresu) najwyżej tyle → odrzucony; e-MTB hardtail — okazja tylko przy zysku ≥ 2× próg
@@ -1800,7 +1804,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.50 (2026-12-19)";
+const APP_VERSION = "v6.51 (2026-12-19)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2127,6 +2131,7 @@ function App() {
   const runStage2Ref = useRef(null);  // v6.4 (B1): jak runCycleRef — wykonawca AI woła najnowszą wersję runStage2  // zawsze NAJNOWSZA wersja runOneCycle — zmiana ustawień działa od następnego cyklu
   const sessionAbortRef = useRef(null); // przerywa trwające zapytania (AI, Kleinanzeigen) po kliknięciu STOP
   const groqKeyIndexRef = useRef(0); // wskaźnik round-robin do rotacji kluczy Groq między wywołaniami
+  const relayEmptyStreakRef = useRef({}); // v6.51: { CheapDev: n } — ile ofert z rzędu wyczerpało ponowienia po pustej odpowiedzi
   const relayPauseUntilRef = useRef({}); // v6.25/v6.26: { Freemodel: ms, ApiDuck: ms } — do kiedy pomijać pośrednika po awarii (FREEMODEL_PAUSE_MS)
   const groqKeyCooldownsRef = useRef({}); // { [apiKey]: timestampMs } — cooldown PER KLUCZ po dziennym limicie (TPD)
 
@@ -2478,12 +2483,13 @@ function App() {
     const routes = aiRoutes(model, role);
     if (routes.length === 0) throw new Error(noAiRouteMsg(model, role));
     let lastErr = null, lastThrown = null;
-    const emptyRetried = new Set(); // v6.50: jedno ponowienie po pustej odpowiedzi na każdą drogę
+    const emptyRetried = new Map(); // v6.50: ponowienia po pustej odpowiedzi na każdą drogę; v6.51: do 3, z przerwą
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i], next = routes[i + 1];
       // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
-      if (r.via && next && Date.now() < (relayPauseUntilRef.current[r.via] || 0)) continue;
       const usedModel = r.model || model;
+      const emptyKey = `${r.via}|${usedModel}`; // v6.51: puste odpowiedzi liczone dla pary dostawca + model (np. DeepSeek pusty, Sol działa)
+      if (r.via && next && Date.now() < Math.max(relayPauseUntilRef.current[r.via] || 0, relayPauseUntilRef.current[emptyKey] || 0)) continue;
       // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
       const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
         ? { ...opts, timeoutMs: /^deepseek-/i.test(usedModel) ? testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) : testOverride("apiduckRelayTimeoutMs", APIDUCK_RELAY_TIMEOUT_MS) }
@@ -2506,13 +2512,33 @@ function App() {
           : (e?.message || String(e));
         thrown = e;
       }
-      if (!err) return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : "" };
+      if (!err) {
+        if (r.via && relayEmptyStreakRef.current[emptyKey]) relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
+        return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : "" };
+      }
       lastErr = err; lastThrown = thrown;
-      // v6.50: pusta odpowiedź — od razu to samo zapytanie u tego samego dostawcy (raz), bez przerwy
-      if (!timedOut && RELAY_EMPTY_RE.test(String(err)) && !emptyRetried.has(i)) {
-        emptyRetried.add(i);
-        addLog(`🔁 ${r.via || "Klucz Anthropic"}: pusta odpowiedź modelu ${usedModel} — ponawiam od razu u tego samego dostawcy`, "info");
-        i--; continue;
+      // v6.50 / v6.51: pusta odpowiedź (pośrednik nie liczy za nią opłaty) — do 3 ponowień u tego samego dostawcy, z przerwą 3 / 8 / 15 s
+      const isEmpty = !timedOut && RELAY_EMPTY_RE.test(String(err));
+      if (isEmpty) {
+        const n = emptyRetried.get(i) || 0;
+        if (n < RELAY_EMPTY_RETRY_DELAYS_MS.length) {
+          emptyRetried.set(i, n + 1);
+          const waitMs = testOverride("emptyRetryDelayMs", RELAY_EMPTY_RETRY_DELAYS_MS[n]);
+          addLog(`🔁 ${r.via || "Klucz Anthropic"}: pusta odpowiedź modelu ${usedModel} — ponawiam u tego samego dostawcy za ${Math.round(waitMs / 1000)} s (próba ${n + 2}/${RELAY_EMPTY_RETRY_DELAYS_MS.length + 1})`, "info");
+          await sleep(waitMs);
+          i--; continue;
+        }
+        // ponowienia wyczerpane: przerwa dla dostawcy dopiero, gdy to samo spotka kolejną ofertę z rzędu
+        if (r.via) {
+          const streak = (relayEmptyStreakRef.current[emptyKey] || 0) + 1;
+          relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: streak };
+          if (streak >= RELAY_EMPTY_PAUSE_AFTER) {
+            const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
+            relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [emptyKey]: Date.now() + pauseMs }; // tylko ten model u tego dostawcy
+            relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
+            if (next) addLog(`⏸ ${r.via}: ${streak} oferty z rzędu bez odpowiedzi modelu ${usedModel} (po ${RELAY_EMPTY_RETRY_DELAYS_MS.length + 1} próbach każda) — przez ${Math.round(pauseMs / 60000)} min ten model idzie od razu do zapasu`, "error");
+          }
+        }
       }
       // v6.50: brak salda — dostawca pomijany godzinę (z jednym wpisem w logu)
       if (r.via && RELAY_NO_BALANCE_RE.test(String(err))) {
@@ -2521,8 +2547,8 @@ function App() {
         relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [r.via]: Date.now() + pauseMs };
         if (!wasPaused && next) addLog(`💸 ${r.via}: brak salda — pomijam do ${new Date(Date.now() + pauseMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} (po doładowaniu wróci sam)`, "error");
       } else
-      // v6.30: przerwa 10 min po awarii dla każdego pośrednika (ApiDuck, CheapDev, Freemodel)
-      if (r.via && RELAY_OUTAGE_RE.test(String(err))) {
+      // v6.30: przerwa 10 min po awarii dla każdego pośrednika (ApiDuck, CheapDev, Freemodel); v6.51: puste odpowiedzi osobno (wyżej)
+      if (r.via && !isEmpty && RELAY_OUTAGE_RE.test(String(err))) {
         const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
         relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [r.via]: Date.now() + pauseMs };

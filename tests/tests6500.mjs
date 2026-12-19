@@ -35,18 +35,24 @@ await test("Pusta odpowiedź CheapDev → od razu ponowienie u CheapDev, bez prz
     await app.waitUntil(() => app.st.discord.length >= 1, 30000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
     assert.deepEqual(a.slice(0, 2).map(hop), [`cheapdev:${DS}`, `cheapdev:${DS}`]);
-    await app.waitLog(/🔁 CheapDev: pusta odpowiedź modelu deepseek-v4\.1-flash — ponawiam od razu/);
+    await app.waitLog(/🔁 CheapDev: pusta odpowiedź modelu deepseek-v4\.1-flash — ponawiam u tego samego dostawcy za \d+ s \(próba 2\/4\)/);
     assert.ok(!(await app.logs()).join("\n").includes("⏸ CheapDev"), "bez przerwy dla CheapDev");
   });
 });
 
-await test("Dwie puste odpowiedzi z rzędu → zapas (Anthropic) i przerwa dla CheapDev", async () => {
+await test("v6.51: same puste odpowiedzi → 4 próby u CheapDev, potem zapas; przerwa dla DeepSeeka u CheapDev dopiero po 2. takiej ofercie z rzędu (Sol przez CheapDev działa dalej)", async () => {
+  const C = { id: "5000000004", title: "Canyon Torque AL 5 2022 M", price: 950 };
+  const ofC = (b) => promptOf(b).includes("Canyon Torque AL 5 2022");
   const ai = (b) => b.action ? {} : (!isVer(b) && b.model === DS) ? EMPTY : ok(b);
-  await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai } }, async (app) => {
-    await app.waitUntil(() => app.st.discord.length >= 1, 30000, "okazja");
-    const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 3).map(hop), [`cheapdev:${DS}`, `cheapdev:${DS}`, "anthropic:claude-haiku-5-5"]);
-    await app.waitLog(/⏸ CheapDev ma awarię/);
+  await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai, search: (k, n, st, phase) => [A, ...(phase >= 2 ? [B, C] : [])] } }, async (app) => {
+    await app.waitUntil(() => genReqs(app.st).filter(b => !isVer(b) && routeOf(b) === "anthropic").length >= 2, 40000, "dwie analizy zapasem");
+    const first = genReqs(app.st).filter(b => !isVer(b) && (ofB(b) || ofC(b)));
+    const firstListing = ofB(first[0]) ? ofB : ofC;
+    const hopsFirst = first.filter(firstListing).map(hop);
+    assert.deepEqual(hopsFirst.slice(0, 5), [`cheapdev:${DS}`, `cheapdev:${DS}`, `cheapdev:${DS}`, `cheapdev:${DS}`, "anthropic:claude-haiku-5-5"]);
+    const ev = async () => (await app.ls("ddf_events")) || "";
+    await app.waitUntil(async () => /⏸ CheapDev: 2 oferty z rzędu bez odpowiedzi modelu deepseek-v4\.1-flash \(po 4 próbach każda\)/.test(await ev()), 20000, "przerwa po drugiej ofercie");
+    assert.ok(!/⏸ CheapDev ma awarię/.test(await ev()), "pusta odpowiedź to nie awaria");
   });
 });
 
