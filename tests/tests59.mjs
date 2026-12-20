@@ -25,7 +25,7 @@ await test("Zaległa okazja: cena 700 → 1500 € → do niepewnych, bez alertu
 await test("Zaległa okazja: cena 700 → 750 € → zysk przeliczony (580 €) i wysłana", () => run(() => ({ desc: GOOD, price: 750 }), async (app) => {
   await app.waitUntil(() => app.st.discord.some(d => d.payload.embeds), 15000, "okazja");
   const e = app.st.discord.find(d => d.payload.embeds).payload.embeds[0];
-  assert.equal(e.fields.find(f => f.name.includes("zysk")).value, "**~580€** (po transporcie 70€)");
+  assert.equal(e.fields.find(f => f.name.includes("zysk")).value, "**~580€** (≈ 2494 zł) (po transporcie 70€)");
   assert.ok(e.description?.includes("700€ → 750€") || JSON.stringify(e).includes("700€ → 750€"));
 }));
 
@@ -46,7 +46,7 @@ await test("Zaległa okazja: ceny nie da się odczytać → v5.11: czeka (nie us
 
 await test("Zaległa okazja: ta sama cena → wysłana bez zmian", () => run(() => ({ desc: GOOD, price: 700 }), async (app) => {
   await app.waitUntil(() => app.st.discord.some(d => d.payload.embeds), 15000, "okazja");
-  assert.equal(app.st.discord[0].payload.embeds[0].fields.find(f => f.name.includes("zysk")).value, "**~630€** (po transporcie 70€)");
+  assert.equal(app.st.discord[0].payload.embeds[0].fields.find(f => f.name.includes("zysk")).value, "**~630€** (≈ 2709 zł) (po transporcie 70€)");
 }));
 
 await closeBrowser();

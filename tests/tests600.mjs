@@ -55,7 +55,7 @@ await test("„Opłaca się do” liczone z progami przedziałów", async () => 
     await app.waitLog(/opłaca się do 592€/);
     const near = app.st.discord.find(d => d.webhookUrl === NEAR);
     assert.ok(near, "alert na granicy");
-    assert.equal(near.payload.embeds[0].fields.find(f => f.name.includes("Opłaca się do")).value, "**592€**");
+    assert.equal(near.payload.embeds[0].fields.find(f => f.name.includes("Opłaca się do")).value, "**592€** (≈ 2546 zł)");
   });
 });
 

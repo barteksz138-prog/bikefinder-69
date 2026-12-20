@@ -107,8 +107,8 @@ await test("Na granicy: 900 € / sprzedaż 1100 € → propozycja 750 € (v5.
     await app.waitUntil(() => app.st.discord.some(d => d.webhookUrl === NEAR_HOOK), 20000, "na granicy");
     const e = app.st.discord.find(d => d.webhookUrl === NEAR_HOOK).payload.embeds[0];
     const f = (s) => e.fields.find(x => x.name.includes(s)).value;
-    assert.equal(f("Opłaca się do"), "**858€**");
-    assert.ok(f("Proponuj").startsWith("**750€**"));
+    assert.equal(f("Opłaca się do"), "**858€** (≈ 3689 zł)");
+    assert.ok(f("Proponuj").startsWith("**750€** (≈ 3225 zł)"));
     const msg = f("Wiadomość");
     // v6.17: rocznik odpada, zostaje konkret do zrobienia — w naturalnym zdaniu
     assert.ok(msg.includes("(Kette bald fällig), daher würde ich Ihnen 750 € anbieten.") && !msg.includes("Baujahr") && !msg.includes("Preisvorschlag"), msg);
