@@ -202,7 +202,7 @@ await test("F14/F17 liczby podzespołów nie dotyczą roweru + transport 70 €"
   assert.equal(await app.countLogs(/przycinam/), 0, "brak przycięcia wyceny");
   assert.equal(await app.countLogs(/niespójna matematyka/), 0, "model bez transportu = bez alarmu");
   const zysk = app.st.discord[0].payload.embeds[0].fields.find(f => f.name.includes("zysk")).value;
-  assert.equal(zysk, "**~630€** (po transporcie 70€)");
+  assert.equal(zysk, "**~630€** (≈ 2709 zł) (po transporcie 70€)");
   assert.ok(promptOf(genReqs(app.st)[0]).includes("koszt transportu do Polski 70€"));
   await app.stop(); await app.waitStopped(); await app.close();
 });

@@ -33,7 +33,7 @@ await test("Audyt: progi 60/40/30/20, sprzedaż 770 €, cena 600 € → opłac
     await app.waitLog(/Na granicy okazji: Canyon Torque AL 600 — 600€, opłaca się do 500€, proponuj 430€/, 20000);
     const near = app.st.discord.find(d => d.webhookUrl.includes("/3/near"));
     assert.ok(near, "alert na granicy");
-    assert.ok(near.payload.embeds[0].fields.find(f => f.name.includes("Proponuj")).value.startsWith("**430€** (zysk ~270€"));
+    assert.ok(near.payload.embeds[0].fields.find(f => f.name.includes("Proponuj")).value.startsWith("**430€** (≈ 1849 zł) (zysk ~270€ (≈ 1161 zł)"));
   });
 });
 

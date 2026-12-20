@@ -78,8 +78,8 @@ await test("cena z opisu („Dieses Wochenende 1000€”) → zysk liczony od 1
     await app.waitUntil(() => deals(app.st).length >= 1, 20000, "okazja");
     const e = deals(app.st)[0].payload.embeds[0];
     assert.match(e.fields.find(x => /zysk/i.test(x.name)).value, /~430€/, "1500 − 1000 − 70");
-    assert.match(e.fields.find(x => /Cena z opisu/.test(x.name)).value, /\*\*1000€\*\* \(tylko w ten weekend\) — zysk liczony od niej/);
-    assert.equal(e.fields.find(x => /Cena z ogłoszenia/.test(x.name)).value, "**1299€**");
+    assert.match(e.fields.find(x => /Cena z opisu/.test(x.name)).value, /\*\*1000€\*\* \(≈ 4300 zł\) \(tylko w ten weekend\) — zysk liczony od niej/);
+    assert.equal(e.fields.find(x => /Cena z ogłoszenia/.test(x.name)).value, "**1299€** (≈ 5586 zł)");
     assert.ok(await app.countLogs(/🏷️ Cena z opisu: 1000€ \(tylko w ten weekend\) zamiast 1299€/) >= 1);
   } finally { await close(app); }
 });
