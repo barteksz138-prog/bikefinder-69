@@ -62,8 +62,8 @@ await test("Cube z rocznikiem 2018 w tytule → odrzucony przed AI", async () =>
   const B = { id: "2000000664", title: "Cube Stereo 140 HPC 2018", price: 900 };
   const app = await run(B, { ai: aiBy({}) }, false);
   try {
+    await app.waitLog(/rok 2018 < 2020 \(Cube\)/, 20000); // v6.58: cykl 2 mógł ruszyć, zanim test dołożył ogłoszenie — czekamy na sam wpis
     assert.equal(genReqs(app.st).length, 0, "bez AI");
-    assert.ok(await app.countLogs(/rok 2018 < 2020 \(Cube\)/) >= 1, "log filtra roku");
   } finally { await close(app); }
 });
 
