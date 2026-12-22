@@ -25,15 +25,15 @@ await test("Full: zasada „przednia przerzutka = rower stary” z wyjątkami + 
   assert.ok(p.includes("PRZEDNIA PRZERZUTKA = ROWER STARY"), "zasada w KROKU 1");
   assert.ok(p.includes("Trek Fuel EX 9.8 2017–2018 z XT 2x11") && p.includes("bez dowodu w opisie przednia przerzutka = rower sprzed 2017"), "wyjątek dla Fuel EX 9.8 tylko z dowodem w opisie");
   assert.ok(p.includes("przednia przerzutka albo 2–3 zębatki przy korbie w fullu = rower sprzed 2017"), "notka o zdjęciach");
-  assert.ok(p.includes("## Trek Remedy 9 — ALU"), "wpis Remedy 9 alu");
-  assert.ok(p.includes("Fuel EX 9.8 karbon, 2017–2018"), "wpis Fuel EX 9.8");
+  assert.ok(p.includes("Remedy 9 alu bez „RSL”") && p.includes("traktuj jako 2012–2016"), "wpis Remedy 9 alu"); // v6.57: w nowym wpisie Remedy
+  assert.ok(p.includes("Fuel EX 9.8 karbon 2017–2018 (Gen 4) ma seryjnie XT 2x11"), "wpis Fuel EX 9.8");
   assert.ok(!p.includes("Fuel EX 9.8 karbon Gen 5 (2022+) | POMINIĘTA"), "bez starej luki w bazie");
 });
 
 await test("Canyon Spectral 125 AL ma pasmo w bazie", async () => {
   const p = await firstPrompt({}, { id: "2000000502", title: "Canyon Spectral 125 AL 5 Gr. XL", price: 900 }, "torque");
-  assert.ok(p.includes("Spectral 125 AL 5 (2022+"), "wpis Spectral 125 AL 5");
-  assert.ok(p.includes("Spectral 125 AL 6 (2022+"), "wpis Spectral 125 AL 6");
+  assert.ok(/- Spectral 125 \(2022\+\).*słaba \(AL 5: [^)]*\) 4600–5100 zł/.test(p), "wpis Spectral 125 AL 5"); // v6.57: jeden wiersz z półkami
+  assert.ok(/- Spectral 125 \(2022\+\).*średnia \(AL 6: [^)]*\) 4900–5400 zł/.test(p), "wpis Spectral 125 AL 6");
 });
 
 for (const r of results) console.log(r);

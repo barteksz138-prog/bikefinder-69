@@ -279,7 +279,7 @@ await test("Claude Haiku jako model analizy i weryfikacji", async () => {
   const g = genReqs(app.st);
   assert.ok(g.every(b => b.provider === "anthropic" && b.apiKey === "sk-ant-x"));
   assert.ok(g.every(b => b.messages[0].parts[0].cacheControl === true));
-  assert.deepEqual(g.map(b => b.generationConfig.claudeEffort), ["medium", "high"]);
+  assert.deepEqual(g.map(b => b.generationConfig.claudeEffort), ["medium", "xhigh"]); // v6.57: weryfikacja Haiku przez klucz Anthropic — „extra high”
   await app.stop(); await app.waitStopped(); await app.close();
 });
 

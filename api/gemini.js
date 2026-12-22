@@ -113,10 +113,10 @@ const attachImages = async (messages, imageUrls, maxPerImage = Infinity, maxCoun
 // tłumaczy je na Messages API Anthropic i odpowiedź z powrotem na format Gemini (candidates,
 // finishReason, usageMetadata). Dzięki temu reszta aplikacji (parsowanie JSON, ponawianie,
 // licznik kosztów) działa bez zmian dla obu dostawców.
-// Haiku 5.5: myślenie sterowane przez output_config.effort ("low"/"medium"/"high"); budget_tokens
+// Haiku 5.5: myślenie sterowane przez output_config.effort ("low"/"medium"/"high", od v6.57 także "xhigh"); budget_tokens
 // i temperature są odrzucane przez API, więc ich nie wysyłamy.
 const CLAUDE_MAX_IMAGE_BASE64 = 5 * 1024 * 1024; // limit Anthropic: 5 MB na zdjęcie (po zakodowaniu)
-const CLAUDE_EFFORTS = ["low", "medium", "high"];
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh"];
 // v6.20: pośrednik Freemodel (claude-n-codex.com) — ten sam format Messages API co Anthropic, inny adres i klucz.
 // v6.24: pośrednik ApiDuck (apiduck.servepics.com) — też format Anthropic (instrukcja ApiDuck: ANTHROPIC_BASE_URL
 // + ANTHROPIC_AUTH_TOKEN, czyli klucz jako "Authorization: Bearer"; sprawdzone na stronie 25.11.2026).
@@ -166,8 +166,10 @@ const callClaude = async ({ model, apiKey, contents, generationConfig, relay = "
     role: m.role === "model" || m.role === "assistant" ? "assistant" : "user",
     content: toClaudeContent(m.parts),
   })).filter(m => m.content.length > 0);
-  const effort = claudeEffortFrom(generationConfig);
-  const minTokens = effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000; // myślenie liczy się do max_tokens
+  // v6.57: "xhigh" (extra high) tylko przez klucz Anthropic — pośrednicy dostają najwyżej "high"
+  const wanted = claudeEffortFrom(generationConfig);
+  const effort = wanted === "xhigh" && relay !== "anthropic" ? "high" : wanted;
+  const minTokens = effort === "xhigh" ? 64000 : effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000; // myślenie liczy się do max_tokens
   const label = RELAY_LABELS[relay] || RELAY_LABELS.anthropic;
   const resp = await fetch(CLAUDE_ENDPOINTS[relay] || CLAUDE_ENDPOINTS.anthropic, {
     method: "POST",
@@ -250,7 +252,8 @@ const callOpenAiRelay = async ({ relay, model, apiKey, contents, generationConfi
     role: m.role === "model" || m.role === "assistant" ? "assistant" : "user",
     content: toOpenAiContent(m.parts),
   })).filter(m => m.content.length > 0);
-  const effort = GPT_EFFORTS.includes(generationConfig?.reasoningEffort) ? generationConfig.reasoningEffort : claudeEffortFrom(generationConfig);
+  const claudeLevel = claudeEffortFrom(generationConfig);
+  const effort = GPT_EFFORTS.includes(generationConfig?.reasoningEffort) ? generationConfig.reasoningEffort : claudeLevel === "xhigh" ? "high" : claudeLevel;
   const minTokens = effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000; // rozumowanie liczy się do limitu
   const maxTokens = Math.min(64000, Math.max(minTokens, Number(generationConfig?.maxOutputTokens) || 0));
   const deepseek = isDeepseekModel(model);

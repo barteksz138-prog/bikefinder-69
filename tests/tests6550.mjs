@@ -171,25 +171,14 @@ await test("CheapDev: DeepSeek nie odpowiada w czasie → zapas tylko dla tej of
 
 await test("CheapDev 503 (awaria) → jak dotąd przerwa dla całego dostawcy", async () => {
   const T = { id: "5500000065", title: "Canyon Torque CF Ausfall", price: 900 };
-  await twoPhase({ cards: [T], cfg: { ...RELAY, verV655: undefined }, world: { ai: (b) => b.action ? {} : routeOf(b) === "cheapdev" ? { __status: 503, __json: { error: { message: "CheapDev HTTP 503 service unavailable", code: 503 } } } : geminiResp(analysisJson()) } }, async (app) => {
+  await twoPhase({ cards: [T], cfg: RELAY, world: { ai: (b) => b.action ? {} : routeOf(b) === "cheapdev" ? { __status: 503, __json: { error: { message: "CheapDev HTTP 503 service unavailable", code: 503 } } } : geminiResp(analysisJson()) } }, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 40000, "okazja");
     await app.waitLog(/⏸ CheapDev ma awarię/, 5000);
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["anthropic:claude-sonnet-5-5"], "zapasowa weryfikacja Sonnetem, nie Haiku");
-    assert.equal(await app.countLogs(/⚙️ Ustawienia po aktualizacji do v6\.55: weryfikacja przez klucz Anthropic na Sonnecie \(było Haiku\)/), 1);
-    assert.equal(JSON.parse(await app.ls("ddf_cfg")).verV655, true);
+    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), ["anthropic:claude-haiku-5-5"], "zapasowa weryfikacja przez klucz Anthropic"); // v6.57: Haiku „extra high” (było: Sonnet)
   });
 });
 
-await test("Weryfikacja w wierszu „Klucz Anthropic”: Haiku raz przestawiony na Sonneta; wybrany później Haiku zostaje; analiza bez zmian", async () => {
-  for (const [flag, want] of [[undefined, "claude-sonnet-5-5"], [true, "claude-haiku-5-5"]]) {
-    const app = await openApp({ cfg: { ...RELAY, verV655: flag }, world: { search: () => [], ai: () => ({}) } });
-    try {
-      await app.page.getByRole("button", { name: "⚙️ Ustawienia" }).click();
-      assert.equal(await app.page.getByLabel("Klucz Anthropic — weryfikacja").inputValue(), want);
-      assert.equal(await app.page.getByLabel("Klucz Anthropic — analiza").inputValue(), "claude-haiku-5-5");
-    } finally { await app.close(); }
-  }
-});
+// v6.57: jednorazowe przestawienie wiersza „Klucz Anthropic” (teraz na Haiku „extra high”) — tests6570.mjs
 
 // ── 5. Pamięć duplikatów ──
 await test("Duplikaty: ponad 600 rekordów z ostatnich 3 dni zostaje; rower sprzed 2 dni pod nowym numerem = duplikat bez AI", async () => {
@@ -265,7 +254,7 @@ await test("Filtr słów: „bulls” i „Pedelec” raz usunięte z zapisanej 
   await twoPhase({ cards: [BULLS, PED, KID], cfg: { filterKeywords: words, filterMigratedV56: true, filterV655: undefined, selectedBikes: ["bulls_wild_edge"] } }, async (app) => {
     await app.waitUntil(() => genReqs(app.st).some(b => ofTitle(b, BULLS.title)) && genReqs(app.st).some(b => ofTitle(b, PED.title)), 30000, "analiza Bulls i Pedelec");
     await app.waitLog(/🚫 Filtr: odrzucono \(słowo: "kinderfahrrad"\)/, 5000);
-    assert.equal(await app.countLogs(/⚙️ Ustawienia po aktualizacji do v6\.55: z odrzucanych słów usunięte „bulls” i „Pedelec”\. Możesz to zmienić/), 1);
+    assert.equal(await app.countLogs(/⚙️ Ustawienia po aktualizacji do v6\.\d+: z odrzucanych słów usunięte „bulls” i „Pedelec”\. Możesz to zmienić/), 1);
     const c = JSON.parse(await app.ls("ddf_cfg"));
     assert.equal(c.filterKeywords, "Rennrad, Kinderfahrrad, Trekkingrad"); assert.equal(c.filterV655, true);
   });

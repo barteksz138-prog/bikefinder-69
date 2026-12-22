@@ -156,7 +156,7 @@ await test("Katalog e-MTB: Cube Stereo Hybrid dostaje wpis e-MTB marki i zasady 
     const pe = promptOf(genReqs(app.st).find(b => promptOf(b).includes(E.title)));
     const pf = promptOf(genReqs(app.st).find(b => promptOf(b).includes(F.title)));
     assert.ok(pe.includes("BAZA CEN — e-MTB Cube") && pe.includes("e-MTB: ZASADY I KATEGORIE"), "e-MTB z katalogiem");
-    assert.ok(pe.includes("Cube Stereo Hybrid 140 HPC — e-MTB"));
+    assert.ok(pe.includes("## Cube Stereo Hybrid 120 / 140 / 160 — e-MTB") && pe.includes("- 2020–2022, bateria 625 Wh |")); // v6.57: jeden wiersz na baterię, z półkami
     assert.ok(!pf.includes("BAZA CEN — e-MTB Cube"), "zwykły full bez katalogu e-MTB");
   } finally { await close(app); }
 });

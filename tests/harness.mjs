@@ -95,8 +95,8 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
     return route.fulfill({ status: 404, body: "" });
   });
   const fullCfg = { claudeKey: "sk-ant-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
-    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, fastLane: false, giantV649: true, solV645: true, filterV655: true, verV655: true,
-    nightCheckHour: (new Date().getHours() + 12) % 24, ...cfg }; // v6.55: noc zawsze „za 12 h” — testy uruchomione między 2:00 a 7:00 trafiały w prawdziwe nocne sprawdzanie i dawały fałszywe błędy // v6.49: giantV649 — bez jednorazowego zaznaczenia Giant // v6.48: fastLane — stare testy na dawnym cyklu // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev na Sol
+    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, fastLane: false, giantV649: true, solV645: true, filterV655: true, verV655: true, verV657: true,
+    nightCheckHour: (new Date().getHours() + 12) % 24, ...cfg }; // v6.55: noc zawsze „za 12 h” — testy uruchomione między 2:00 a 7:00 trafiały w prawdziwe nocne sprawdzanie i dawały fałszywe błędy // v6.49: giantV649 — bez jednorazowego zaznaczenia Giant // v6.48: fastLane — stare testy na dawnym cyklu // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev na Sol // v6.57: verV657 — bez jednorazowego przestawienia weryfikacji przez klucz Anthropic na Haiku
   if (!keepContext) {
     await page.addInitScript(({ c, extra }) => {
       if (!sessionStorage.getItem("__init")) {

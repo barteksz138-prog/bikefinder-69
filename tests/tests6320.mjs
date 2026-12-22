@@ -50,7 +50,7 @@ await test("Każdy dostawca swoim modelem: ApiDuck 402 → analiza Haiku (CheapD
   // v6.50: po 402 (brak salda) pośrednik pomijany 60 min — weryfikacja już go nie pyta
     assert.deepEqual(v.map(hop), ["anthropic:claude-haiku-5-5"]);
     await app.waitLog(/ApiDuck nie odpowiedział \(ApiDuck HTTP 402.*ponawiam claude-haiku-5-5 przez CheapDev/);
-    await app.waitLog(/💲 claude-haiku-5-5 \[weryfikacja\]/);
+    await app.waitLog(/💲 claude-haiku-5-5 \(extra high\) \[weryfikacja\]/); // v6.57
   });
 });
 
