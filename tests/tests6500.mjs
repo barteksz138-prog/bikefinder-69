@@ -90,12 +90,12 @@ await test("Duplikat: ten sam sprzedawca, cena i opis, skrócony tytuł („Grav
 
 const ehtCfg = { ...CFG, excludeElektryk: false, selectedBikes: ["specialized_levo"], profitTiers: [45, 45, 45, 45] };
 const EH = { id: "5000000021", title: "Specialized Turbo Levo HT", price: 500 };
-const ehtRun = async (sale, check) => {
+const ehtRun = async (sale, check, price = EH.price) => {
   let phase = 1;
   const app = await openApp({ cfg: ehtCfg, world: {
-    search: () => phase === 1 ? [A] : [A, EH], detail: () => ({ desc: GOOD }),
+    search: () => phase === 1 ? [A] : [A, { ...EH, price }], detail: () => ({ desc: GOOD }),
     groq: () => groqResp("elektryk_gorski"),
-    ai: (b) => b.action ? {} : geminiResp(analysisJson({ typ_roweru: "elektryk_gorski", hardtail: true, decyzja: "tak", cena_zakupu_eur: 500, szacowana_sprzedaz_eur: sale, przewidywany_zysk: sale - 570,
+    ai: (b) => b.action ? {} : geminiResp(analysisJson({ typ_roweru: "elektryk_gorski", hardtail: true, decyzja: "tak", cena_zakupu_eur: price, szacowana_sprzedaz_eur: sale, przewidywany_zysk: sale - price - 70,
       fakty: { rocznik: 2018, rocznik_zrodlo: "oszacowany", e_bike: true, sprzedawca: "prywatny", stan: "uzywany", cena_nowego_eur: null, kompletny_rower: true } })) } });
   try {
     await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
@@ -104,7 +104,7 @@ const ehtRun = async (sale, check) => {
   } finally { await app.close(); }
 };
 await test("e-MTB hardtail: zysk poniżej 2× progu → „nie”, bez „na granicy” i bez okazji", async () => {
-  await ehtRun(800, async (app) => { // zysk 230 € = 46% — nad progiem, ale poniżej 2× progu
+  await ehtRun(580, async (app) => { // zysk 210 € = 70% — nad progiem 45%, ale poniżej 2× progu
     await app.waitUntil(async () => JSON.parse(await app.ls("ddf_results") || "[]").some(x => x.listing?.listingId === EH.id), 30000, "wynik analizy");
     const r = JSON.parse(await app.ls("ddf_results")).find(x => x.listing.listingId === EH.id);
     assert.equal(r.analysis.decyzja, "nie");
@@ -112,12 +112,12 @@ await test("e-MTB hardtail: zysk poniżej 2× progu → „nie”, bez „na gra
     assert.equal(r.analysis.bez_wartosci_powod, "e-MTB hardtail");
     await new Promise(res => setTimeout(res, 1500));
     assert.ok(!app.st.discord.some(m => JSON.stringify(m).includes("Levo HT")), "brak powiadomień o hardtailu");
-  });
+  }, 300);
 });
 await test("e-MTB hardtail: mega okazja (zysk ≥ 2× próg) → okazja", async () => {
-  await ehtRun(1200, async (app) => { // zysk 630 € = 126% ≥ 90%
+  await ehtRun(1200, async (app) => { // v6.59: rocznik 2018 → wycena ucięta do 600 €; zysk 330 € = 165% ≥ 90%
     await app.waitUntil(() => app.st.discord.some(m => JSON.stringify(m).includes("Levo HT")), 30000, "okazja");
-  });
+  }, 200);
 });
 
 await test("Stary dirt (oszacowany 2008–2012) odrzucony bez „na granicy”; dirt 2013–2018 — normalnie", async () => {

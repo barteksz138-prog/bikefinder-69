@@ -163,12 +163,12 @@ await test("Lista Luki: nowe ceny marek i modeli bez wpisu", () => {
   assert.ok(!t("commencal").includes("Supreme DH Essential (V5)"), "Supreme 2022 to jeszcze V4");
 });
 
-await test("e-MTB: jedna cena na rower — ceny tylko w katalogu, reszta katalogu −7,5%, e-hardtaile bez zmian", () => {
+await test("e-MTB: jedna cena na rower — ceny tylko w katalogu, reszta katalogu −7,5%, e-hardtaile ucięte do pasma (v6.59)", () => {
   const t = (id) => KB.chunks[id].text;
   for (const id of ["canyon", "trek", "specialized", "cube", "giant", "focus", "commencal", "santa_cruz", "yt"])
     assert.ok(!t(id).split("\n").some(l => /sprzedaż PL/.test(l) && /\bWh\b|Bosch|Shimano E|EP8|SyncDrive|Brose/.test(l)), `wpis marki bez cen e-MTB: ${id}`);
   for (const [id, x] of [["emtb_focus", "2021 6.8 Nine / Bosch | AL; Bosch CX gen.4 (BES2), 75/85 Nm; 625 Wh; Fox 34 Rhythm; damper Fox DPS; XT / SLX 12 | sprzedaż PL ~7 200 zł (widełki 6 300–8 100 zł) ≈1660 € (≈1450–1860 €)"],
-    ["emtb_trek", "- 2018 5 | AL; Bosch CX gen.2, 75 Nm; 500 Wh; RS Judy Silver Air; Deore 10 | sprzedaż PL ~3 900 zł"], ["emtb_cube", "- 2018 Pro 500 | AL; Bosch CX gen.2, 75 Nm; 500 Wh; Suntour XCM34, sprężyna; Deore 10 | sprzedaż PL ~3 300 zł"],
+    ["emtb_trek", "- 2018–2019 (np. Powerfly 5) | AL; Bosch CX gen.2, 75 Nm; 500 Wh; RS Judy Silver Air; Deore 10 | sprzedaż PL ~2 600 zł"], ["emtb_cube", "- 2020 | AL; Bosch CX gen.4 (BES2), 75/85 Nm; 500 Wh; Suntour XCM34, sprężyna; Deore | sprzedaż PL ~4 200 zł"],
     ["emtb_specialized", "Levo HT (hardtail"], ["emtb_specialized", "Kenevo SL, 2022–2023"], ["emtb_focus", "Thron² 6.7 / 6.8 / 6.9 (2020–2024)"], ["emtb_giant", "Stance E+ | SyncDrive Sport"], ["emtb_cube", "Stereo Hybrid ONE44 / ONE77 (2025+"]]) assert.ok(t(id).includes(x), `${id}: ${x}`);
   assert.ok(!/Rail — e-MTB[\s\S]*profil: 5: 625 Wh/.test(t("emtb_trek")), "dawne wiersze Raila usunięte");
   assert.ok(t("ghost").includes("E-Riot Essential") && t("rocky_mountain").includes("Powerplay Alloy"), "marki bez katalogu e-MTB zachowują swoje ceny");
