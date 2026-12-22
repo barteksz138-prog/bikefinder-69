@@ -1,6 +1,7 @@
 // v6.39: serwer lokalny (server.mjs) — strona, handlery api/*.js w stylu Vercela, przeniesienie pamięci, samoaktualizacja (tar).
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -66,6 +67,41 @@ r = await fetch(`${BASE}/api/uwagi`);
 assert.equal(r.status, 200); assert.deepEqual((await r.json()).entries, []);
 r = await fetch(`${BASE}/api/uwagi`, { method: "POST", body: JSON.stringify({ id: "brak" }) });
 assert.equal(r.status, 404);
+
+// v6.55: codzienna kopia pamięci skanera — tylko z tego komputera, bez kluczy, webhooków i tokenu bota, 7 ostatnich dni
+r = await fetch(`${BASE}/api/backup`);
+assert.deepEqual(await r.json(), { ok: true, files: [] });
+r = await fetch(`${BASE}/api/backup`, { method: "POST", headers: { Origin: "https://evil.example" }, body: JSON.stringify({ ddf_cfg: "{}" }) });
+assert.equal(r.status, 403, "kopia: obca strona");
+const viaHost = (host) => new Promise((resolve, reject) => http.get({ host: "127.0.0.1", port: PORT, path: "/api/backup", headers: { Host: host } }, (x) => { x.resume(); resolve(x.statusCode); }).on("error", reject));
+assert.equal(await viaHost("evil.example:8069"), 403, "kopia: podstawiona domena"); assert.equal(await viaHost("localhost:8069"), 200);
+r = await fetch(`${BASE}/api/backup`, { method: "POST", body: JSON.stringify({ ddf_seen: "[]" }) });
+assert.equal(r.status, 400, "kopia bez ddf_cfg");
+r = await fetch(`${BASE}/api/backup`, { method: "POST", body: "{zły" });
+assert.equal(r.status, 400);
+const FULL = { claudeKey: "sk-TAJNE", freemodelKey: "f-TAJNE", apiduckKey: "a-TAJNE", cheapdevKey: "c-TAJNE", groqClassifierKey: "g-TAJNE", discordWebhook: "https://discord.com/api/webhooks/TAJNE", uncertainWebhook: "u-TAJNE", statusWebhook: "s-TAJNE",
+  nearWebhook: "n-TAJNE", roadWebhook: "r-TAJNE", discordBot: { on: true, token: "t-TAJNE", guild: "123" }, maxBuyPrice: 1400 };
+r = await fetch(`${BASE}/api/backup`, { method: "POST", body: JSON.stringify({ ddf_cfg: JSON.stringify(FULL), ddf_seen: JSON.stringify([{ id: "1" }]), obcy: "x", ddf_zly: 5 }) });
+const saved = await r.json();
+assert.equal(saved.ok, true); assert.equal(saved.keys, 2); assert.match(saved.name, /^pamiec-\d{4}-\d{2}-\d{2}\.json$/);
+r = await fetch(`${BASE}/api/backup`);
+assert.deepEqual((await r.json()).files.map(f => f.name), [saved.name]);
+r = await fetch(`${BASE}/api/backup?name=${saved.name}`);
+const copyText = await r.text(), copy = JSON.parse(copyText);
+assert.ok(!copyText.includes("TAJNE"), "kopia bez kluczy"); assert.ok(!("obcy" in copy) && !("ddf_zly" in copy));
+assert.deepEqual(JSON.parse(copy.ddf_cfg), { discordBot: { on: false, token: "", guild: "123" }, maxBuyPrice: 1400, kopiaBezKluczy: true });
+for (const bad of ["../version.json", "..%2f..%2fserver.mjs", "pamiec-2026-01-01.json"]) assert.equal((await fetch(`${BASE}/api/backup?name=${bad}`)).status, 404, bad);
+{ // sprzątanie: 7 najnowszych dni; gdy pamięć nagle zmalała, zostaje też największa starsza
+  const { createBackups, SECRET_CFG_KEYS } = await import(path.join(ROOT, "lib/backup.mjs"));
+  const dir = path.join(TMP, "kopie-test"); let t = Date.parse("2026-12-01T03:00:00");
+  const b = createBackups({ dataDir: dir, now: () => t });
+  for (let i = 0; i < 9; i++, t += 864e5) assert.equal(b.save({ ddf_cfg: "{}", ddf_seen: "x".repeat(i === 1 ? 5000 : 4000) }).ok, true);
+  assert.deepEqual(b.list().map(f => f.day), ["2026-12-09", "2026-12-08", "2026-12-07", "2026-12-06", "2026-12-05", "2026-12-04", "2026-12-03"]);
+  for (let i = 0; i < 9; i++, t += 864e5) b.save({ ddf_cfg: "{}", ddf_seen: "[]" }); // przeglądarka wyczyszczona 10.12 — pamięć zaczyna od zera
+  assert.deepEqual(b.list().map(f => f.day).slice(-1), ["2026-12-09"], "ostatnia duża kopia zostaje"); assert.equal(b.list().length, 8);
+  const page = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8").match(/const SECRET_CFG_KEYS = (\[[^\]]*\]);/)[1];
+  assert.deepEqual(JSON.parse(page), SECRET_CFG_KEYS, "ta sama lista kluczy w karcie i na serwerze");
+}
 
 // 3. Przeniesienie pamięci
 r = await fetch(`${BASE}/api/migrate`, { method: "OPTIONS", headers: { Origin: VERCEL, "Access-Control-Request-Method": "POST", "Access-Control-Request-Private-Network": "true" } });

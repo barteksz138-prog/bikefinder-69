@@ -9,7 +9,7 @@ Od 15.12.2026 skaner działa na laptopie właściciela zamiast na Vercelu (Verce
 - `start.bat` — pętla: po padnięciu (albo restarcie po aktualizacji) uruchamia serwer ponownie po 3 s. Kod wyjścia 2 = port zajęty (serwer już działa) → koniec.
 - `start-ukryty.vbs` — uruchamia `start.bat` bez okna; skrót do niego jest w Autostarcie Windowsa.
 - `zatrzymaj.bat` — zatrzymuje serwer.
-- Log: `logs/server.log` (także pod `http://localhost:8069/api/log?lines=200` — do podglądu z karty skanera). Dane serwera: `data/` (wersja, przeniesiona pamięć).
+- Log: `logs/server.log` (także pod `http://localhost:8069/api/log?lines=200` — do podglądu z karty skanera). Dane serwera: `data/` (wersja, przeniesiona pamięć, `kopie/` — codzienna kopia pamięci skanera).
 
 ## Instalacja (jednorazowo)
 1. Zainstaluj **Node.js LTS** z https://nodejs.org (domyślne opcje).
@@ -22,6 +22,11 @@ Od 15.12.2026 skaner działa na laptopie właściciela zamiast na Vercelu (Verce
 Pamięć skanera jest w przeglądarce i przypisana do adresu — `localhost:8069` startuje pusty. Dwie drogi:
 - **Automatycznie (Claude):** w starej karcie `bikefinder-69.vercel.app` (strona „paused”, ale ten sam adres → te same dane) skrypt wysyła wszystkie klucze `ddf_*` do `http://localhost:8069/api/migrate`. Chrome może zapytać o dostęp do sieci lokalnej — trzeba zezwolić. Przy pierwszym otwarciu `localhost:8069` skrypt w `<head>` wczytuje je **przed startem aplikacji** (tylko gdy nie ma jeszcze `ddf_cfg`), po czym serwer odkłada plik (`data/migrate-wczytane-*.json`). W logu: „📥 Przeniesiono pamięć skanera…”.
 - **Ręcznie:** Ustawienia → Zaawansowane → **Kopia pamięci skanera**: „📤 Zapisz kopię do pliku” / „📂 Wybierz plik kopii” + „📥 Wczytaj” (zastępuje obecną pamięć; skaner musi być zatrzymany).
+
+## Codzienna kopia pamięci (od v6.55)
+Karta skanera raz dziennie zapisuje swoją pamięć na laptopie: `C:\bikefinder\data\kopie\pamiec-RRRR-MM-DD.json` (7 ostatnich dni). Dane ostatniej kopii widać w Ustawieniach → Zaawansowane → „Kopia pamięci skanera”.
+- **Kopia nie zawiera kluczy API, webhooków ani tokenu bota.** Po wyczyszczeniu danych Chrome trzeba je wpisać ponownie. Pełną kopię, z kluczami, robi przycisk „📤 Zapisz kopię do pliku” — trzymaj ją w bezpiecznym miejscu.
+- **Przywracanie:** zatrzymaj skaner → Ustawienia → Zaawansowane → „💾 Wczytaj kopię z laptopa” → „📥 Wczytaj”. Klucze, które są teraz w przeglądarce, zostają.
 
 ## Uwaga: Kleinanzeigen widzi domowy adres IP
 Wcześniej zapytania szły z serwerów Vercela. Po przeniesieniu sprawdzić pierwsze cykle (403 / captcha / dużo pustych wyników). W razie blokad — odstępy między zapytaniami.
