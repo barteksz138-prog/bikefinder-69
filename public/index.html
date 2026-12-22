@@ -101,32 +101,34 @@ const { useState, useEffect, useLayoutEffect, useRef, useCallback } = React;
 // tej listy nie zostanie znaleziony. Możesz dowolnie włączać/wyłączać pojedyncze modele checkboxem
 // w Ustawieniach — bez zmian w kodzie. Dopisuj tu modele, które Gemini rozpoznaje z własnej wiedzy
 // rynkowej (patrz "powod_decyzji" w logach), żeby lista rosła wraz z tym co faktycznie się trafia.
+// v6.55 (decyzja właściciela 22.12.2026): sieve — odmiany pisowni dla sita szybkiego toru (wyszukiwanie Kleinanzeigen radzi sobie z częścią
+// samo). Każda odmiana to lista słów, które muszą być w tytule albo opisie karty; słowo ze spacją („all mtn”) = wyrazy obok siebie.
 const BIKE_MODELS = [
   { id: "canyon_torque",     label: "Canyon Torque",       query: "Canyon Torque" },
   { id: "canyon_spectral",   label: "Canyon Spectral",     query: "Canyon Spectral" },
   { id: "canyon_strive",     label: "Canyon Strive",       query: "Canyon Strive" },
   { id: "canyon_neuron",     label: "Canyon Neuron",       query: "Canyon Neuron" },
-  { id: "canyon_stitched",   label: "Canyon Stitched",     query: "Canyon Stitched" },
+  { id: "canyon_stitched",   label: "Canyon Stitched",     query: "Canyon Stitched", sieve: [["canyon", "stitched"], ["canyon", "stiched"], ["canyon", "stichted"], ["canyon", "stitch"]] },
   { id: "trek_remedy",       label: "Trek Remedy",         query: "Trek Remedy" },
   { id: "trek_slash",        label: "Trek Slash",          query: "Trek Slash" },
-  { id: "trek_fuel_ex",      label: "Trek Fuel EX",        query: "Trek Fuel EX" },
+  { id: "trek_fuel_ex",      label: "Trek Fuel EX",        query: "Trek Fuel EX", sieve: [["trek", "fuel", "ex"], ["trek", "fuelex"]] },
   { id: "trek_session",      label: "Trek Session",        query: "Trek Session" },
   { id: "trek_ticket",       label: "Trek Ticket",         query: "Trek Ticket" },
   // v6.23: e-MTB z katalogu bazy (emtb_<marka>), których nie łapało żadne wyszukiwanie — liczby wyników sprawdzone na żywo
   // 21.11.2026 (200–1400 €, typ ebike + mountainbike): Rail 5 (głównie części), Powerfly 45, Levo 79, Kenevo 6 (głównie części),
   // Jam2 9, Haibike AllMtn 26, FullSeven 34, Nduro 11, Merida eOne 8, Moterra 2. „(e-MTB)” w etykiecie → do analizy dochodzi katalog e-MTB.
   { id: "trek_rail",         label: "Trek Rail (e-MTB)",     query: "Trek Rail" },
-  { id: "trek_powerfly",     label: "Trek Powerfly (e-MTB)", query: "Trek Powerfly" },
-  { id: "specialized_stumpjumper", label: "Specialized Stumpjumper", query: "Specialized Stumpjumper" },
+  { id: "trek_powerfly",     label: "Trek Powerfly (e-MTB)", query: "Trek Powerfly", sieve: [["trek", "powerfly"], ["trek", "power fly"]] },
+  { id: "specialized_stumpjumper", label: "Specialized Stumpjumper", query: "Specialized Stumpjumper", sieve: [["specialized", "stumpjumper"], ["specialized", "stump jumper"]] },
   { id: "specialized_enduro",      label: "Specialized Enduro",      query: "Specialized Enduro" },
   { id: "specialized_camber",      label: "Specialized Camber",      query: "Specialized Camber" },
   { id: "specialized_demo",        label: "Specialized Demo",        query: "Specialized Demo" },
-  { id: "specialized_p3",          label: "Specialized P.3",         query: "Specialized P.3" },
-  { id: "specialized_levo",        label: "Specialized Turbo Levo (e-MTB)", query: "Specialized Levo" },   // także Levo SL i Levo HT
+  { id: "specialized_p3",          label: "Specialized P.3",         query: "Specialized P.3", sieve: [["specialized", "p.3"], ["specialized", "p3"], ["specialized", "p 3"]] },
+  { id: "specialized_levo",        label: "Specialized Turbo Levo (e-MTB)", query: "Specialized Levo", sieve: [["specialized", "levo"], ["turbo levo"]] },   // także Levo SL i Levo HT
   { id: "specialized_kenevo",      label: "Specialized Kenevo (e-MTB)",     query: "Specialized Kenevo" },
   { id: "cube_stereo",       label: "Cube Stereo",         query: "Cube Stereo" },
   { id: "cube_ams",          label: "Cube AMS",            query: "Cube AMS" },
-  { id: "santa_cruz",  label: "Santa Cruz (cała marka)",  query: "Santa Cruz" },
+  { id: "santa_cruz",  label: "Santa Cruz (cała marka)",  query: "Santa Cruz", sieve: [["santa", "cruz"], ["santacruz"]] },
   { id: "yt",          label: "YT (cała marka)",          query: "YT" },
   { id: "commencal",   label: "Commencal (cała marka)",   query: "Commencal" },
   { id: "radon_swoop",  label: "Radon Swoop",  query: "Radon Swoop" },
@@ -136,7 +138,7 @@ const BIKE_MODELS = [
   { id: "focus_jam",    label: "Focus Jam",    query: "Focus Jam" },
   { id: "focus_sam",    label: "Focus Sam",    query: "Focus Sam" },
   { id: "focus_thron",  label: "Focus Thron",  query: "Focus Thron" },
-  { id: "focus_jam2",   label: "Focus Jam² (e-MTB, pisownia „Jam2”)", query: "Focus Jam2" }, // „Focus Jam” nie łapie „Jam2” pisanego razem
+  { id: "focus_jam2",   label: "Focus Jam² (e-MTB, pisownia „Jam2”)", query: "Focus Jam2", sieve: [["focus", "jam2"], ["focus", "jam²"], ["focus", "jam 2"]] }, // „Focus Jam” nie łapie „Jam2” pisanego razem
   // v6.49 (decyzja właściciela 19.12.2026): modele z listy kategorii, których nie łapało żadne wyszukiwanie — liczby sprawdzone
   // na żywo 19.12.2026 (200–1400 €, typ ebike + mountainbike): Status 14, TWO15 11, Wild Edge 5, Trailray 9. Haibike Heet SL
   // pominięty (6 ofert, wszystkie ramy 26"/27,5" sprzed 2017 — i tak odpadają na roczniku).
@@ -144,17 +146,17 @@ const BIKE_MODELS = [
   { id: "specialized_status", label: "Specialized Status",   query: "Specialized Status" },
   { id: "cube_two15",   label: "Cube TWO15",   query: "Cube TWO15", sieve: [["cube", "two15"], ["cube", "two", "15"]] },
   { id: "bulls_wild_edge", label: "Bulls Wild Edge", query: "Bulls Wild Edge", sieve: [["bulls", "wild", "edge"], ["bulls", "wildedge"]] },
-  { id: "raymon_trailray", label: "Raymon TrailRay (e-MTB)", query: "Raymon TrailRay" },
+  { id: "raymon_trailray", label: "Raymon TrailRay (e-MTB)", query: "Raymon TrailRay", sieve: [["raymon", "trailray"], ["raymon", "trail ray"]] },
   { id: "gt_force",     label: "GT Force",     query: "GT Force" },
   { id: "gt_fury",      label: "GT Fury",      query: "GT Fury" },
-  { id: "rose_bruce",   label: "Rose The Bruce", query: "Rose The Bruce" },
+  { id: "rose_bruce",   label: "Rose The Bruce", query: "Rose The Bruce", sieve: [["rose", "bruce"], ["the bruce"]] },
   { id: "dartmoor",     label: "Dartmoor (cała marka)", query: "Dartmoor" },
   // ── Nowe marki (całe, bez rozbicia na modele) ──
   { id: "propain",        label: "Propain (cała marka)",        query: "Propain" },
   { id: "norco",          label: "Norco (cała marka)",          query: "Norco" },
-  { id: "ns_bikes",       label: "NS Bikes (cała marka)",       query: "NS Bikes" },
-  { id: "nukeproof",      label: "Nukeproof (cała marka)",      query: "Nukeproof" },
-  { id: "rocky_mountain", label: "Rocky Mountain (cała marka)", query: "Rocky Mountain" },
+  { id: "ns_bikes",       label: "NS Bikes (cała marka)",       query: "NS Bikes", sieve: [["ns", "bikes"], ["nsbikes"], ["ns", "zircus"], ["ns", "decade"], ["ns", "movement"], ["ns", "metropolis"], ["ns", "capital"], ["ns", "snabb"], ["ns", "define"], ["ns", "eccentric"]] },
+  { id: "nukeproof",      label: "Nukeproof (cała marka)",      query: "Nukeproof", sieve: [["nukeproof"], ["nuke proof"]] },
+  { id: "rocky_mountain", label: "Rocky Mountain (cała marka)", query: "Rocky Mountain", sieve: [["rocky", "mountain"], ["rockymountain"]] },
   { id: "marin",          label: "Marin (cała marka)",          query: "Marin" },
   { id: "transition",     label: "Transition (cała marka)",     query: "Transition" },
   { id: "evil",           label: "Evil (cała marka)",           query: "Evil" },
@@ -165,10 +167,10 @@ const BIKE_MODELS = [
   // głównie trekkingi i miejskie. Pominięte po sprawdzeniu 21.11.2026: Scott (Genius eRide / Patron: 0 wyników do 1400 €,
   // „Scott eRide” = trekkingi i miejskie), Orbea Wild / Rise (same części), Cube Reaction Hybrid (361 ofert, cena PL ≈ cena DE),
   // Focus Sam2 (tylko akumulator).
-  { id: "haibike_allmtn",     label: "Haibike AllMtn (e-MTB)",                  query: "Haibike AllMtn" },
-  { id: "haibike_fullseven",  label: "Haibike FullSeven (e-MTB)",               query: "Haibike FullSeven" },
+  { id: "haibike_allmtn",     label: "Haibike AllMtn (e-MTB)",                  query: "Haibike AllMtn", sieve: [["haibike", "allmtn"], ["haibike", "all mtn"]] },
+  { id: "haibike_fullseven",  label: "Haibike FullSeven (e-MTB)",               query: "Haibike FullSeven", sieve: [["haibike", "fullseven"], ["haibike", "full seven"]] },
   { id: "haibike_nduro",      label: "Haibike Nduro (e-MTB)",                   query: "Haibike Nduro" },
-  { id: "merida_eone",        label: "Merida eOne (e-MTB: eOne-Sixty / Forty)", query: "Merida eOne" },
+  { id: "merida_eone",        label: "Merida eOne (e-MTB: eOne-Sixty / Forty)", query: "Merida eOne", sieve: [["merida", "eone"], ["merida", "e one"], ["merida", "eonesixty"], ["merida", "eoneforty"]] },
   { id: "cannondale_moterra", label: "Cannondale Moterra (e-MTB)",              query: "Cannondale Moterra" },
   // v6.50 (decyzja właściciela 19.12.2026): zamiast całej marki Giant (27 ofert naraz, prawie same trekkingi, miejskie e-bike
   // i hardtaile) — modele fulli; liczby sprawdzone na żywo 19.12 (200–1400 €, ebike + mountainbike): każdy ok. 25 (pełna strona).
@@ -229,7 +231,7 @@ const KB = {
   },
   "cube": {
    "name": "Cube",
-   "text": "BAZA CEN — Cube — 11.2026 (pasma cen sprzedaży w PL)\nUWAGA (decyzja właściciela 14.11.2026): Cube sprzed 2020 — ODRZUCANE (rocznik podany albo oszacowany < 2020 → \"nie\"). Starsze wpisy poniżej służą tylko do rozpoznania rocznika. Kolory i osprzęt seryjny pomagają ustalić rok — np. Stereo 160 HPA 2016 (pierwszy rok tej ramy): TM bermudablue´n´flashorange (Pike RC, Float DPS), Race black´n´flashred´n´blue (Fox 34, Float DPS), SL iridium´n´green; 2017: TM raw´n´flashorange (Float X), Race black´n´red, SL iridium´n´green. Granicę 2019 / 2020 pomaga ustalić seryjny napęd: Shimano XT / SLX 11s (M8000 / M7000) = najpóźniej 2019; Shimano XT / SLX 12s (M8100 / M7100) = 2020+ (XTR 12s już w 2019 w najdroższych wersjach); SRAM Eagle 12s był już w 2019 — nie rozstrzyga.\n## Cube Stereo — trail/enduro, alu (HPA) lub karbon (HPC)\n- Stereo 120 (29\") | 120 mm, RockShox Recon / Fox 34, starsze 2x10–11, nowsze SX/NX/GX 1x12 | sprzedaż PL 3200–4100 zł (≈740–940 €)\n- Stereo 160 HPA / HPC (27,5\", ok. 2016–2019) | 160 mm, Yari / Fox 36, Monarch / RT3 | sprzedaż PL 3400–4300 zł (≈780–990 €) [niska pewność]\n- Stereo 150 C:62 / Stereo 170 (29\", 2019–2022) | 150–170 mm, Lyrik / ZEB / Fox 36, Float X2 lub Super Deluxe | sprzedaż PL 4100–5600 zł (≈940–1290 €); górna granica tylko z Fox Factory / Float X2\n- Stereo 140 HPA (27,5\", ok. 2016–2019) | alu, 140–150 mm, Manitou Minute albo Fox 34, często 2x11 | sprzedaż PL 2900–3500 zł (≈670–800 €) [niska pewność]\n- Stereo 140 HPC (27,5\", ok. 2017–2021) | karbonowy przód, Fox 34 / Pike, XT / SLX 1x11–1x12 | sprzedaż PL 4500–5100 zł (≈1030–1170 €) [niska pewność]\n- Stereo 140 HPC 29\" (2022+) | karbon, Race / SLX / TM | sprzedaż PL 5000–5500 zł (≈1150–1260 €) — Race górą, SLX / TM bliżej dolnej granicy (uwagi z Discorda 17.12.2026: Stereo 140 HPC Race 2024 realnie 5000–5500 zł)\n- Stereo ONE22 / ONE44 (2023+) — za mało danych → kategoria „trail, karbon, marki popularne” minus ok. 10% (Cube)\n- płynność: średnio do wolno (rynek przesycony Cube'ami z importu) | dane: oferty OLX 10–11.2026, n=5 / 5 / 10 / 4 / 5\n## Cube Stereo Hybrid — e-MTB, Bosch Performance CX\n- 120 / 140, bateria 500 Wh (2018–2021) | Bosch CX gen. 2 lub gen. 4 | sprzedaż PL 3600–4700 zł (≈830–1080 €)\n- 120 / 140 / 160, bateria 625 Wh (2020–2022) | Bosch CX gen. 4 | sprzedaż PL 6100–7700 zł (≈1400–1770 €)\n- 120 / 140 / 160, bateria 750 Wh, często Smart System (2022–2024), wersje standardowe | sprzedaż PL 8100–9500 zł (≈1860–2180 €); TM / Actionteam / Fox Factory: oddzielna wycena, brak wystarczających potwierdzonych sprzedaży\n- Stereo Hybrid ONE44 / ONE77 (2025+, Bosch CX gen. 5, 800 Wh) | sprzedaż PL od 9000 zł wzwyż (≈2070 € i więcej) — rzadko w budżecie; poniżej 1400 € podejrzane\n- w górę: TM / SLX / Actionteam (Fox Factory), mały przebieg | w dół: przebieg powyżej 5000 km, brak ładowarki\n- płynność: wolno — stare e-bike'i schodzą poniżej cen z ogłoszeń | dane: n=4 / 12 / 15, 10.2026\n## Cube AMS — XC full\n- starsze generacje (AMS 100 / 120 / 150, napęd 2x lub 3x) | sprzedaż PL 2000–2900 zł (≈460–670 €)\n- AMS 100 C:68 (2020+) i AMS ZERO99 — za mało używanych\n- płynność: wolno | dane: n=5, 10.2026\n\nROCZNIKI — bike checki seryjnych wersji (rocznik | widelec / amortyzator / napęd / hamulce | koła | cena nowego w walucie źródła):\n## Cube Stereo\n- Stereo 140 HPA Race 2017 (alu) | Fox 34 Float 150 / Float DPS EVOL 140 / Shimano XT M8000 11s / XT | 27,5\"\n- Stereo 140 HPC Race 2019 (karbonowy przód) | Fox 34 Rhythm 150 / DPS EVOL 140 / XT M8000 11s / XT | 27,5\"\n- Stereo 140 HPC Race 2020–2022 | Fox 34 Rhythm 150 / DPS 140 / XT M8100 12s / Shimano MT520 4-tłok | 27,5\"\n- Stereo 150 C:62 Race 29 2019 | Fox 36 Float 160 / DPX2 EVOL 150 / XT M8000 11s / XT | 29\"\n- Stereo 150 C:62 Race 29 2020–2021 | Lyrik Select 160 / Super Deluxe Select+ 150 / GX Eagle 12s / Magura MT Thirty | 29\" | nowy €2923–3049\n- Stereo 160 HPA Race 2017 | Yari RC 160 / Monarch RT / SRAM GX 1x11 / Guide R | 27,5\"\n- Stereo 160 Race 2018 (alu) | Fox 34 Float 160 / DPS EVOL 160 / Shimano Deore 10s / Magura MT5 | 27,5\"\n## Cube Stereo Hybrid 140 (e-MTB)\n- 2019 Stereo Hybrid 140 Race 500 (alu) | Bosch CX 75 Nm, 500 Wh / Fox 34 Rhythm 140 / DPS EVOL / NX Eagle 12s | 27,5\"\n- 2021 Stereo Hybrid 140 HPC Race 625 | Bosch CX gen. 4 85 Nm, 625 Wh / RockShox 35 Silver 140 / Deluxe Select / NX Eagle | 27,5\" lub 29\" | nowy €4049\n- 2022–2023 Stereo Hybrid 140 HPC Race 625 | Bosch CX 85 Nm, 625 Wh / RockShox 35 Silver 150 / Deluxe Select+ / XT M8100 12s | 27,5\" lub 29\" | nowy €4599"
+   "text": "BAZA CEN — Cube — 11.2026 (pasma cen sprzedaży w PL)\nUWAGA (decyzja właściciela 14.11.2026): Cube BEZ SILNIKA sprzed 2020 — ODRZUCANE (rocznik podany albo oszacowany < 2020 → \"nie\"); Cube z silnikiem (Stereo Hybrid): zwykły limit 2017 (decyzja 22.12.2026). Starsze wpisy poniżej służą tylko do rozpoznania rocznika. Kolory i osprzęt seryjny pomagają ustalić rok — np. Stereo 160 HPA 2016 (pierwszy rok tej ramy): TM bermudablue´n´flashorange (Pike RC, Float DPS), Race black´n´flashred´n´blue (Fox 34, Float DPS), SL iridium´n´green; 2017: TM raw´n´flashorange (Float X), Race black´n´red, SL iridium´n´green. Granicę 2019 / 2020 pomaga ustalić seryjny napęd: Shimano XT / SLX 11s (M8000 / M7000) = najpóźniej 2019; Shimano XT / SLX 12s (M8100 / M7100) = 2020+ (XTR 12s już w 2019 w najdroższych wersjach); SRAM Eagle 12s był już w 2019 — nie rozstrzyga.\n## Cube Stereo — trail/enduro, alu (HPA) lub karbon (HPC)\n- Stereo 120 (29\") | 120 mm, RockShox Recon / Fox 34, starsze 2x10–11, nowsze SX/NX/GX 1x12 | sprzedaż PL 3200–4100 zł (≈740–940 €)\n- Stereo 160 HPA / HPC (27,5\", ok. 2016–2019) | 160 mm, Yari / Fox 36, Monarch / RT3 | sprzedaż PL 3400–4300 zł (≈780–990 €) [niska pewność]\n- Stereo 150 C:62 / Stereo 170 (29\", 2019–2022) | 150–170 mm, Lyrik / ZEB / Fox 36, Float X2 lub Super Deluxe | sprzedaż PL 4100–5600 zł (≈940–1290 €); górna granica tylko z Fox Factory / Float X2\n- Stereo 140 HPA (27,5\", ok. 2016–2019) | alu, 140–150 mm, Manitou Minute albo Fox 34, często 2x11 | sprzedaż PL 2900–3500 zł (≈670–800 €) [niska pewność]\n- Stereo 140 HPC (27,5\", ok. 2017–2021) | karbonowy przód, Fox 34 / Pike, XT / SLX 1x11–1x12 | sprzedaż PL 4500–5100 zł (≈1030–1170 €) [niska pewność]\n- Stereo 140 HPC 29\" (2022+) | karbon, Race / SLX / TM | sprzedaż PL 5000–5500 zł (≈1150–1260 €) — Race górą, SLX / TM bliżej dolnej granicy (uwagi z Discorda 17.12.2026: Stereo 140 HPC Race 2024 realnie 5000–5500 zł)\n- Stereo ONE22 / ONE44 (2023+) — za mało danych → kategoria „trail, karbon, marki popularne” minus ok. 10% (Cube)\n- płynność: średnio do wolno (rynek przesycony Cube'ami z importu) | dane: oferty OLX 10–11.2026, n=5 / 5 / 10 / 4 / 5\n## Cube Stereo Hybrid — e-MTB, Bosch Performance CX\n- 120 / 140, bateria 500 Wh (2018–2021) | Bosch CX gen. 2 lub gen. 4 | sprzedaż PL 3600–4700 zł (≈830–1080 €)\n- 120 / 140 / 160, bateria 625 Wh (2020–2022) | Bosch CX gen. 4 | sprzedaż PL 6100–7700 zł (≈1400–1770 €)\n- 120 / 140 / 160, bateria 750 Wh, często Smart System (2022–2024), wersje standardowe | sprzedaż PL 8100–9500 zł (≈1860–2180 €); TM / Actionteam / Fox Factory: oddzielna wycena, brak wystarczających potwierdzonych sprzedaży\n- Stereo Hybrid ONE44 / ONE77 (2025+, Bosch CX gen. 5, 800 Wh) | sprzedaż PL od 9000 zł wzwyż (≈2070 € i więcej) — rzadko w budżecie; poniżej 1400 € podejrzane\n- w górę: TM / SLX / Actionteam (Fox Factory), mały przebieg | w dół: przebieg powyżej 5000 km, brak ładowarki\n- płynność: wolno — stare e-bike'i schodzą poniżej cen z ogłoszeń | dane: n=4 / 12 / 15, 10.2026\n## Cube AMS — XC full\n- starsze generacje (AMS 100 / 120 / 150, napęd 2x lub 3x) | sprzedaż PL 2000–2900 zł (≈460–670 €)\n- AMS 100 C:68 (2020+) i AMS ZERO99 — za mało używanych\n- płynność: wolno | dane: n=5, 10.2026\n\nROCZNIKI — bike checki seryjnych wersji (rocznik | widelec / amortyzator / napęd / hamulce | koła | cena nowego w walucie źródła):\n## Cube Stereo\n- Stereo 140 HPA Race 2017 (alu) | Fox 34 Float 150 / Float DPS EVOL 140 / Shimano XT M8000 11s / XT | 27,5\"\n- Stereo 140 HPC Race 2019 (karbonowy przód) | Fox 34 Rhythm 150 / DPS EVOL 140 / XT M8000 11s / XT | 27,5\"\n- Stereo 140 HPC Race 2020–2022 | Fox 34 Rhythm 150 / DPS 140 / XT M8100 12s / Shimano MT520 4-tłok | 27,5\"\n- Stereo 150 C:62 Race 29 2019 | Fox 36 Float 160 / DPX2 EVOL 150 / XT M8000 11s / XT | 29\"\n- Stereo 150 C:62 Race 29 2020–2021 | Lyrik Select 160 / Super Deluxe Select+ 150 / GX Eagle 12s / Magura MT Thirty | 29\" | nowy €2923–3049\n- Stereo 160 HPA Race 2017 | Yari RC 160 / Monarch RT / SRAM GX 1x11 / Guide R | 27,5\"\n- Stereo 160 Race 2018 (alu) | Fox 34 Float 160 / DPS EVOL 160 / Shimano Deore 10s / Magura MT5 | 27,5\"\n## Cube Stereo Hybrid 140 (e-MTB)\n- 2019 Stereo Hybrid 140 Race 500 (alu) | Bosch CX 75 Nm, 500 Wh / Fox 34 Rhythm 140 / DPS EVOL / NX Eagle 12s | 27,5\"\n- 2021 Stereo Hybrid 140 HPC Race 625 | Bosch CX gen. 4 85 Nm, 625 Wh / RockShox 35 Silver 140 / Deluxe Select / NX Eagle | 27,5\" lub 29\" | nowy €4049\n- 2022–2023 Stereo Hybrid 140 HPC Race 625 | Bosch CX 85 Nm, 625 Wh / RockShox 35 Silver 150 / Deluxe Select+ / XT M8100 12s | 27,5\" lub 29\" | nowy €4599"
   },
   "radon": {
    "name": "Radon",
@@ -1133,6 +1135,9 @@ const initRelayModels = (cfg) => {
   // v6.45 (decyzja właściciela 17.12.2026): Sonnet przez CheapDev nie widzi zdjęć, gdy jest ich 2+ (test na żywo) —
   // weryfikacja w CheapDev raz przestawiana na GPT-6.2 Sol (widzi zdjęcia); później wybór w tabelce działa normalnie.
   if (!cfg.solV645 && out.cheapdev.ver === "claude-sonnet-5-5") out.cheapdev.ver = "gpt-6.2-sol";
+  // v6.55 (decyzja właściciela 22.12.2026): zapasowa weryfikacja przez klucz Anthropic na Sonnecie, nie na Haiku (21.12: 2 z 5 okazji
+  // weryfikował Haiku). Przestawiane raz; później wybór w tabelce działa normalnie.
+  if (!cfg.verV655 && out.anthropic.ver === "claude-haiku-5-5") out.anthropic.ver = "claude-sonnet-5-5";
   return out;
 };
 const initRelayOrder = (cfg) => {
@@ -1182,6 +1187,10 @@ const RELAY_EMPTY_RE = /upstream_empty|пустой ответ|odpowiedź bez tr
 // u tego samego dostawcy z rosnącą przerwą; pusta odpowiedź sama nie wyłącza dostawcy — dopiero gdy 2 kolejne oferty wyczerpią ponowienia
 const RELAY_EMPTY_RETRY_DELAYS_MS = [3000, 8000, 15000];
 const RELAY_EMPTY_PAUSE_AFTER = 2;
+// v6.55 (przegląd 21.12.2026): przekroczony czas to zwykle wolna odpowiedź JEDNEGO modelu, a nie awaria dostawcy — 19–21.12 DeepSeek
+// 10–11 razy dziennie wyłączał na 10 min cały CheapDev, razem z Solem, i okazje weryfikował Haiku. Teraz przerwa dotyczy tylko pary
+// dostawca + model i dopiero po 2 przekroczeniach z rzędu. Wyjątek: ApiDuck — tam przekroczony czas to wspólna kolejka (v6.28).
+const RELAY_TIMEOUT_PAUSE_AFTER = 2;
 const RELAY_NO_BALANCE_RE = /HTTP 402|insufficient[_ ]balance|allowance exhausted|credit balance is too low|quota exceeded/i;
 const RELAY_NO_BALANCE_PAUSE_MS = 60 * 60 * 1000;
 // v6.50: dirt z oszacowanym rocznikiem (górna granica zakresu) najwyżej tyle → odrzucony; e-MTB hardtail — okazja tylko przy zysku ≥ 2× próg
@@ -1192,10 +1201,13 @@ const EHARDTAIL_PROFIT_FACTOR = 2;
 const EHT_TEXT_RE = /\b(?:brak|bez)\w*\s+(?:widoczn\w+\s+)?tyln\w+\s+amortyzator|\be?[\s-]?hardtail\b|\bsztywn\w+\s+(?:tyln\w+\s+)?(?:tył|trójk)|\bHT\b/i;
 const EHT_TEXT_NEG_RE = /\bnie\s+(?:jest\s+|to\s+)?(?:e[\s-]?)?hardtail|\b(?:z|ma)\s+tylnym\s+amortyzatorem|\bfully\b/i;
 const EHT_TITLE_RE = /\b(?:e[\s-]?)?hardtail\b|\bHT\b/i;
+// v6.55: HT to także marka pedałów („pedały HT”, „HT T1”, „HT X2”) — taki zapis nie może zrobić z fulla hardtaila, więc wypada przed sprawdzeniem
+const HT_PEDALS_RE = /peda[łl]\w*[^.,;·|()]{0,25}?\bHT\b|\bHT\b[\s-]*(?:components\b|peda[łl]|evo\b|leopard\b|nano\b|(?:T[12]|X[123]|M[12]|GT1|R1|D1)\b|(?:AE|AN|AR|ME|PA|PK)[\s-]?\d{2})/gi;
+const withoutHtPedals = (t) => String(t || "").replace(HT_PEDALS_RE, " ");
 const EHT_SALE_CAP_EUR = { old: 600, new: 1030 }; // pasmo e-hardtaili z bazy: do 2019 ≤ 2600 zł, 2020+ ≤ 4500 zł
 // v6.54: e-MTB na najtańszym widelcu (Suntour XCR / XCM / XCT / XCE, RST) — bez „na granicy”
 const EMTB_CHEAP_FORK_RE = /\b(?:sr\s*)?suntour\s*(?:xc[rmte]|zeron)\b|\bxc[rmte]\s*3[02]\b|\brst\b/i;
-// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, apiduckRelayTimeoutMs, freemodelPauseMs } skraca te czasy
+// Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, apiduckRelayTimeoutMs, aiTimeoutMs, freemodelPauseMs, backupDelayMs } skraca te czasy
 const testOverride = (k, v) => { try { const t = typeof window !== "undefined" && window.__DDF_TEST; return t && Number(t[k]) > 0 ? Number(t[k]) : v; } catch { return v; } };
 const SCRAPE_TIMEOUT_MS = 30000;
 const DISCORD_TIMEOUT_MS = 20000;
@@ -1209,7 +1221,9 @@ const tierIndexFor = (price) => { const p = Number(price); if (!Number.isFinite(
 const UNCERTAIN_FAR_BELOW_PP = 10;                // v6.9: „za mało opisu” z kompletem liczb i zyskiem o ponad tyle pp pod progiem → „nie”
 const AI_FAIL_PAUSE_MS = 10 * 60 * 1000;          // v5.14: przerwa w analizach AI po 2 nieudanych pod rząd
 const DUPE_TTL_MS = 3 * 24 * 60 * 60 * 1000;      // v6.1: indeks przeanalizowanych ogłoszeń do wykrywania duplikatów (ten sam rower pod innym numerem)
-const DUPE_MAX = 600;
+// v6.55: było 600 — przy ok. 400–600 ocenach dziennie limit kończył się po ok. 34 h zamiast 3 dni i ten sam rower pod nowym numerem
+// szedł do analizy (i na Discord) drugi raz. 3000 rekordów po ok. 0,7 tys. znaków to najwyżej ok. 2 mln z ok. 5,2 mln znaków pamięci.
+const DUPE_MAX = 3000;
 const RESULTS_MAX = 200;                          // v5.14: tyle ostatnich wyników trzymamy w localStorage (ddf_results)
 const STATUS_NOTIFY_COOLDOWN_MS = 6 * 60 * 60 * 1000; // ten sam problem zgłaszamy na Discord najwyżej co 6 h
 const SCRAPE_BLOCK_PAUSE_MS = 20 * 60 * 1000;     // 2 zablokowane wyszukiwania pod rząd → 20 min przerwy w odpytywaniu Kleinanzeigen
@@ -1228,6 +1242,12 @@ const NIGHT_BATCH = 60;                           // v6.4: nocne sprawdzanie cen
 const NIGHT_DISCOVER_BATCH = 10;                  // v6.15: nocne szukanie „za drogich” — tyle wyszukiwań powyżej limitu zakupu na cykl
 const NIGHT_WINDOW_H = 5;                         // v6.4: okno nocnego sprawdzania (od godziny z Ustawień)
 const NIGHT_SKIP_SEEN_MS = 12 * 60 * 60 * 1000;   // v6.4: widziane w wynikach w ostatnich 12 h — zmianę ceny skaner i tak zauważy
+// v6.55 (przegląd 21.12.2026): kolejka nocna brała co noc te same najtańsze ogłoszenia (z wyceną, od najniższej ceny), a na resztę nie
+// starczało limitu — ok. 2500 „za drogich” nigdy nie zostało sprawdzonych. Teraz o kolejności decyduje, O ILE musi spaść cena, żeby coś zmienić
+// (próg zysku z wyceny albo limit zakupu), i ile czasu minęło od ostatniego sprawdzenia: im mniejsza obniżka wystarczy, tym częściej; reszta
+// czeka coraz dłużej, więc też dostaje swoją kolej. Gdy cena musiałaby spaść o ponad 40%, ogłoszenia nie otwieramy.
+const NIGHT_EVERY = [[0.10, 1], [0.20, 2], [0.30, 3], [0.40, 5]]; // [potrzebny spadek najwyżej, rytm w nocach]
+const nightRhythmOf = (drop) => { const s = NIGHT_EVERY.find(([d]) => drop <= d + 1e-9); return s ? s[1] : null; };
 const SEEN_HARD_REJ = new Set(["stary", "inny", "slowa", "czesc", "ebike", "sklep", "dirt_stary", "dirt_stary_rok"]); // v6.4: odrzucone na stałe — obniżka nic nie zmienia             // v6.3: pusta lista tam, gdzie ostatnio było ≥ 5 ogłoszeń = podejrzana (powtórka na końcu cyklu)              // v6.3: oferta czekająca dłużej w kolejce wyprzedza nowsze (najstarsze najpierw)
 // v6.40: TRYB PRÓBNY „listy kategorii” — co cykl 1 strona najnowszych ogłoszeń z kategorii Mountainbike (i szos: Rennrad + Cross,
 // gdy tor szos włączony) + sito z fraz zaznaczonych wyszukiwań. Niczego nie analizuje i nie zapisuje do pamięci ofert — tylko porównuje
@@ -1257,14 +1277,16 @@ const UNKNOWN_NET_LABEL = "🕸 Spoza wyszukiwań (od 700 €)";
 const UNKNOWN_NET_RE = /(^|[^\p{L}\p{N}])(fully|full[\s-]?suspension|vollgefedert|enduro|downhill|dh|freeride|dirt[\s-]?(jump(er)?|bike)?|dirtjump(er)?|dirtbike|slopestyle|trail(bike)?|all[\s-]?mountain|e-?mtb|e-?mountain[\s-]?bike|e-?fully)(?![\p{L}])/iu;
 // Sito: czy karta (tytuł + krótki opis) pasuje do któregoś wyszukiwania — te same frazy co w linkach (wszystkie słowa jako całe słowa).
 // Wyszukiwania-kategorie (Giant, Dirt, Dirtbike) — fraza z linku (…/giant/k0c217). Cena musi mieścić się w zakresie wyszukiwania.
-const feedNormText = (t) => " " + String(t || "").toLowerCase().replace(/\.(?![\p{L}\p{N}])/gu, " ").replace(/[^\p{L}\p{N}.]+/gu, " ") + " ";
+// v6.55: kropka między literami to przerwa („eONE.SIXTY” → „eone sixty”); „P.3” i „EX9.8” zostają
+const feedNormText = (t) => " " + String(t || "").toLowerCase().replace(/\.(?![\p{L}\p{N}])|(?<=\p{L})\.(?=\p{L})/gu, " ").replace(/[^\p{L}\p{N}.]+/gu, " ") + " ";
 const feedTermsOf = (b) => {
   if (b.query) return b.query.toLowerCase().split(/\s+/).filter(Boolean);
   const m = String(b.categoryUrl || "").match(/\/([^/]+)\/k0c217/);
   return m ? [decodeURIComponent(m[1]).toLowerCase()] : [];
 };
 // v6.48: słowo frazy może mieć doklejony numer wersji („Fuel EX” łapie „Fuel EX8”, „EX9.8”), ale nie inne litery („Torquemada”)
-const feedHasWord = (t, w) => t.includes(" " + w + " ") || new RegExp(" " + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+(?:\\.\\d+)? ").test(t);
+// (v6.55: tylko po literze — „Jam 2” nie może złapać „Jam 29”)
+const feedHasWord = (t, w) => t.includes(" " + w + " ") || /\p{L}$/u.test(w) && new RegExp(" " + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+(?:\\.\\d+)? ").test(t);
 const feedSieve = (listing, searches, priceOf) => {
   const t = feedNormText(`${listing.title || ""} ${listing.desc || ""}`);
   for (const b of searches) {
@@ -1275,6 +1297,26 @@ const feedSieve = (listing, searches, priceOf) => {
     return b;
   }
   return null;
+};
+// v6.55: kopia pamięci na laptopie jest bez kluczy API, webhooków i tokenu bota (ta sama lista co w lib/backup.mjs)
+const SECRET_CFG_KEYS = ["claudeKey", "freemodelKey", "apiduckKey", "cheapdevKey", "groqClassifierKey", "discordWebhook", "uncertainWebhook", "statusWebhook", "nearWebhook", "roadWebhook"];
+const withoutSecrets = (cfgText) => {
+  const c = JSON.parse(cfgText);
+  for (const k of SECRET_CFG_KEYS) delete c[k];
+  if (c.discordBot && typeof c.discordBot === "object") c.discordBot = { ...c.discordBot, token: "", on: false }; // bot wyłączony: wczytana kopia nie wyśle serwerowi pustego tokenu
+  c.kopiaBezKluczy = true;
+  return JSON.stringify(c);
+};
+// Wczytanie takiej kopii: klucze zostają z tej przeglądarki (zwykła kopia z pliku ma własne — bez zmian)
+const withCurrentSecrets = (cfgText, currentText) => {
+  let c, cur = {};
+  try { c = JSON.parse(cfgText); } catch { return cfgText; }
+  if (!c.kopiaBezKluczy) return cfgText;
+  try { cur = JSON.parse(currentText || "{}") || {}; } catch {}
+  for (const k of SECRET_CFG_KEYS) if (cur[k]) c[k] = cur[k];
+  if (cur.discordBot?.token) c.discordBot = { ...(c.discordBot || {}), token: cur.discordBot.token, on: cur.discordBot.on === true };
+  delete c.kopiaBezKluczy;
+  return JSON.stringify(c);
 };
 // v6.44: problemy, po których przychodzi komunikat „działa znowu” (inne — np. pełna pamięć przeglądarki — bez niego)
 const STATUS_LABELS = {
@@ -1432,8 +1474,27 @@ const normalizeFork = (w) => {
   // v5.14: sama marka bez modelu ("RockShox (model nieznany)", "X-Fusion (wersja nieczytelna)", "Fox") — model NIE jest rozpoznany
   // v6.13: widelec „seryjny” jest przyjęty (model z listy DIRT_STOCK_FORKS), więc nie jest „bez modelu”
   const bezModelu = zrodlo !== "seryjny" && !!model && (FORK_PARTIAL_RE.test(model) || FORK_BRAND_ONLY_RE.test(model.replace(/[()]/g, "").trim()));
-  return { model, zrodlo, sztywny: o.sztywny === true, ...(bezModelu ? { bezModelu: true } : {}) };
+  const lagi = typeof o.lagi === "string" && o.lagi.trim() && !/^(null|brak|-|\?|nie\s+wida[ćc].*)$/i.test(o.lagi.trim()) ? o.lagi.trim().slice(0, 60) : null; // v6.55
+  return { model, zrodlo, sztywny: o.sztywny === true, ...(bezModelu ? { bezModelu: true } : {}), ...(lagi ? { lagi } : {}) };
 };
+// v6.55 (uwaga z Discorda 21.12.2026, Giant dirt 350 € jako okazja): na goleniach naklejka „PIKE DJ”, a na ladze napis „U-TURN” — czyli stary
+// RockShox (regulacja skoku U-Turn, m.in. Pike 2005–2010: lagi 32 mm, oś 20 mm) z nową naklejką. Pike DJ ma zawsze czarne lagi 35 mm i oś 15 mm.
+// Analiza i weryfikacja uwierzyły naklejce, więc program sam szuka „U-Turn” w tym, co AI wypisało z lag i zdjęć, oraz w tekście ogłoszenia.
+const FORK_UTURN_RE = /(?<!\p{L})u[\s-]?turn(?!\p{L})/iu;
+const FORK_UTURN_NEG_RE = /(?<!\p{L})(?:brak|bez|nie\s+ma|nie\s+widać|niewidoczn\p{L}*|kein\p{L}*|ohne)[^.;,|]{0,30}?u[\s-]?turn/giu;
+const textHasUTurn = (t) => FORK_UTURN_RE.test(String(t || "").replace(FORK_UTURN_NEG_RE, " "));
+const FORK_LIGHT_LEGS_RE = /srebrn|szar|z[łl]ot|szampa|br[ąa]z|mied[zź]|tytan|nikl|kashim|jasn/i; // bez „białe” — to zwykle golenie, nie lagi
+const FORK_OLD_PIKE_CUT_PLN = 1500; // baza dirtów: wysoka półka zamiast słabszego widelca to ok. +1000–1500 zł
+const FORK_OLD_PIKE_NAME_RE = /star[yae]|\b(?:351|409|426|454)\b|\b20(?:0\d|1[0-3])\b/i; // AI sama napisała, że to stary Pike
+// → { uturn, sticker } — uturn: to widelec U-Turn; sticker: AI wzięła go za nowego Pike (naklejka), więc wycena jest za wysoka
+const forkOldUnderSticker = (w, aiTexts, adText) => {
+  const known = textHasUTurn(w?.model); // AI sama rozpoznała U-Turn i tak wyceniła
+  const uturn = known || textHasUTurn([w?.lagi, ...(aiTexts || [])].filter(Boolean).join(" | ")) || textHasUTurn(adText);
+  return { uturn, sticker: uturn && !known && /\bpike\b/i.test(w?.model || "") && !FORK_OLD_PIKE_NAME_RE.test(w.model) };
+};
+// Naklejka Pike DJ, a lagi nie są czarne — nie rozstrzyga (światło na zdjęciu myli), ale trzeba to zobaczyć w alercie
+const forkStickerWarn = (w) => w?.model && /\bpike\b/i.test(w.model) && FORK_LIGHT_LEGS_RE.test(w.lagi || "") && !/czarn/i.test(w.lagi)
+  ? `naklejka ${w.model}, a lagi: ${w.lagi} — Pike DJ ma czarne; sprawdź, czy to nie stary widelec z nową naklejką` : null;
 const FORK_PARTIAL_RE = /nieznan|nieczyteln|nierozpozn|niewidoczn|unknown|bez\s+(napisu|nazwy)|\?/i;
 const FORK_BRAND_ONLY_RE = /^(rock\s*shox|fox(\s+racing\s+shox)?|manitou|marzocchi|x-?fusion|(sr\s+)?suntour|rst|dvo|formula|[öo]hlins)$/i;
 // Marki, w których od modelu zależy półka (Pike DJ, Fox 36 831, Circus Pro, Bomber DJ) — sama marka = trzeba sprawdzić.
@@ -1596,6 +1657,12 @@ const descPriceField = (a, rate) => a?.cena_z_opisu?.eur ? [{ name: "🏷️ Cen
 const MIN_BIKE_YEAR_ALL = 2017; // ogólny limit rocznika (w komponencie: MIN_BIKE_YEAR)
 // v6.6: marki z wyższym minimalnym rocznikiem niż ogólne 2017 (decyzja właściciela 14.11.2026: Cube sprzed 2020 — nie)
 const BRAND_MIN_YEAR = { cube: 2020 };
+// v6.55 (decyzja właściciela 22.12.2026): przy tych markach wyższy rocznik dotyczy tylko rowerów BEZ silnika — Cube Stereo Hybrid
+// z 2018–2019 ma ceny w bazie, więc dla e-MTB zostaje ogólny limit 2017.
+const BRAND_MIN_YEAR_NOT_EMTB = new Set(["cube"]);
+// Silnik po tekście ogłoszenia (tytuł, etykieta wyszukiwania, opis) — podpowiedź przed analizą; po analizie decyduje typ od AI.
+const EMOTOR_TEXT_RE = /\b\d{3,4}\s?Wh\b|\b(?:Fazua|Bosch\s+(?:Performance|CX|SX|Smart\s?System)|Shimano\s+(?:Steps|EP\s?8|EP\s?801|EP\s?600|E\s?8000|E\s?7000)|Brose\s+(?:Drive|Mag)|Yamaha\s+PW|TQ\s+HPR|Bafang|DJI\s+Avinox|Akkukapazit[äa]t)\b/i;
+const looksElectric = (l) => KB_EMTB_RE.test(l?.title || "") || EMOTOR_TEXT_RE.test(`${l?.title || ""}\n${l?.fullDesc || l?.desc || ""}`);
 // v6.9: modele z wyższym minimalnym rocznikiem (decyzja właściciela 14.11.2026: Canyon Spectral z amortyzatorem ustawionym
 // pionowo, czyli rama 2014–2017 — nie). „hint” trafia do promptu obu etapów (Haiku nie dostaje ściągi generacji).
 const MODEL_MIN_YEAR = [
@@ -1610,7 +1677,7 @@ const MODEL_FIRST_YEAR = [
 ];
 const modelFirstYearOf = (title) => /\b(?:cube|stereo)\b/i.test(title || "") ? (MODEL_FIRST_YEAR.find(m => m.re.test(title)) || null) : null;
 // Marka z tytułu; nazwa wyszukiwania („Cube Stereo”) liczy się tylko, gdy tytuł nie wymienia innej znanej marki.
-const brandMinYearOf = (title, label) => {
+const brandMinYearOf = (title, label, electric = false) => { // v6.55: electric — rower z silnikiem
   // v6.9: najpierw model (z tytułu; nazwa wyszukiwania tylko, gdy tytuł nie wymienia żadnej znanej marki — jak w ściądze generacji)
   const anyBrandInTitle = Object.values(KB_BRAND_PATTERNS).some(re => re.test(title || ""));
   for (const m of MODEL_MIN_YEAR) {
@@ -1619,8 +1686,8 @@ const brandMinYearOf = (title, label) => {
   const otherBrandInTitle = (brand) => Object.entries(KB_BRAND_PATTERNS).some(([b, re]) => b !== brand && re.test(title || ""));
   for (const [brand, y] of Object.entries(BRAND_MIN_YEAR)) {
     const re = KB_BRAND_PATTERNS[brand];
-    if (!re) continue;
-    if (re.test(title || "") || (re.test(label || "") && !otherBrandInTitle(brand))) return { brand, year: y };
+    if (!re || (electric && BRAND_MIN_YEAR_NOT_EMTB.has(brand))) continue;
+    if (re.test(title || "") || (re.test(label || "") && !otherBrandInTitle(brand))) return { brand, year: y, ...(BRAND_MIN_YEAR_NOT_EMTB.has(brand) ? { notEmtb: true } : {}) };
   }
   return null;
 };
@@ -1801,7 +1868,8 @@ Kolory: Trance X 29 2 2021: Gloss Balsam Green/Black; Trance X 29 1 2022: Panthe
 const genSheetFor = (title, label) => GEN_SHEETS.find(g => g.test(title || ""))
   || (!Object.values(KB_BRAND_PATTERNS).some(re => re.test(title || "")) ? GEN_SHEETS.find(g => g.test(label || "")) : null) || null;
 // ==GENSHEET_END==
-const minYearFor = (listing) => isRoad(listing) ? ROAD_MIN_YEAR : Math.max(MIN_BIKE_YEAR_ALL, brandMinYearOf(listing?.title, listing?.bike)?.year || 0);
+// v6.55: electric — po analizie AI wiadomo na pewno (typ elektryk_gorski); wcześniej z tekstu ogłoszenia
+const minYearFor = (listing, electric = looksElectric(listing)) => isRoad(listing) ? ROAD_MIN_YEAR : Math.max(MIN_BIKE_YEAR_ALL, brandMinYearOf(listing?.title, listing?.bike, electric)?.year || 0);
 
 // Okazja zapisana do wysyłki — tylko pola potrzebne do wiadomości na Discordzie
 const dealSnapshot = (a) => ({
@@ -1841,7 +1909,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.54 (2026-12-20)";
+const APP_VERSION = "v6.55 (2026-12-22)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -1850,7 +1918,13 @@ const MAX_PHOTOS_PER_CALL = 4;
 // v5.13: ściąga rozpoznawania widelców — dołączana do analizy TYLKO przy dirtach (w fullach reguła „gruby RockShox = Pike DJ” by myliła).
 // Treść uzgodniona z właścicielem (dokument „Ściąga: widelce w dirtach”, 11.2026). Przy dirtach analiza dostaje też od razu wszystkie zdjęcia.
 const DIRT_FORK_GUIDE = `=== WIDELEC W DIRCIE — JAK ROZPOZNAĆ (najważniejsze dla wyceny dirta) ===
-Najpierw szukaj napisu z nazwą widelca (na goleni, mostku, koronie) i nazwy w opisie. Napis na zdjęciu wygrywa z opisem. Kolor lag sam niczego nie przesądza.
+Najpierw szukaj napisu z nazwą widelca (na goleni, mostku, koronie) i nazwy w opisie. Napis na zdjęciu wygrywa z opisem. Kolor lag sam niczego nie przesądza — z jednym wyjątkiem: naklejka „PIKE” / „PIKE DJ” (niżej).
+
+STARY WIDELEC Z NOWĄ NAKLEJKĄ (v6.55 — 21.12.2026 fałszywa okazja: naklejka „PIKE DJ” na goleniach, a na ladze napis „U-TURN”):
+- Naklejki „PIKE” / „PIKE DJ” można kupić osobno i nakleić na stary RockShox, więc sama naklejka NIE wystarcza do pasma „Pike DJ / Bomber DJ”. Zanim wpiszesz Pike DJ, obejrzyj na zbliżeniach LAGI (gładkie górne rury, które wchodzą w golenie), koronę i oś.
+- Prawdziwy Pike DJ: lagi CZARNE, grube (35 mm), oś 15 mm.
+- Stary RockShox: napis „U-TURN” (także „COIL U-TURN”, „AIR U-TURN”) na ladze albo koronie, lagi srebrne, szare, złote lub szampańskie, cieńsze (32 mm), oś 20 mm → to NIE Pike DJ. Wpisz, co to naprawdę jest (np. „RockShox Pike U-Turn (stary, naklejka Pike DJ)”), wyceniaj w paśmie „słabszy widelec” i ustaw "bez_wartosci": true.
+- W dircie dodaj w polu "widelec" jeszcze "lagi": krótko PO POLSKU kolor i napis na lagach, np. "czarne, bez napisu", "szare, napis U-TURN" albo "nie widać".
 
 WYSOKA PÓŁKA (pasmo „Pike DJ / Bomber DJ”):
 - RockShox Pike DJ: tylko 26", skok 100 mm, GRUBE lagi 35 mm (masywny na tle cienkiej ramy), zwykle czarne lagi; golenie czarne, matowe, srebrne, białe albo czerwone (czasem custom malowanie); napis „PIKE” / „PIKE DJ” (często mały albo zdrapany); sztywna oś 15 mm z dźwignią albo śrubą.
@@ -2069,12 +2143,15 @@ function App() {
   // na podstawie kontekstu. Blankietowe blokowanie tych słów odrzucałoby też wartościowe e-MTB.
   const DEFAULT_FILTER_KEYWORDS = "Rennrad, Gravel, Trekkingrad, Hollandrad, Cityrad, Stadtrad, Kinderfahrrad, Laufrad, Klapprad, Liegerad, Dreirad, Rollator, Ersatzteile, Einzelteile, nur Rahmen, Rahmen only, Rahmenset, Bastlerrad, Schrott, gesucht, Kinder, Jugend, 12 Zoll, 16 Zoll, 20 Zoll, 24 Zoll, Damenrad, Herrenrad, Tourenrad, Reiserad, Crossrad, Fitnessbike, Fixie, BMX Freestyle, Faltrad, Lastenrad, Cargobike, Seniorenrad, Elektroroller, E-Scooter, Escooter, Motorroller, Tretroller, Kickscooter, Balance Bike, Laufrädchen, Fahrradanhänger, Kinderanhänger, Kinderwagen, Fahrradträger, Rollstuhl, Vermietung, Verleih, Miete, Tausch gegen, Deko, Bastelobjekt, Spielzeugrad, Puky, Kettcar, Dreiradwagen";
   // v5.6: "Singlespeed" odrzucał dirty (to zwykle singlespeedy) — usuwamy je raz także z zapisanej listy.
+  // v6.55 (decyzja właściciela 22.12.2026): raz usuwamy też „bulls” (blokowało całe wyszukiwanie Bulls Wild Edge) i „pedelec” (odrzucało
+  // e-MTB z tym słowem w tytule; o tym, czy elektryk jest górski, decyduje etap 1). Dopisane później ręcznie — zostają.
+  const filterDropOnce = [...(cfg.filterMigratedV56 ? [] : ["singlespeed"]), ...(cfg.filterV655 ? [] : ["bulls", "pedelec"])];
   const [filterKeywords, setFilterKeywords] = useState(() => {
     const saved = cfg.filterKeywords;
     if (saved == null) return DEFAULT_FILTER_KEYWORDS;
-    if (cfg.filterMigratedV56) return saved;
     const list = saved.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
-    return list.some(x => x.toLowerCase() === "singlespeed") ? list.filter(x => x.toLowerCase() !== "singlespeed").join(", ") : saved;
+    const keep = list.filter(x => !filterDropOnce.includes(x.toLowerCase()));
+    return keep.length < list.length ? keep.join(", ") : saved;
   });
   const [selectedBikes,  setSelectedBikes]  = useState(() => {
     const saved = cfg.selectedBikes;
@@ -2170,6 +2247,7 @@ function App() {
   const runStage2Ref = useRef(null);  // v6.4 (B1): jak runCycleRef — wykonawca AI woła najnowszą wersję runStage2  // zawsze NAJNOWSZA wersja runOneCycle — zmiana ustawień działa od następnego cyklu
   const sessionAbortRef = useRef(null); // przerywa trwające zapytania (AI, Kleinanzeigen) po kliknięciu STOP
   const groqKeyIndexRef = useRef(0); // wskaźnik round-robin do rotacji kluczy Groq między wywołaniami
+  const relayTimeoutStreakRef = useRef({}); // v6.55: { "CheapDev|model": n } — ile zapytań z rzędu nie dostało odpowiedzi w czasie
   const relayEmptyStreakRef = useRef({}); // v6.51: { CheapDev: n } — ile ofert z rzędu wyczerpało ponowienia po pustej odpowiedzi
   const relayPauseUntilRef = useRef({}); // v6.25/v6.26: { Freemodel: ms, ApiDuck: ms } — do kiedy pomijać pośrednika po awarii (FREEMODEL_PAUSE_MS)
   const groqKeyCooldownsRef = useRef({}); // { [apiKey]: timestampMs } — cooldown PER KLUCZ po dziennym limicie (TPD)
@@ -2398,9 +2476,10 @@ function App() {
     try {
       const m = seenIdsRef.current;
       const now = Date.now();
-      for (const [id, d] of m) if (now - (d.lastSeenAt || 0) > SEEN_TTL_MS) m.delete(id);
+      const aliveAt = (d) => Math.max(d.lastSeenAt || 0, d.lastNightAt || 0); // v6.55: także nocne sprawdzenie potwierdza, że ogłoszenie wisi (usunięte wypadają od razu)
+      for (const [id, d] of m) if (now - aliveAt(d) > SEEN_TTL_MS) m.delete(id);
       if (m.size > SEEN_MAX) { // ponad limit — wypadają najdawniej WIDZIANE (nie najdawniej dodane)
-        [...m.entries()].sort((a, b) => (a[1].lastSeenAt || 0) - (b[1].lastSeenAt || 0))
+        [...m.entries()].sort((a, b) => aliveAt(a[1]) - aliveAt(b[1]))
           .slice(0, m.size - SEEN_MAX).forEach(([id]) => m.delete(id));
       }
       const arr = [...m.entries()].map(([id, d]) => {
@@ -2447,8 +2526,16 @@ function App() {
     return () => clearTimeout(t);
   }, [results]);
 
+  // v6.55: jednorazowe zmiany ustawień (decyzje właściciela 22.12.2026: słowa filtra, zapasowa weryfikacja) — jeden wpis w logu i zapis
+  useEffect(() => {
+    const words = cfg.filterV655 ? [] : String(cfg.filterKeywords ?? "").split(/[,\n]/).map(x => x.trim()).filter(x => ["bulls", "pedelec"].includes(x.toLowerCase()));
+    const ver = !cfg.verV655 && cfg.relayModels?.anthropic?.ver === "claude-haiku-5-5";
+    if (!words.length && !ver) return;
+    addLog(`⚙️ Ustawienia po aktualizacji do v6.55: ${[words.length ? `z odrzucanych słów usunięte ${words.map(w => `„${w}”`).join(" i ")}` : null, ver ? "weryfikacja przez klucz Anthropic na Sonnecie (było Haiku)" : null].filter(Boolean).join("; ")}. Możesz to zmienić w Ustawieniach.`, "success");
+    saveSettings(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2532,7 +2619,7 @@ function App() {
       // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
       const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
         ? { ...opts, timeoutMs: /^deepseek-/i.test(usedModel) ? testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) : testOverride("apiduckRelayTimeoutMs", APIDUCK_RELAY_TIMEOUT_MS) }
-        : opts;
+        : opts.timeoutMs == null ? { ...opts, timeoutMs: testOverride("aiTimeoutMs", AI_FETCH_TIMEOUT_MS) } : opts;
       let gc = body.generationConfig || {};
       // v6.32: dostawca ma inny model niż wywołujący — poziom myślenia przenoszony 1:1 (GPT reasoning_effort ↔ effort Claude)
       if (isClaudeModel(usedModel) && !gc.claudeEffort && ["low", "medium", "high"].includes(gc.reasoningEffort)) gc = { ...gc, claudeEffort: gc.reasoningEffort };
@@ -2553,6 +2640,7 @@ function App() {
       }
       if (!err) {
         if (r.via && relayEmptyStreakRef.current[emptyKey]) relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
+        if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : "" };
       }
       lastErr = err; lastThrown = thrown;
@@ -2585,6 +2673,16 @@ function App() {
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
         relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [r.via]: Date.now() + pauseMs };
         if (!wasPaused && next) addLog(`💸 ${r.via}: brak salda — pomijam do ${new Date(Date.now() + pauseMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} (po doładowaniu wróci sam)`, "error");
+      } else if (r.via && timedOut && r.via !== "ApiDuck") {
+        // v6.55: przekroczony czas — przerwa tylko dla tego modelu u tego dostawcy i dopiero po drugim razie z rzędu (inne modele działają dalej)
+        const streak = (relayTimeoutStreakRef.current[emptyKey] || 0) + 1;
+        const pauseNow = streak >= RELAY_TIMEOUT_PAUSE_AFTER;
+        relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: pauseNow ? 0 : streak };
+        if (pauseNow) {
+          const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
+          relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [emptyKey]: Date.now() + pauseMs };
+          if (next) addLog(`⏸ ${r.via}: model ${usedModel} ${streak} razy z rzędu nie odpowiedział w czasie — przez ${Math.round(pauseMs / 60000)} min ten model idzie od razu do zapasu (inne modele przez ${r.via} działają dalej)`, "error");
+        }
       } else
       // v6.30: przerwa 10 min po awarii dla każdego pośrednika (ApiDuck, CheapDev, Freemodel); v6.51: puste odpowiedzi osobno (wyżej)
       if (r.via && !isEmpty && RELAY_OUTAGE_RE.test(String(err))) {
@@ -2685,9 +2783,64 @@ function App() {
   const applyBackup = () => {
     if (!pendingImport) return;
     if (running) { setBackupMsg("Najpierw zatrzymaj skaner (Stop)"); return; }
+    const data = { ...pendingImport, ddf_cfg: withCurrentSecrets(pendingImport.ddf_cfg, localStorage.getItem("ddf_cfg")) }; // v6.55
     for (const k of Object.keys(localStorage)) if (/^ddf_/.test(k)) localStorage.removeItem(k);
-    for (const [k, v] of Object.entries(pendingImport)) localStorage.setItem(k, v);
+    for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
     location.reload();
+  };
+
+  // ── v6.55 (decyzja właściciela 22.12.2026): CODZIENNA KOPIA PAMIĘCI NA LAPTOPIE ──
+  // Raz dziennie karta wysyła pamięć (klucze ddf_*, bez kluczy API, webhooków i tokenu bota) do serwera na tym komputerze, który zapisuje ją
+  // w data/kopie. Stara strona na Vercelu nie ma tego adresu — tam nic się nie dzieje.
+  const [autoBackup, setAutoBackup] = useState(() => { try { return JSON.parse(localStorage.getItem("ddf_backup") || "null"); } catch { return null; } });
+  const autoBackupBusyRef = useRef(false);
+  const runAutoBackup = async () => {
+    const day = localDayKey();
+    let last = null; try { last = JSON.parse(localStorage.getItem("ddf_backup") || "null"); } catch {}
+    if (autoBackupBusyRef.current || last?.day === day || !localStorage.getItem("ddf_cfg")) return;
+    autoBackupBusyRef.current = true;
+    try {
+      const data = {};
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^ddf_/.test(k) && k !== "ddf_backup") data[k] = localStorage.getItem(k); }
+      data.ddf_cfg = withoutSecrets(data.ddf_cfg);
+      const resp = await fetch("/api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      const r = await resp.json().catch(() => ({}));
+      if (!resp.ok || !r.ok) throw new Error(r.error || `HTTP ${resp.status}`);
+      const st = { day, at: Date.now(), size: r.size };
+      safeSetItem("ddf_backup", JSON.stringify(st)); setAutoBackup(st);
+      addLog(`💾 Dzienna kopia pamięci skanera zapisana na laptopie (data/kopie/${r.name}, ${(r.size / 1048576).toFixed(1).replace(".", ",")} MB, bez kluczy)`, "info");
+    } catch (e) {
+      const msg = String(e?.message || e).slice(0, 120);
+      setAutoBackup(prev => ({ ...(prev || {}), error: msg })); // następna próba za 10 min
+      if (autoBackupWarnedRef.current !== day) { autoBackupWarnedRef.current = day; addLog(`⚠️ Dzienna kopia pamięci skanera się nie udała (${msg}) — ponawiam co 10 min`, "error"); }
+    } finally { autoBackupBusyRef.current = false; }
+  };
+  const autoBackupWarnedRef = useRef(null);
+  const runAutoBackupRef = useRef(null);
+  runAutoBackupRef.current = runAutoBackup;
+  useEffect(() => {
+    const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || window.__DDF_FORCE_BACKUP;
+    if (!local) return;
+    if (!localStorage.getItem("ddf_cfg")) { // pusta przeglądarka — podpowiedź, gdy na laptopie jest kopia
+      fetch("/api/backup").then(r => r.ok ? r.json() : null).then(j => {
+        if (j?.files?.length) addLog(`💾 Pamięć przeglądarki jest pusta, a na laptopie jest kopia z ${j.files[0].day} — Ustawienia → Zaawansowane → Kopia pamięci skanera → „Wczytaj kopię z laptopa”`, "success");
+      }).catch(() => {});
+    }
+    const t0 = setTimeout(() => runAutoBackupRef.current?.(), testOverride("backupDelayMs", 2 * 60 * 1000));
+    const t = setInterval(() => runAutoBackupRef.current?.(), 10 * 60 * 1000);
+    return () => { clearTimeout(t0); clearInterval(t); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickLaptopBackup = async () => {
+    try {
+      const lst = await fetch("/api/backup").then(r => r.json());
+      if (!lst?.ok || !lst.files?.length) { setBackupMsg(lst?.error || "Na laptopie nie ma jeszcze żadnej kopii"); return; }
+      const f = lst.files[0];
+      const d = await fetch(`/api/backup?name=${encodeURIComponent(f.name)}`).then(r => r.json());
+      const keys = Object.keys(d || {}).filter(k => /^ddf_/.test(k) && typeof d[k] === "string");
+      if (!keys.includes("ddf_cfg")) { setBackupMsg("Kopia z laptopa jest uszkodzona (brak ustawień ddf_cfg)"); return; }
+      setPendingImport(Object.fromEntries(keys.map(k => [k, d[k]])));
+      setBackupMsg(`Kopia z laptopa z ${f.day}: ${keys.length} pozycji. Kluczy API, webhooków i tokenu bota w niej nie ma — zostają obecne, a w pustej przeglądarce trzeba je wpisać. Kliknij „Wczytaj”, żeby zastąpić obecną pamięć`);
+    } catch (e) { setBackupMsg(`Nie udało się odczytać kopii z laptopa (${String(e?.message || e).slice(0, 100)})`); }
   };
 
   // ── Proxy API calls ────────────────────────────────────────────────────
@@ -3377,6 +3530,12 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     return null;
   };
 
+  // v6.55 (sprawdzone na żywo 21.12.2026): usunięte ogłoszenie Kleinanzeigen dalej oddaje w całości (status 200, tytuł, cena, opis) —
+  // jedyny ślad to showDeletedVeil: true w skrypcie strony (napis „Gelöscht” na zdjęciu). Z 20 rowerów uznanych w nocy za aktywne
+  // 14 było usuniętych, a licznik „usuniętych” pokazywał 0.
+  const AD_DELETED_RE = /\bshowDeletedVeil["']?\s*:\s*true\b/;
+  // v6.55: słowa blokady jako całe słowa — samo „robot” pasowało do „Mähroboter” / „Saugroboter” w ofertach na stronie głównej
+  const BLOCK_PAGE_RE = /captcha|\brobots?\b|kein(?:e)?\s+roboter|zugriff verweigert|access denied/i;
   const fetchListingDetails = async (listing) => {
     if (!/^https:\/\/(www\.)?kleinanzeigen\.de\//.test(listing.href || "")) {
       return { ok: false, reason: "link spoza Kleinanzeigen" };
@@ -3395,6 +3554,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     } catch (e) {
       return { ok: false, reason: `błąd sieci: ${e.message}` };
     }
+    if (AD_DELETED_RE.test(html)) return { ok: false, gone: true, reason: "ogłoszenie usunięte („Gelöscht”)" }; // v6.55
     const doc = new DOMParser().parseFromString(html, "text/html");
 
     // v5.12: usunięte ogłoszenie — Kleinanzeigen odpowiada 200 i pokazuje stronę kategorii z INNYMI ofertami
@@ -3403,8 +3563,12 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
     const canon = doc.querySelector('link[rel="canonical"]')?.getAttribute("href") || "";
     const hasAdMarkup = !!doc.querySelector("#viewad-main, #viewad-title, #viewad-description-text");
     if (!hasAdMarkup && !/\/s-anzeige\//.test(canon)) {
-      const bodyTxt = (doc.body?.textContent || "").toLowerCase();
-      if (/captcha|robot|zugriff verweigert|access denied/.test(bodyTxt)) return { ok: false, blocked: true, reason: "strona blokady/captcha" };
+      // v6.55: adres kanoniczny + linki do ogłoszeń = zwykła strona serwisu (główna albo kategoria), na którą Kleinanzeigen przekierowuje
+      // z całkiem skasowanego ogłoszenia — to nie blokada, nawet gdy w ofertach jest słowo podobne do „robot”. Bez takich linków liczy się
+      // tylko widoczny tekst (zwykła strona może mieć „captcha” w skryptach); strona bez adresu kanonicznego — jak dawniej, całość.
+      const servicePage = !!canon && !!doc.querySelector('a[href*="/s-anzeige/"], article[data-adid], article.aditem');
+      if (canon) doc.querySelectorAll("script, style, noscript").forEach(n => n.remove());
+      if (!servicePage && BLOCK_PAGE_RE.test(doc.body?.textContent || "")) return { ok: false, blocked: true, reason: "strona blokady/captcha" };
       if (canon) return { ok: false, gone: true, reason: "ogłoszenie usunięte (Kleinanzeigen pokazuje inne oferty)" };
       return { ok: false, reason: "nie rozpoznano strony ogłoszenia" };
     }
@@ -3435,7 +3599,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       // Sygnały blokady/usunięcia sprawdzamy TYLKO gdy nie ma opisu — inaczej słowo "robot"
       // albo "gelöscht" w treści zwykłego ogłoszenia dałoby fałszywy alarm.
       const bodyText = (doc.body?.textContent || "").toLowerCase();
-      if (/captcha|robot|zugriff verweigert|access denied/.test(bodyText)) {
+      if (BLOCK_PAGE_RE.test(bodyText)) { // v6.55: całe słowa
         return { ok: false, blocked: true, reason: "strona blokady/captcha" };
       }
       if (/nicht mehr verfügbar|wurde gelöscht|anzeige ist abgelaufen/.test(bodyText)) {
@@ -3670,12 +3834,17 @@ WALUTY W NOTATKACH — BARDZO WAŻNE: ceny zakupu w Niemczech są w euro, ale ce
         ? `Materiał ramy z tekstu: sprzeczny (${frameText.evidence}) — ustal z napisów na ramie i zdjęć (zasady MATERIAŁ RAMY)`
         : `Materiał ramy z tekstu: nie podano — ustal z napisów na ramie i zdjęć (zasady MATERIAŁ RAMY)`;
     // ── v6.6: marka z wyższym minimalnym rocznikiem (Cube: 2020) ──
-    const brandMin = road ? null : brandMinYearOf(listing.title, listing.bike);
+    // v6.55: limit 2020 dla Cube tylko bez silnika — przed analizą silnik z etapu 1 albo z tekstu ogłoszenia, po analizie z odpowiedzi AI
+    const electricHint = !road && (groqType === "elektryk_gorski" || looksElectric(listing));
+    const brandMin = road ? null : brandMinYearOf(listing.title, listing.bike, electricHint);
     const minYear = road ? ROAD_MIN_YEAR : Math.max(MIN_BIKE_YEAR, brandMin?.year || 0);
+    const brandEmtbExempt = electricHint && brandMinYearOf(listing.title, listing.bike)?.notEmtb ? brandMinYearOf(listing.title, listing.bike) : null;
     const firstYear = modelFirstYearOf(listing.title);
     const firstYearLine = firstYear ? `\nNazwa modelu ${firstYear.name} istnieje dopiero od rocznika ${firstYear.year} — rocznik nie może być starszy niż ${firstYear.year}; wyceniaj generację od ${firstYear.year}.` : "";
     const brandYearLine = firstYearLine + (brandMin
-      ? `\nMinimalny rocznik dla ${brandMin.model ? "modelu" : "marki"} ${BRAND_NAMES[brandMin.brand] || brandMin.brand}: ${minYear} (decyzja właściciela) — rower sprzed ${minYear} → "nie" (TWARDA REGUŁA ROKU, rocznik ustalasz tak samo jak zwykle)${brandMin.hint ? `\n${brandMin.hint}` : ""}`
+      ? `\nMinimalny rocznik dla ${brandMin.model ? "modelu" : "marki"} ${BRAND_NAMES[brandMin.brand] || brandMin.brand}: ${minYear} (decyzja właściciela) — rower sprzed ${minYear} → "nie" (TWARDA REGUŁA ROKU, rocznik ustalasz tak samo jak zwykle)${brandMin.notEmtb ? ` — tylko dla rowerów BEZ silnika; z silnikiem obowiązuje ogólny limit ${MIN_BIKE_YEAR}` : ""}${brandMin.hint ? `\n${brandMin.hint}` : ""}`
+      : brandEmtbExempt
+      ? `\nMinimalny rocznik ${brandEmtbExempt.year} dla marki ${BRAND_NAMES[brandEmtbExempt.brand] || brandEmtbExempt.brand} dotyczy tylko rowerów BEZ silnika — tu obowiązuje ogólny limit ${MIN_BIKE_YEAR} (decyzja właściciela)`
       : "");
     // ── v6.7: ZASADA ROCZNIKA I PASMA zależna od etapu (decyzja właściciela 14.11.2026) ──
     // Pierwsza analiza (Haiku): środkowy rok zakresu i środek pasma — dotąd najstarsza generacja i dolna granica
@@ -3982,6 +4151,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (rocznik != null) rocznik = Math.round(rocznik);
           const rocznikZrodlo = rocznik == null ? "brak" : (f.rocznik_zrodlo === "podany" ? "podany" : "oszacowany");
           let zakresM = typeof f.rocznik_zakres === "string" ? f.rocznik_zakres.match(/^\s*(\d{4})\s*[–-]\s*(\d{4})\s*$/) : null;
+          // v6.55: czy to e-MTB, rozstrzyga odpowiedź AI (silnik albo typ); gdy typu nie podało — typ z etapu 1. Od tego zależy limit marki (Cube)
+          const aiElectric = !road && (f.e_bike === true || parsed.typ_roweru === "elektryk_gorski"
+            || (groqType === "elektryk_gorski" && ![...MTB_TYPES, "inny"].includes(parsed.typ_roweru)));
+          const brandMinAi = road ? null : brandMinYearOf(listing.title, listing.bike, aiElectric);
+          const minYearAi = road ? ROAD_MIN_YEAR : Math.max(MIN_BIKE_YEAR, brandMinAi?.year || 0);
           // v6.15: nazwa modelu istnieje dopiero od danego rocznika (np. Stereo ONE44 od 2023) — oszacowany rocznik i zakres nie mogą być starsze
           if (rocznikZrodlo === "oszacowany" && firstYear && rocznik < firstYear.year) {
             addLog(`ℹ️ Oszacowany rocznik ${rocznik}${zakresM ? ` (zakres ${zakresM[1]}–${zakresM[2]})` : ""}, ale ${firstYear.name} istnieje od ${firstYear.year} — liczę ${firstYear.year} — ${listing.title}`, "info");
@@ -3990,9 +4164,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           // v6.4 (B7): oszacowany rocznik z zakresem sięgającym ${MIN_BIKE_YEAR}+ (np. 2016, zakres 2016–2019) = ${MIN_BIKE_YEAR}
           // — tak każe prompt (KROK 1), ale model czasem wpisuje najstarszy rok; bez tego dobry rower szedł do „stary”
-          if (rocznikZrodlo === "oszacowany" && rocznik != null && rocznik < minYear && zakresM && +zakresM[1] <= +zakresM[2] && +zakresM[2] >= minYear) {
-            addLog(`ℹ️ Oszacowany rocznik ${rocznik}, ale zakres ${zakresM[1]}–${zakresM[2]} sięga ${minYear} — liczę ${minYear} (zasada z promptu) — ${listing.title}`, "info");
-            rocznik = minYear;
+          if (rocznikZrodlo === "oszacowany" && rocznik != null && rocznik < minYearAi && zakresM && +zakresM[1] <= +zakresM[2] && +zakresM[2] >= minYearAi) {
+            addLog(`ℹ️ Oszacowany rocznik ${rocznik}, ale zakres ${zakresM[1]}–${zakresM[2]} sięga ${minYearAi} — liczę ${minYearAi} (zasada z promptu) — ${listing.title}`, "info");
+            rocznik = minYearAi;
           }
           // v6.15: ŚRODKOWY rok zakresu w pierwszej analizie liczy program (zasada z v6.7) — model czasem wpisuje najstarszy rok
           // zakresu (np. 2020 przy 2020–2024). Tylko w górę: rok celowo wyższy od środka (np. z podpowiedzi o ramie) zostaje.
@@ -4033,8 +4207,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           parsed.typ_roweru = typ;
           parsed.hardtail = typ === "elektryk_gorski" && parsed.hardtail === true; // v6.50: e-MTB bez tylnego amortyzatora
           if (typ === "elektryk_gorski" && !parsed.hardtail) { // v6.54: model to napisał, ale nie zaznaczył pola
-            const aiTxt = [parsed.zdjecia, parsed.ostrzezenia, parsed.powod_decyzji, parsed.bez_wartosci_powod].filter(Boolean).join(" · ");
-            const hit = (EHT_TEXT_RE.test(aiTxt) && !EHT_TEXT_NEG_RE.test(aiTxt)) || (EHT_TITLE_RE.test(listing.title || "") && !/\bfully\b/i.test(listing.title || ""));
+            const aiTxt = withoutHtPedals([parsed.zdjecia, parsed.ostrzezenia, parsed.powod_decyzji, parsed.bez_wartosci_powod].filter(Boolean).join(" · ")); // v6.55: bez pedałów HT
+            const htTitle = withoutHtPedals(listing.title);
+            const hit = (EHT_TEXT_RE.test(aiTxt) && !EHT_TEXT_NEG_RE.test(aiTxt)) || (EHT_TITLE_RE.test(htTitle) && !/\bfully\b/i.test(htTitle));
             if (hit) {
               parsed.hardtail = true; parsed._htFromText = true;
               addLog(`ℹ️ e-MTB: z opisu AI wynika hardtail (bez tylnego amortyzatora), choć pole „hardtail” nie było zaznaczone — liczę jak e-hardtail — ${listing.title}`, "info");
@@ -4049,6 +4224,15 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
 
           // ── v5.13: WIDELEC — model + źródło (napis / opis / wygląd / nieznany) ──
           parsed.widelec = normalizeFork(parsed.widelec);
+          // v6.55: stary RockShox U-Turn (także pod naklejką Pike DJ) — dirt bez wartości (reguła z v6.50); wycenę obniżamy niżej
+          const oldFork = typ === "dirt" ? forkOldUnderSticker(parsed.widelec, [parsed.zdjecia, parsed.ostrzezenia, parsed.powod_decyzji, parsed.bez_wartosci_powod], `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`) : { uturn: false, sticker: false };
+          if (oldFork.uturn) {
+            if (oldFork.sticker) {
+              addLog(`🔧 Widelec: AI wpisała „${parsed.widelec.model}”, ale na ladze / w ogłoszeniu jest „U-Turn” — to stary RockShox, nie Pike DJ — ${listing.title}`, "info");
+              parsed.widelec = { ...parsed.widelec, model: "RockShox U-Turn (stary, nie Pike DJ)", zrodlo: "napis" };
+            }
+            if (parsed.bez_wartosci !== true) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "stary widelec RockShox U-Turn"; }
+          }
           // ── v6.9: DIRT — marka znana / nieznana i „wygląda staro” (fakty od AI; decyzję niżej podejmuje program) ──
           const dRaw = parsed.dirt && typeof parsed.dirt === "object" ? parsed.dirt : {};
           parsed.dirt = typ === "dirt" ? { marka: dRaw.marka === "nieznana" ? "nieznana" : dRaw.marka === "znana" ? "znana" : null, wyglada_staro: dRaw.wyglada_staro === true } : null;
@@ -4058,10 +4242,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           parsed.odrzucenie = !fakty.kompletny_rower ? "czesc"
             : (typ === "dirt" && parsed.widelec.sztywny) ? "sztywny"
             // v5.14: w dircie tylko rocznik PODANY w ogłoszeniu (oszacowany rocznik dirta bywa losowy — 26" i proste ramy to tam norma)
-            : (rocznik != null && rocznik < minYear && !(typ === "dirt" && rocznikZrodlo !== "podany"))
+            : (rocznik != null && rocznik < minYearAi && !(typ === "dirt" && rocznikZrodlo !== "podany"))
               // v6.10: próg MARKI (Cube 2020) przy roczniku tylko oszacowanym (≥ ${MIN_BIKE_YEAR}) — „nie”, ale nie na stałe:
               // oszacowanie bywa błędne (np. z części z przeróbki), więc obniżka ceny wraca do sprawdzenia
-              ? (rocznikZrodlo === "oszacowany" && brandMin && !brandMin.model && rocznik >= MIN_BIKE_YEAR ? "stary_oszac" : "stary")
+              ? (rocznikZrodlo === "oszacowany" && brandMinAi && !brandMinAi.model && rocznik >= MIN_BIKE_YEAR ? "stary_oszac" : "stary")
             : ((typ === "elektryk_gorski" && excludeElektryk) || (road && fakty.e_bike)) ? "ebike" // v6.16: szosa / gravel z silnikiem — zawsze
             : (fakty.sprzedawca === "sklep" && fakty.stan === "nowy") ? "sklep"
             // v6.9 (decyzja właściciela 14.11.2026): dirt nieznanej marki + widelec nierozpoznany + wygląda staro → do kosza
@@ -4174,6 +4358,13 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
               sprzedazNum = capHt;
               capped = true;
             }
+          }
+          // v6.55: AI wyceniła dirta z pasma „Pike DJ”, a widelec to stary U-Turn — odejmujemy różnicę półek z bazy dirtów
+          if (oldFork.sticker && sprzedazNum != null) {
+            const before = sprzedazNum;
+            sprzedazNum = Math.max(0, Math.round(sprzedazNum - FORK_OLD_PIKE_CUT_PLN / EUR_PLN_RATE));
+            capped = true;
+            addLog(`📐 Stary widelec U-Turn zamiast Pike DJ: szacunek ${before}€ → ${sprzedazNum}€ (słabszy widelec to ok. ${FORK_OLD_PIKE_CUT_PLN} zł mniej) — ${listing.title}`, "info");
           }
           parsed.szacowana_sprzedaz_eur = sprzedazNum;
 
@@ -4327,14 +4518,14 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           } else if (parsed.odrzucenie === "dirt_stary_rok") {
             parsed.krotki_opis = `Stary dirt — oszacowany rocznik ${fmtYear(fakty)} (do ${DIRT_OLD_EST_MAX}) — odrzucone.`;
           } else if (parsed.odrzucenie === "stary") {
-            parsed.krotki_opis = `${rocznikZrodlo === "podany" ? "Podany" : "Oszacowany"} rocznik ${rocznik} (< ${minYear}${brandMin ? ` dla ${BRAND_NAMES[brandMin.brand] || brandMin.brand}` : ""}) — odrzucone.`;
+            parsed.krotki_opis = `${rocznikZrodlo === "podany" ? "Podany" : "Oszacowany"} rocznik ${rocznik} (< ${minYearAi}${brandMinAi ? ` dla ${BRAND_NAMES[brandMinAi.brand] || brandMinAi.brand}` : ""}) — odrzucone.`;
           } else if (parsed.odrzucenie === "stary_oszac") {
             // v6.10: gdy i tak się nie opłaca — najpierw zysk, rocznik jako dopisek
-            const brandTxt = BRAND_NAMES[brandMin?.brand] || brandMin?.brand || "";
+            const brandTxt = BRAND_NAMES[brandMinAi?.brand] || brandMinAi?.brand || "";
             const tooLow = sprzedaz != null && cenaNum > 0 && zyskLiczony != null && (zyskLiczony / cenaNum) * 100 < progZysku;
             parsed.krotki_opis = tooLow
-              ? `Zakup ${cena}€${descTxt} → szacowana sprzedaż PL ${sprzedaz}€ — zysk za mały (~${zyskLiczony}€ po transporcie ${transport}€, próg ${progZysku}%) · oszacowany rocznik ${rocznik} (< ${minYear} dla ${brandTxt}; niepewny — po obniżce ceny wraca do sprawdzenia).`
-              : `Oszacowany rocznik ${rocznik} (< ${minYear} dla ${brandTxt}) — nie. Rocznik niepewny — po obniżce ceny ogłoszenie wraca do sprawdzenia.${sprzedaz != null ? ` (Zakup ${cena}€ → szacowana sprzedaż PL ${sprzedaz}€.)` : ""}`;
+              ? `Zakup ${cena}€${descTxt} → szacowana sprzedaż PL ${sprzedaz}€ — zysk za mały (~${zyskLiczony}€ po transporcie ${transport}€, próg ${progZysku}%) · oszacowany rocznik ${rocznik} (< ${minYearAi} dla ${brandTxt}; niepewny — po obniżce ceny wraca do sprawdzenia).`
+              : `Oszacowany rocznik ${rocznik} (< ${minYearAi} dla ${brandTxt}) — nie. Rocznik niepewny — po obniżce ceny ogłoszenie wraca do sprawdzenia.${sprzedaz != null ? ` (Zakup ${cena}€ → szacowana sprzedaż PL ${sprzedaz}€.)` : ""}`;
           } else if (parsed.odrzucenie === "ebike") {
             parsed.krotki_opis = road ? `Rower z silnikiem — elektryczne szosy i gravele są odrzucane.` : `E-bike — wykluczone w Ustawieniach.`;
           } else if (parsed.odrzucenie === "sklep") {
@@ -4359,6 +4550,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           // v6.13: model z seryjnym Pike DJ / Bomber DJ, a AI zostawiło widelec nierozpoznany — wycena mogła przyjąć słabszy
           if (forkWarn && stockFork && (!parsed.widelec.model || parsed.widelec.bezModelu)) forkWarn += `; ${stockFork.name} ma seryjnie Pike DJ / Bomber DJ — wycena mogła przyjąć słabszy`;
           if (forkWarn && !(parsed.ostrzezenia || "").includes("widel")) parsed.ostrzezenia = [parsed.ostrzezenia, forkWarn].filter(Boolean).join("; ").slice(0, 240);
+          // v6.55: stary widelec pod naklejką / lagi niepasujące do naklejki — na początku ostrzeżeń, żeby nie zostało obcięte
+          const stickerWarn = typ !== "dirt" || parsed.odrzucenie ? null
+            : oldFork.sticker ? "widelec to stary RockShox U-Turn, nie Pike DJ (naklejka myli) — wycena obniżona" : forkStickerWarn(parsed.widelec);
+          if (stickerWarn) parsed.ostrzezenia = [stickerWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v6.16: w szosie / gravelu o cenie decyduje grupa osprzętu i hamulce — nierozpoznane albo tylko z wyglądu → do sprawdzenia
           const driveWarn = road && !parsed.odrzucenie && typ !== "inny" ? drivetrainNeedsCheck(parsed.naped) : null;
           if (driveWarn) parsed.ostrzezenia = [parsed.ostrzezenia, driveWarn].filter(Boolean).join("; ").slice(0, 240);
@@ -4568,14 +4763,15 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     const verifyNote = road ? roadVerifyNote({ fk, current, photosN: allPhotos.length, typeConflictNote, frameMaterial: frameText.material }) : `=== TRYB WERYFIKACJI — ADWOKAT DIABŁA ===
 Wcześniejsza analiza uznała to ogłoszenie za OKAZJĘ: rocznik ${fk.rocznik ?? "?"} (${fk.rocznik_zrodlo || "brak"}), szacowana sprzedaż ${current.szacowana_sprzedaz_eur}€, zysk ~${current.przewidywany_zysk}€${current.powod_decyzji ? `, uzasadnienie: "${current.powod_decyzji}"` : ""}.
 Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — tylko część zysku. Twoim zadaniem jest SZUKAĆ POWODÓW, dla których to NIE jest okazja. Sprawdź po kolei:
-1. ROCZNIK — czy nazwa modelu, standard kół (26"/650B), napęd (przednia przerzutka / 3x / 2x = rower sprzed ${MIN_BIKE_YEAR}, wyjątki jak w KROKU 1), zawieszenie albo cytowany test wskazują na rower sprzed ${MIN_BIKE_YEAR}? (W dircie liczy się tylko rocznik PODANY w ogłoszeniu — oszacowany nie jest powodem do "nie".) Porównaj osprzęt z bike checkami modelu, datami podzespołów i znacznikami roweru sprzed 2017 z bazy. (Sam brak rocznika w ogłoszeniu to norma — NIE jest powodem do odrzucenia.)${brandMin ? ` Dla marki ${BRAND_NAMES[brandMin.brand] || brandMin.brand} minimalny rocznik to ${minYear} — starszy → "nie".` : ""}
+1. ROCZNIK — czy nazwa modelu, standard kół (26"/650B), napęd (przednia przerzutka / 3x / 2x = rower sprzed ${MIN_BIKE_YEAR}, wyjątki jak w KROKU 1), zawieszenie albo cytowany test wskazują na rower sprzed ${MIN_BIKE_YEAR}? (W dircie liczy się tylko rocznik PODANY w ogłoszeniu — oszacowany nie jest powodem do "nie".) Porównaj osprzęt z bike checkami modelu, datami podzespołów i znacznikami roweru sprzed 2017 z bazy. (Sam brak rocznika w ogłoszeniu to norma — NIE jest powodem do odrzucenia.)${brandMin ? ` Dla marki ${BRAND_NAMES[brandMin.brand] || brandMin.brand} minimalny rocznik to ${minYear}${brandMin.notEmtb ? " (bez silnika)" : ""} — starszy → "nie".` : ""}
 2. E-BIKE — czy rower ma silnik/akumulator (Wh, Fazua, Bosch, Shimano Steps/EP, Brose)?
 3. SKLEP — czy to nowy rower ze sklepu w cenie detalicznej (Onlineshop, Lieferzeit, "Zustand: Neu")?
 4. CENA NOWEGO — czy szacunek nie jest zakotwiczony na "Neupreis"/"NP"/"UVP"?
 5. WALUTY — czy kwoty z bazy zapisane w złotówkach nie zostały potraktowane jak euro?
 6. STAN — uszkodzenia OPISANE w ogłoszeniu albo WYRAŹNIE widoczne na zdjęciach, braki, niekompletny rower? Uwzględnij je w wycenie. Podejrzanie niska cena, możliwe oszustwo czy podejrzenie ukrytych wad NIE są powodem do "nie" ani "niepewne" — wpisz je w "ostrzezenia" (użytkownik sam to weryfikuje).
 7. BAZA CEN — czy szacunek mieści się w paśmie z bazy dla TEGO modelu i generacji (sekcja wpisów dla ogłoszenia)? Czy wybrano właściwą generację / wersję (rozpoznaj ją po ramie${genSheet ? " — ŚCIĄGA GENERACJI niżej" : ""})? Rocznik tylko oszacowany albo skąpy opis → dolna granica pasma.${genSheet ? `\nŚCIĄGA GENERACJI — ${genSheet.name} (cechy ramy; koła i osprzęt mogą być wymienione, więc to tylko dodatkowa wskazówka; gdy cechy ramy pasują do kilku generacji — starsza):\n${genSheet.text}` : ""}
-7a. MATERIAŁ RAMY — alu czy karbon (zasady z sekcji MATERIAŁ RAMY)? ${frameText.material ? `Tekst ogłoszenia podaje: ${frameText.material} — wyceniaj tę wersję.` : `Tekst ogłoszenia go nie podaje — szukaj napisu na ramie i spoin przy suporcie na zbliżeniach. Karbon tylko z wyglądu podawaj z konkretnym dowodem (numer zdjęcia) i z "rama.sprzedaz_alu_eur".`}${allPhotos.length > 0 ? `
+7a. MATERIAŁ RAMY — alu czy karbon (zasady z sekcji MATERIAŁ RAMY)? ${frameText.material ? `Tekst ogłoszenia podaje: ${frameText.material} — wyceniaj tę wersję.` : `Tekst ogłoszenia go nie podaje — szukaj napisu na ramie i spoin przy suporcie na zbliżeniach. Karbon tylko z wyglądu podawaj z konkretnym dowodem (numer zdjęcia) i z "rama.sprzedaz_alu_eur".`}${dirtGuide ? `
+7b. WIDELEC W DIRCIE — naklejka to nie dowód. Gdy wcześniejsza analiza przyjęła Pike DJ, porównaj naklejkę z lagami, koroną i osią na zbliżeniach (STARY WIDELEC Z NOWĄ NAKLEJKĄ w ściądze widelców). Napis „U-TURN” na ladze, lagi inne niż czarne albo oś 20 mm = stary widelec: pasmo „słabszy widelec”, a nie „Pike DJ”. W "widelec.lagi" wpisz, co widzisz.` : ""}${allPhotos.length > 0 ? `
 8. ZDJĘCIA — dołączono wszystkie zdjęcia z ogłoszenia (${allPhotos.length}). Czy pokazują TEN rower z opisu (model, generacja, karbon/alu, osprzęt), bez widocznych uszkodzeń (sprawdź też dalsze zdjęcia i zbliżenia)? Zdjęcia katalogowe zamiast prawdziwych → tylko wpis w "ostrzezenia", nie zmiana decyzji.` : ""}${typeConflictNote ? `
 9. TYP ROWERU — ${typeConflictNote}. Rozstrzygnij typ na podstawie zdjęć i opisu i napisz w "powod_decyzji", co o tym przesądza. Jeśli nie da się tego jednoznacznie ustalić — decyzja "niepewne".` : ""}
 Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej analizy. Decyzja "tak" tylko wtedy, gdy żaden punkt nie podważa okazji. Odpowiedz w tym samym formacie JSON co wyżej (z polem "fakty").`;
@@ -4796,6 +4992,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const titlePriceKey = (l) => `${normTitle(l.title)}|${l.price ?? ""}`;
   const descKey = (desc) => { const d = String(desc || "").toLowerCase().replace(/[^a-z0-9äöüß]+/g, ""); return d.length >= 40 ? hashStr(d) : null; };
   const imgKey = (images) => (images || []).length >= 2 ? hashStr(images.map(imgKeyForm).join(",")) : null;
+  // v6.55: miejscowość z karty („25999 Kampen (Sylt)”) do porównań — bez dopisku o odległości
+  const locKey = (loc) => String(loc || "").toLowerCase().replace(/\(\s*\d+\s*km\s*\)/g, " ").replace(/[^a-z0-9äöüß]+/g, " ").trim() || null;
   const loadDupes = () => {
     let map = {};
     try { map = JSON.parse(localStorage.getItem("ddf_dupes") || "{}") || {}; } catch {}
@@ -4872,6 +5070,23 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     return maybe;
   };
+  // v6.55 (decyzja właściciela 22.12.2026): ten sam tytuł i ta sama miejscowość, ale INNE konto — częsty ślad oszustwa (19.12: „Rose the bruce 2 M”
+  // z Kampen za 250 i 270 € z dwóch kont, oba wysłane jako okazja w odstępie 33 min). To nie duplikat: analiza idzie normalnie, a wynik
+  // dostaje ostrzeżenie z linkiem do tamtego ogłoszenia. Porównanie z rowerami ocenionymi w ostatnich 3 dniach (ddf_dupes).
+  const findOtherAccount = (l) => {
+    const loc = locKey(l.location), nt = normTitle(l.title);
+    if (!l.sellerId || !loc || nt.split(" ").length < 2) return null; // jedno słowo („Mountainbike”) to za mało
+    const id = String(l.listingId);
+    let best = null;
+    for (const [key, e] of Object.entries(loadDupes())) {
+      if (key === id || (e.ids || []).includes(id) || !e.seller || e.seller === l.sellerId || e.loc !== loc) continue;
+      const cut = String(e.tp || "").lastIndexOf("|");
+      const et = String(e.tp || "").slice(0, Math.max(0, cut));
+      if (et !== nt && !titlesSimilar(nt, et)) continue;
+      if (!best || (e.t || 0) > best.t) best = { key, same: et === nt, t: e.t || 0, price: e.tp.slice(cut + 1), sent: e.kind === "deal" };
+    }
+    return best;
+  };
   // Wycena do obserwacji spadku ceny (v6.1): tylko gdy jakaś niższa cena spełniłaby próg
   const watchOf = (a, price) => {
     const pi = profitInputs(a);
@@ -4884,7 +5099,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const old = map[dupeKeyFor(map, l.listingId)];
     const w = watchOf(a, l.price);
     map[l.listingId] = {
-      tp: titlePriceKey(l), seller: l.sellerId || null, dk: descKey(l.fullDesc), ik: imgKey(l.images), t: Date.now(), kind,
+      tp: titlePriceKey(l), seller: l.sellerId || null, loc: locKey(l.location), dk: descKey(l.fullDesc), ik: imgKey(l.images), t: Date.now(), kind,
       typ: a?.typ_roweru || "?", dec: a?.decyzja || "nie", opis: String(a?._summary || a?.krotki_opis || "").slice(0, 300),
       ...(a?._decisionModel ? { m: String(a._decisionModel).slice(0, 80) } : {}), // v6.42: model, który zdecydował („Sprawdź rower”)
       ids: old?.ids || [], href: l.href || null, watchSale: w?.watchSale ?? null, watchT: w?.watchT ?? null,
@@ -5452,6 +5667,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               addLog(`✏️ Strona ogłoszenia ma inny tytuł niż lista: „${listing.title}” → „${det.title}” — oceniam od początku`, "info");
               if (listing.cardTitle == null) listing.cardTitle = listing.title;
               resetJobForTitle(job, det.title, true);
+              // v6.55: strona jest już pobrana, więc oferta wraca do analizy zaraz po etapie 1 — nie dopiero w następnym cyklu (20.12: ok. 13 min
+              // czekania). Raz na ofertę: gdyby tytuł na stronie zmieniał się przy każdym pobraniu, dalej obowiązuje jedna próba na cykl.
+              if (!job.titleRequeued) { job.titleRequeued = true; cb.attempted.delete(listing.listingId); }
               persistPending();
               continue;
             }
@@ -5518,7 +5736,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         }
         // ── Rocznik oznaczony wprost w pełnym opisie (bez lat podzespołów) ──
         const markedYear = extractMarkedYear(listing.fullDesc);
-        const minYDesc = minYearFor(listing); // v6.6: Cube — 2020
+        const minYDesc = minYearFor(listing, groqType === "elektryk_gorski" || looksElectric(listing)); // v6.6: Cube — 2020 (v6.55: tylko bez silnika)
         if (markedYear != null && markedYear < minYDesc) {
           addLog(`🕰️ Pełny opis: rocznik ${markedYear} < ${minYDesc} — odrzucono bez AI: ${listing.title}`, "info");
           rejectJob(job, { typ_roweru: "inny", decyzja: "nie", oplaca_sie: false, krotki_opis: `Odrzucone — w pełnym opisie rocznik ${markedYear} (< ${minYDesc})` });
@@ -5573,6 +5791,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             continue;
           }
         }
+
+        // v6.55: ten sam tytuł i miejscowość z innego konta — ostrzeżenie w wyniku (analiza bez zmian)
+        const other = findOtherAccount(listing);
+        listing._otherAccount = other ? `${other.same ? "ten sam" : "podobny"} tytuł i ta sama miejscowość z innego konta: https://www.kleinanzeigen.de/s-anzeige/${other.key}${other.price ? ` (${other.price}€${other.sent ? ", też okazja" : ""})` : ""} — możliwe oszustwo, sprawdź sprzedawcę` : null;
+        if (other) addLog(`👥 ${other.same ? "Ten sam" : "Podobny"} tytuł i ta sama miejscowość z innego konta (ogłoszenie ${other.key}) — dopisuję ostrzeżenie: ${listing.title}`, "info");
 
         cb.analyses++;
         cb.attempted.add(listing.listingId);
@@ -5635,6 +5858,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         removeJob(listing.listingId);
         persistPending();
         if (listing._maybeDup) analysis.ostrzezenia = [analysis.ostrzezenia, listing._maybeDup].filter(Boolean).join("; ").slice(0, 300); // v6.2
+        if (listing._otherAccount) analysis.ostrzezenia = [listing._otherAccount, analysis.ostrzezenia].filter(Boolean).join("; ").slice(0, 500); // v6.55 (na początku — nie zostanie obcięte)
         recordAnalyzed(listing, analysis, analysis.decyzja === "tak" && !job.detailNoPrice ? "deal" : analysis.decyzja); // v6.1: indeks do wykrywania duplikatów
         if (analysis.decyzja === "tak" && job.detailNoPrice) {
           const why = `wyglądało na okazję (zysk ~${analysis.przewidywany_zysk}€), ale strona ogłoszenia nie pokazała ceny — cena z listy ${listing.price ?? "?"}€ niepotwierdzona`;
@@ -5658,8 +5882,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             : analysis.odrzucenie === "sztywny" ? `sztywny widelec (bez amortyzacji)`
             : analysis.odrzucenie === "dirt_stary" ? `dirt nieznanej marki, widelec nierozpoznany, wygląda na stary`
             : analysis.odrzucenie === "dirt_stary_rok" ? `stary dirt (oszacowany rocznik do ${DIRT_OLD_EST_MAX})`
-            : analysis.odrzucenie === "stary" ? `rocznik ${analysis.fakty?.rocznik ?? "?"} sprzed ${minYearFor(listing)}`
-            : analysis.odrzucenie === "stary_oszac" ? (/zysk za mały/.test(analysis.krotki_opis || "") ? `zysk za mały; rocznik oszacowany ${analysis.fakty?.rocznik ?? "?"} < ${minYearFor(listing)}` : `rocznik oszacowany ${analysis.fakty?.rocznik ?? "?"} < ${minYearFor(listing)} — niepewny, obniżka wróci do sprawdzenia`)
+            : analysis.odrzucenie === "stary" ? `rocznik ${analysis.fakty?.rocznik ?? "?"} sprzed ${minYearFor(listing, analysis.typ_roweru === "elektryk_gorski")}`
+            : analysis.odrzucenie === "stary_oszac" ? (/zysk za mały/.test(analysis.krotki_opis || "") ? `zysk za mały; rocznik oszacowany ${analysis.fakty?.rocznik ?? "?"} < ${minYearFor(listing, analysis.typ_roweru === "elektryk_gorski")}` : `rocznik oszacowany ${analysis.fakty?.rocznik ?? "?"} < ${minYearFor(listing, analysis.typ_roweru === "elektryk_gorski")} — niepewny, obniżka wróci do sprawdzenia`)
             : analysis.odrzucenie === "ebike" ? `e-bike — wykluczone w Ustawieniach`
             : analysis.odrzucenie === "sklep" ? `nowy rower ze sklepu`
             : analysis.typ_roweru === "inny" ? `typ: inny — odrzucone automatycznie`
@@ -5713,18 +5937,34 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const persistNight = () => safeSetItem("ddf_night", JSON.stringify(nightStateRef.current));
   const nightKey = () => new Date(Date.now() - nightCheckHour * 3600e3).toLocaleDateString("sv-SE"); // jedna „noc” = jeden klucz
   const inNightWindow = () => { const h = new Date().getHours(); return ((h - nightCheckHour + 24) % 24) < NIGHT_WINDOW_H; };
+  // v6.55: o jaką część musi spaść cena, żeby ogłoszenie wróciło do analizy (0,1 = 10%); nieznana cena → środek skali
+  const nightDropNeeded = (e) => {
+    const price = Number(e.price);
+    if (!(price > 0)) return 0.2;
+    const targets = [];
+    if (e.watchSale != null) { const p = bestPriceAtMost(e.watchSale, e.watchT, price - 1); if (p != null && p >= minListingPrice) targets.push(p); }
+    if (e.nearMax != null) targets.push(e.nearMax);
+    if (e.overMax) targets.push(maxBuyOfEntry(e));
+    return targets.length ? Math.max(0, 1 - Math.max(...targets) / price) : 1;
+  };
+  // → { ids, far }: ogłoszenia do sprawdzenia (najbardziej zaległe względem swojego rytmu najpierw) i ile pominięto (za duży spadek)
   const nightCandidates = () => {
     const now = Date.now(), out = [];
+    let far = 0;
     for (const [id, e] of seenIdsRef.current) {
       if (e.rej && SEEN_HARD_REJ.has(e.rej)) continue;
       if (e.pf === "r" && !roadEnabled) continue; // v6.16: tor szos wyłączony
       if (now - (e.lastSeenAt || 0) < NIGHT_SKIP_SEEN_MS) continue;
       const watched = e.watchSale != null || e.nearMax != null;
       const overMax = e.overMax && e.price != null && e.price <= (e.pf === "r" ? Math.round(roadMaxBuyPrice * ROAD_NIGHT_CAP_FACTOR) : nightOverMaxCap);
-      if (watched || overMax) out.push({ id, pri: watched ? 0 : 1, price: e.price ?? 0 });
+      if (!watched && !overMax) continue;
+      const drop = nightDropNeeded(e), rhythm = nightRhythmOf(drop);
+      if (rhythm == null) { far++; continue; }
+      const days = (now - Math.max(e.lastSeenAt || 0, e.lastNightAt || 0)) / 864e5; // cenę znamy od ostatniego widzenia w wynikach albo sprawdzenia
+      out.push({ id, score: days / rhythm, drop });
     }
-    // najpierw z wyceną, potem „za drogie” od najbliższych limitu zakupu
-    return out.sort((a, b) => a.pri - b.pri || a.price - b.price).map(x => x.id);
+    out.sort((a, b) => b.score - a.score || a.drop - b.drop);
+    return { ids: out.map(x => x.id), far };
   };
   const inferBikeLabel = (title) => {
     const t = ` ${String(title || "").toLowerCase().replace(/[^a-z0-9äöüß.]+/g, " ")} `;
@@ -5802,10 +6042,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       addLog(`🌙 Nocne szukanie „za drogich” zakończone: ${st.discovered} nowych ogłoszeń w pamięci (${st.discoverTotal} wyszukiwań)`, "info");
     }
     if (!st.queue) {
-      st.queue = nightCandidates().slice(0, nightCheckMax);
+      const cand = nightCandidates(); // v6.55
+      st.queue = cand.ids.slice(0, nightCheckMax);
       st.total = st.queue.length;
       persistNight();
-      addLog(`🌙 Nocne sprawdzanie cen: ${st.queue.length} ogłoszeń (z wyceną do obserwacji i „za drogie” do ${nightOverMaxCap} €) — po ${batch} na cykl, bez AI, chyba że obniżka coś zmienia`, "info");
+      const rest = [cand.ids.length > st.queue.length ? `${cand.ids.length - st.queue.length} ponad limit nocy — w kolejne noce` : null,
+        cand.far ? `${cand.far} pominiętych, bo cena musiałaby spaść o ponad 40%` : null].filter(Boolean).join(" · ");
+      addLog(`🌙 Nocne sprawdzanie cen: ${st.queue.length} ogłoszeń (z wyceną do obserwacji i „za drogie” do ${nightOverMaxCap} €; im mniejsza obniżka wystarczy, tym częściej) — po ${batch} na cykl, bez AI, chyba że obniżka coś zmienia${rest ? ` · ${rest}` : ""}`, "info");
     }
     let n = 0;
     while (st.queue.length > 0 && n < batch && runningRef.current) {
@@ -7586,7 +7829,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     onCommit={v => setNightOverMaxCap(v)} style={{ width: 80 }} /></label>
                 </div>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Wyszukiwania czytają tylko pierwszą stronę wyników, więc obniżki starszych ogłoszeń przechodzą niezauważone. W nocy (przez {NIGHT_WINDOW_H} h od podanej godziny) skaner otwiera strony ogłoszeń z zapamiętaną wyceną i „za drogich” do podanej kwoty — po {NIGHT_BATCH} na cykl, w tym samym odstępie co inne zapytania. Bez kosztu AI; analiza tylko wtedy, gdy przy nowej cenie zysk przechodzi próg albo cena zeszła do limitu zakupu. Usunięte ogłoszenia wypadają z pamięci. Na początku nocy każde zaznaczone wyszukiwanie jest dodatkowo sprawdzane w cenie powyżej limitu zakupu (do kwoty „za drogie”) — nowe ogłoszenia są tylko zapamiętywane, żeby ich późniejsze obniżki nie umknęły.
+                  Wyszukiwania czytają tylko pierwszą stronę wyników, więc obniżki starszych ogłoszeń przechodzą niezauważone. W nocy (przez {NIGHT_WINDOW_H} h od podanej godziny) skaner otwiera strony ogłoszeń z zapamiętaną wyceną i „za drogich” do podanej kwoty — po {NIGHT_BATCH} na cykl, w tym samym odstępie co inne zapytania. Bez kosztu AI; analiza tylko wtedy, gdy przy nowej cenie zysk przechodzi próg albo cena zeszła do limitu zakupu. Im mniejsza obniżka wystarczy, tym częściej ogłoszenie jest sprawdzane; gdy cena musiałaby spaść o ponad 40%, jest pomijane. Usunięte ogłoszenia wypadają z pamięci. Na początku nocy każde zaznaczone wyszukiwanie jest dodatkowo sprawdzane w cenie powyżej limitu zakupu (do kwoty „za drogie”) — nowe ogłoszenia są tylko zapamiętywane, żeby ich późniejsze obniżki nie umknęły.
                 </div>
               </div>
 
@@ -7628,9 +7871,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     📂 Wybierz plik kopii
                     <input type="file" accept="application/json,.json" style={{ display: "none" }} onChange={e => pickBackup(e.target.files?.[0])} />
                   </label>
+                  <button onClick={pickLaptopBackup} className="mini-btn" style={{ padding: "7px 12px", fontSize: 12 }}>💾 Wczytaj kopię z laptopa</button>
                   {pendingImport && <button onClick={applyBackup} className="mini-btn" style={{ padding: "7px 12px", fontSize: 12, borderColor: "#ef4444", color: "#f87171" }}>📥 Wczytaj (zastąpi obecną pamięć)</button>}
                 </div>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 6 }}>Ustawienia, klucze, widziane ogłoszenia, kolejka i wyniki. Przydaje się przy zmianie komputera, przeglądarki albo adresu skanera.</div>
+                <div data-testid="auto-backup" style={{ fontSize: 12, color: autoBackup?.error ? "#f87171" : "#94a3b8", marginTop: 6 }}>
+                  Codzienna kopia na laptopie (folder data/kopie, 7 ostatnich dni, bez kluczy): {autoBackup?.at ? `ostatnia ${new Date(autoBackup.at).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${autoBackup.size ? ` · ${(autoBackup.size / 1048576).toFixed(1).replace(".", ",")} MB` : ""}` : "jeszcze nie było"}{autoBackup?.error ? ` · ostatnia próba nieudana: ${autoBackup.error}` : ""}
+                </div>
                 {backupMsg && <div style={{ fontSize: 12, color: "#f59e0b", marginTop: 6 }}>{backupMsg}</div>}
               </div>
 

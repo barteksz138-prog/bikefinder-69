@@ -110,7 +110,8 @@ await test("Cena spadła do „opłaca się do” (spadek < 20%) → ponowna ana
   const B = (p) => ({ id: "2000000408", title: "Canyon Torque AL 6", price: p });
   await run({ cfg: { minProfit: 35 }, phases: [(k) => k === "torque" ? [A, B(700)] : [], (k) => k === "torque" ? [A, B(610)] : []],
     world: { ai: ai({ decyzja: "nie", cena_zakupu_eur: 700, szacowana_sprzedaz_eur: 900 }) } }, async (app, next) => {
-    await app.waitLog(/Cykl #2 zakończony/);
+    // v6.55: czekamy na samą analizę, nie na „Cykl #2” — oferta mogła wejść dopiero w cyklu 3 (cykl 2 ruszał, zanim test podmienił listę) i test losowo nie przechodził
+    await app.waitUntil(() => genReqs(app.st).filter(b => !isVer(b)).length >= 1, 20000, "pierwsza analiza");
     await app.waitQueueEmpty(); // v6.3: analiza w tle
     assert.equal(genReqs(app.st).filter(b => !isVer(b)).length, 1);
     const seen = JSON.parse(await app.ls("ddf_seen")).find(e => e.id === "2000000408");

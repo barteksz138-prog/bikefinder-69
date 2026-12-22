@@ -3,6 +3,7 @@
 // Słucha tylko na 127.0.0.1 (z sieci nikt się nie połączy). Start: start.bat (Windows) albo `node server.mjs`.
 // Dodatkowo:
 //  - /api/migrate — przeniesienie pamięci skanera (localStorage) ze starej strony na Vercelu,
+//  - /api/backup — codzienna kopia pamięci skanera w data/kopie (v6.55),
 //  - samoaktualizacja co 10 min z GitHuba (paczka tar.gz, bez Gita),
 //  - log do logs/server.log.
 import http from "node:http";
@@ -87,6 +88,19 @@ const loadWatchdog = () => {
   }
   return wdPromise;
 };
+// ── v6.55: codzienna kopia pamięci skanera (lib/backup.mjs → data/kopie) — też ładowane dynamicznie ──
+const BACKUP_FILE = path.join(ROOT, "lib", "backup.mjs");
+let backupPromise = null;
+const loadBackups = () => {
+  if (!backupPromise) {
+    backupPromise = (async () => {
+      if (!fs.existsSync(BACKUP_FILE)) return null;
+      const m = await import(pathToFileURL(BACKUP_FILE).href);
+      return m.createBackups({ dataDir: DATA_DIR, log });
+    })().catch((e) => { log(`kopia pamięci: nie wczytano modułu — ${e?.message || e}`); backupPromise = null; return null; });
+  }
+  return backupPromise;
+};
 const localOnly = (req, res) => {
   const origin = req.headers.origin;
   if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) { res.status(403).json({ ok: false, status: 403, error: "Niedozwolony adres" }); return false; }
@@ -103,6 +117,29 @@ async function handleHeartbeat(req, res) {
   const body = await readJsonBody(req, res); if (!body) return;
   const wd = await loadWatchdog();
   return res.status(200).json(wd ? await wd.heartbeat(body) : { ok: false, error: "moduł powiadomień niedostępny" });
+}
+// v6.55: POST = kopia pamięci z karty skanera (bez kluczy), GET = lista kopii, GET ?name=… = jedna kopia. Tylko z tego komputera:
+// obca strona ma inny Origin, a przy podstawionej nazwie domeny (DNS) — inny Host.
+async function handleBackup(req, res, url) {
+  if (!localOnly(req, res)) return;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  const backups = await loadBackups();
+  if (!backups) return res.status(503).json({ ok: false, error: "Moduł kopii niedostępny — poczekaj na aktualizację serwera (do 10 min)." });
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method === "POST") {
+    let data;
+    try { data = JSON.parse((await readBody(req, MAX_MIGRATE_BODY)).toString("utf8")); }
+    catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, error: e.code === 413 ? e.message : "Niepoprawny JSON" }); }
+    const r = backups.save(data);
+    return res.status(r.ok ? 200 : 400).json(r);
+  }
+  if (req.method !== "GET") return res.status(405).json({ ok: false });
+  const name = url.searchParams.get("name");
+  if (!name) return res.status(200).json({ ok: true, files: backups.list() });
+  const text = backups.read(name);
+  if (text == null) return res.status(404).json({ ok: false, error: "Nie ma takiej kopii" });
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  return res.status(200).end(text);
 }
 // v6.44: uwagi i prompty z Discorda (do odczytu przez Claude z karty skanera); POST { id, done } — oznaczenie jako załatwione
 async function handleNotes(req, res, url) {
@@ -224,6 +261,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/discord-bridge") return await handleBridge(req, res);
     if (url.pathname === "/api/heartbeat") return await handleHeartbeat(req, res);
     if (url.pathname === "/api/uwagi") return await handleNotes(req, res, url);
+    if (url.pathname === "/api/backup") return await handleBackup(req, res, url);
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {

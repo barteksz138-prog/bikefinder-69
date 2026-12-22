@@ -42,12 +42,12 @@ await test("Analiza DeepSeekiem przez CheapDev (format OpenAI, myślenie przenie
   });
 });
 
-await test("Pusta odpowiedź DeepSeeka (502 z pośrednika) → ta sama analiza Haiku przez klucz Anthropic", async () => {
+await test("Pusta odpowiedź DeepSeeka (502 z pośrednika) → po 3 ponowieniach (v6.51) ta sama analiza Haiku przez klucz Anthropic", async () => {
   const EMPTY = { __status: 502, __json: { error: { message: "CheapDev: odpowiedź bez treści (HTTP 200)", code: 502 } } };
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : (!isVer(b) && b.model === DS) ? EMPTY : ok(b) } }, async (app) => {
     await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
-    assert.deepEqual(a.slice(0, 2).map(hop), [`cheapdev:${DS}`, "anthropic:claude-haiku-5-5"]);
+    assert.deepEqual(a.slice(0, 5).map(hop), [...Array(4).fill(`cheapdev:${DS}`), "anthropic:claude-haiku-5-5"]);
     await app.waitLog(/CheapDev nie odpowiedział .*ponawiam claude-haiku-5-5 przez klucz Anthropic/);
   });
 });
