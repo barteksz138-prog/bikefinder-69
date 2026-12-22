@@ -223,4 +223,21 @@ assert.equal(res.code, 400); assert.equal(calls.length, 0, "Freemodel bez DeepSe
 res = mkRes();
 await handler({ method: "POST", body: { provider: "apiduck-gpt", model: "gpt-6.1-terra", apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
 assert.equal(calls.length === 0 || !calls.some(c => c.url.includes("apiduck")), true, "stara nazwa apiduck-gpt nie trafia do ApiDuck");
+// v6.57: "xhigh" (extra high) — tylko klucz Anthropic, z limitem 64 000 tokenów; pośrednicy (format Anthropic i OpenAI) dostają "high"
+for (const [extra, url, effort, max] of [[{}, "api.anthropic.com", "xhigh", 64000], [{ relay: "cheapdev" }, "cheapdev.ru", "high", 32000], [{ relay: "apiduck" }, "apiduck", "high", 32000]]) {
+  calls.length = 0;
+  nextResp = okResp({ model: "claude-haiku-5-5", stop_reason: "end_turn", content: [{ type: "text", text: "{}" }], usage: { input_tokens: 1, output_tokens: 1 } });
+  res = mkRes();
+  await handler({ method: "POST", body: { provider: "anthropic", model: "claude-haiku-5-5", apiKey: "k", ...extra, messages: [{ role: "user", parts: [{ text: "x" }] }], generationConfig: { claudeEffort: "xhigh", maxOutputTokens: 600 } } }, res);
+  assert.equal(res.code, 200); assert.ok(calls[0].url.includes(url), calls[0].url);
+  const x = JSON.parse(calls[0].opts.body);
+  assert.deepEqual([x.output_config.effort, x.max_tokens, x.thinking.type], [effort, max, "adaptive"], `effort ${url}`);
+}
+{
+  calls.length = 0;
+  nextResp = okResp({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+  res = mkRes();
+  await handler({ method: "POST", body: { provider: "cheapdev-openai", model: "gpt-6.2-sol", apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }], generationConfig: { claudeEffort: "xhigh" } } }, res);
+  assert.equal(JSON.parse(calls[0].opts.body).reasoning_effort, "high");
+}
 console.log("API TESTS OK");

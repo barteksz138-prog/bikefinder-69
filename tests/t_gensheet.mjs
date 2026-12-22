@@ -11,8 +11,8 @@ const KB_BRAND_PATTERNS = { trek: /\btrek\b/i, canyon: /\bcanyon\b/i, specialize
   cube: /\bcube\b/i, radon: /\bradon\b/i, ghost: /\bghost\b/i, propain: /\bpropain\b/i, giant: /\bgiant\b/i };
 const { genSheetFor, GEN_SHEETS } = new Function("KB_BRAND_PATTERNS", `${m[0]}\nreturn { genSheetFor, GEN_SHEETS };`)(KB_BRAND_PATTERNS);
 const nm = (t, l = "") => genSheetFor(t, l)?.name ?? null;
-assert.equal(GEN_SHEETS.length, 30);
-assert.equal(new Set(GEN_SHEETS.map(g => g.name)).size, 30, "nazwy ściąg unikalne");
+assert.equal(GEN_SHEETS.length, 31); // v6.57: + Commencal Clash
+assert.equal(new Set(GEN_SHEETS.map(g => g.name)).size, 31, "nazwy ściąg unikalne");
 const cases = [
   ["Trek Slash 7 Gen 5 (2021) 29\"", "Trek Slash"], ["Trek Slash 9.9 29 enduro 2017", "Trek Slash"],
   ["Specialized Enduro Elite 2018 | Carbon", "Specialized Enduro"], ["S-Works Enduro 29", "Specialized Enduro"],
@@ -36,6 +36,7 @@ const cases = [
   ["Propain Spindrift AL 27,5", "Propain Spindrift"], ["Santa Cruz Hightower CC", "Santa Cruz Hightower"], ["Santa Cruz Megatower C", "Santa Cruz Megatower"],
   ["Santa Cruz 5010 C S", "Santa Cruz 5010"], ["Commencal Supreme DH V5", "Commencal Supreme"], ["Supreme Hoodie", null],
   ["Giant Trance X 29 2", "Giant Trance"], ["Giant Trance X E+ 1", null],
+  ["Commencal Clash Ride 2022 L", "Commencal Clash"], // v6.57
 ];
 for (const [t, exp] of cases) assert.equal(nm(t), exp, t);
 // nazwa wyszukiwania tylko, gdy tytuł nie wymienia żadnej marki
@@ -48,4 +49,6 @@ for (const g of GEN_SHEETS) assert.ok(!/^Kolory: brak pewnych danych/m.test(g.te
 // kolory dopisane do starych ściąg (Bronson i Nomad bez danych)
 for (const n of ["Specialized Stumpjumper","Specialized Enduro","Trek Slash","Canyon Torque","YT Capra","Commencal Meta","Canyon Spectral"])
   assert.ok(/Kolory \(pomocniczo/.test(GEN_SHEETS.find(g => g.name === n).text), `kolory ${n}`);
+// v6.57: lata generacji zgodne z cennikiem w bazie (Hightower 2019 = V1, 2020 = V2)
+assert.ok(/- 2016–2019 \(V1\)[\s\S]*- 2020–2021 \(V2/.test(GEN_SHEETS.find(g => g.name === "Santa Cruz Hightower").text), "Hightower");
 console.log("GEN SHEET TESTS OK");
