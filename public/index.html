@@ -1249,7 +1249,7 @@ const FULL_ONLY_MODELS = Object.entries({
   "norco": "sight|optic|range|aurum", "ns": "snabb|fuzz|soda|define", "nuke\\s?proof": "mega|reactor|giga|dissent|megawatt", "rocky\\s?mountain": "altitude|instinct|slayer|element|thunderbolt|maiden",
   "marin": "rift\\s?zone|alpine\\s?trail|wolf\\s?ridge|mount\\s?vision|attack\\s?trail", "transition": "sentinel|patrol|scout|smuggler|spire|spur|relay|repeater",
   "evil": "wreckoning|offering|following|insurgent|calling", "intense": "tracer|primer|carbine|recluse|m16|m29|sniper|tazer", "raaw": "madonna|jibb|yalla",
-  "haibike": "all\\s?mtn|full\\s?(?:seven|nine)|nduro", "merida": "e?-?one\\s?[.-]?\\s?(?:twenty|forty|sixty)", "cannondale": "moterra|jekyll|habit|trigger|scalpel", "giant": "reign|trance|stance|glory|anthem",
+  "haibike": "all\\s?(?:mtn|trail)|full\\s?(?:seven|nine)|nduro", "merida": "e?-?one\\s?[.-]?\\s?(?:twenty|forty|sixty)", "cannondale": "moterra|jekyll|habit|trigger|scalpel", "giant": "reign|trance|stance|glory|anthem",
   "scott": "gambler|strike", "lapierre": "spicy|zesty|froggy", "kona": "process|operator", "mondraker": "foxy|superfoxy|crafty|dune|summum|raze", "orbea": "rallon|occam|oiz|rise",
   "ktm": "kapoho|lycan|prowler|scarp", "conway": "e?wme", "rose": "root\\s?miller|granite\\s?chief|soul\\s?fire|uncle\\s?jimbo|ground\\s?control|pikes\\s?peak", "vitus": "escarpe|sommet|mythique",
   "polygon": "siskiu|xquarone|collosus", "yeti": "sb\\s?-?\\d+c?", "pivot": "firebird|switchblade|mach|shuttle|phoenix", "ibis": "ripmo|ripley|mojo",
@@ -1268,6 +1268,16 @@ const normalizeShock = (v, { hidden = false, sureFull = false } = {}) => {
   const nie = raw === "nie" && !hidden;
   return { jest: raw === "tak" && gdzie ? "tak" : nie && !sureFull ? "nie" : "nie_widac", gdzie, ...(nie && sureFull ? { brak: true } : {}) };
 };
+// Krótkie, osobne pytanie przed weryfikacją roweru, który może być hardtailem. Test na żywo 23.12.2026: w długim poleceniu weryfikacji Qwen dalej
+// „widział” amortyzator w Levo HT, a na samo to pytanie odpowiedział dobrze 6 na 6 (14–30 s, do 24 tys. tokenów z salda).
+const SHOCK_PHOTOS_MAX = 8; // tyle samo i tych samych zdjęć, co przepuszcza CheapDev przy weryfikacji — numery zdjęć się zgadzają
+const shockQuestion = (n) => `${n === 1 ? "Na zdjęciu" : `Na zdjęciach (${n})`} jest rower z ogłoszenia. Odpowiedz na jedno pytanie: czy ten rower ma TYLNY AMORTYZATOR (damper)?
+To krótki tłumik między przednią częścią ramy a ruchomym wahaczem. Hardtail go nie ma: tylne rurki są na stałe przyspawane do rury podsiodłowej. Akumulator, bidon, zapięcie, osłona albo dodatkowa poprzeczka w ramie to nie amortyzator.
+Obejrzyj zdjęcia, na których widać rower z boku. NIE wnioskuj z modelu roweru ani z napisów na ramie.
+• "tak" — tylko gdy wskażesz zdjęcie i miejsce amortyzatora;
+• "nie" — widać tylny trójkąt i amortyzatora w nim nie ma;
+• "nie_widac" — zdjęcia tego nie rozstrzygają.
+Odpowiedz samym JSON-em: {"jest": "tak" | "nie" | "nie_widac", "gdzie": "max 15 słów po polsku, bez podwójnych cudzysłowów: numer zdjęcia i miejsce amortyzatora albo co jest zamiast niego"}`;
 // v6.54: e-MTB na najtańszym widelcu (Suntour XCR / XCM / XCT / XCE, RST) — bez „na granicy”
 const EMTB_CHEAP_FORK_RE = /\b(?:sr\s*)?suntour\s*(?:xc[rmte]|zeron)\b|\bxc[rmte]\s*3[02]\b|\brst\b/i;
 // Tylko dla testów: window.__DDF_TEST = { apiduckTimeoutMs, apiduckRelayTimeoutMs, aiTimeoutMs, freemodelPauseMs, backupDelayMs } skraca te czasy
@@ -1395,7 +1405,7 @@ const OFFLINE_AFTER_ERRORS = 3;
 const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wyszukiwaniami (+ losowo do 1,5 s); w v5.11 było 3 s — za szybko (blokady)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
 // Ważne zdarzenia do dziennika (oprócz wszystkich błędów): start/stop, wysłane alerty, blokady, budżet, autostart
-const EVENT_RE = /^(🚀|⏹|⛔|📨 Wysłano|🤏 Wysłano|❓ Zaległa|🔁|💰 .*wyczerp|🏷️ Wersja|⏱ Weryfikacja)/; // v6.60: + czas weryfikacji
+const EVENT_RE = /^(🚀|⏹|⛔|📨 Wysłano|🤏 Wysłano|❓ Zaległa|🔁|💰 .*wyczerp|🏷️ Wersja|⏱ Weryfikacja|🔩)/; // v6.60: + czas weryfikacji i krótkie pytanie o amortyzator
 // Znane dirty / slopestyle — Groq bywa przekonany, że to "inny" albo "stary" (sztywny tył, 26" to w dirtach norma)
 const DIRT_MODEL_RE = /(the\s*bruce|two\s*6\s*player|two6player|dartmoor\s+(gamer|shine)|stitched|specialized\s+p\.?\s?(3|26|24)\b|p\.?\s?slope|dirt\s*love|commencal\s+absolut|radon\s+slush|marin\s+alcatraz|trickshot|ns\s*(bikes\s+)?(movement|zircus|metropolis|decade|capital)|santa\s*cruz\s+jackal|voltage\s*yz|norco\s+rampage|kona\s+shonky|flying\s*circus|trek\s+ticket)/i;
 // Tytuł wskazujący na samą część — wtedy "inny" od Groqa zostaje (nie ratujemy znanym modelem)
@@ -3036,7 +3046,7 @@ function App() {
       // v5.14: koszt KAŻDEGO zapytania w logu — tokeny wejścia (w tym z cache i zapis do cache), wyjścia (z myśleniem), zdjęcia
       addLog(`💲 ${usedModel}${viaLabel} [${stage}]: wejście ${u.promptTokenCount || 0} tok (z cache ${u.cachedContentTokenCount || 0}${u.cacheWriteTokenCount ? `, zapis do cache ${u.cacheWriteTokenCount}` : ""}), wyjście ${(u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0)} tok${nImg ? `, zdjęć ${nImg}` : ""}, czas ${Math.round(ms / 1000)} s → ${(usd * USD_PLN_RATE * 100).toFixed(2)} gr`, "info");
     }
-    if (role === "ver") addLog(`⏱ Weryfikacja: ${RELAY_MODEL_LABELS[usedModel] || usedModel}${viaLabel} — odpowiedź po ${Math.round(ms / 1000)} s`, "info"); // v6.60: widać, czy 180 s wystarcza
+    if (role === "ver" && stage === "weryfikacja") addLog(`⏱ Weryfikacja: ${RELAY_MODEL_LABELS[usedModel] || usedModel}${viaLabel} — odpowiedź po ${Math.round(ms / 1000)} s`, "info"); // v6.60: widać, czy 180 s wystarcza
     return { ...data, _decisionModel: usedModel };
   };
 
@@ -4357,7 +4367,12 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           // v6.60: tylny amortyzator z osobnego pola. „nie” w weryfikacji: full = hardtail bez silnika → odrzucony, e-MTB = e-hardtail (niżej).
           // „nie” w pierwszej analizie: tylko bez „na granicy” — rozstrzyga weryfikator, żeby pomyłka tańszego modelu nie zgubiła okazji.
-          const shock = !road && (typ === "full" || typ === "elektryk_gorski") ? normalizeShock(parsed.tylny_amortyzator, { hidden: shockHidden, sureFull }) : null;
+          let shock = !road && (typ === "full" || typ === "elektryk_gorski") ? normalizeShock(parsed.tylny_amortyzator, { hidden: shockHidden, sureFull }) : null;
+          // Weryfikacja a krótkie pytanie o amortyzator: „nie” przy „tak” z pytania → tylko ostrzeżenie; „tak” przy „nie” z pytania → „niepewne” (niżej)
+          const ask = opts.verify && (typ === "full" || typ === "elektryk_gorski") ? opts.shockAsk || null : null;
+          const shockSplit = ask?.jest === "tak" && shock?.jest === "nie";
+          if (shockSplit) shock = { ...shock, jest: "nie_widac" };
+          const shockClash = ask?.jest === "nie" && shock?.jest !== "nie";
           parsed.tylny_amortyzator = shock;
           const shockTxt = shock?.gdzie ? ` (${shock.gdzie})` : "", shockAi = aiName(data?._decisionModel || modelForCall || geminiModel); // model, który naprawdę odpowiedział
           const plainHardtail = typ === "full" && shock?.jest === "nie";
@@ -4681,6 +4696,12 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             parsed.bez_wartosci_powod = `e-MTB na najtańszym widelcu (${String(parsed.widelec?.model || parsed.widelec).slice(0, 40)})`;
           }
           if ((plainHardtail || emtbNoShock) && !parsed.bez_wartosci) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "hardtail — brak tylnego amortyzatora"; } // v6.60
+          if (shockClash && parsed.decyzja === "tak" && !parsed.hardtail) {
+            addLog(`ℹ️ Krótkie pytanie: brak tylnego amortyzatora (${ask.gdzie || "bez opisu"}), a weryfikacja go zakłada${shockTxt} — „tak” zmieniam na „niepewne” — ${listing.title}`, "info");
+            parsed.decyzja = "niepewne";
+            parsed.niepewne_kategoria = "inne";
+            parsed.powod_decyzji = `możliwy hardtail: osobne sprawdzenie zdjęć nie widzi tylnego amortyzatora${ask.gdzie ? ` (${ask.gdzie})` : ""}`;
+          }
           if (typeConflict) parsed._typeConflict = modelTyp;
           if (parsed.decyzja === "niepewne" && !parsed.niepewne_kategoria) parsed.niepewne_kategoria = "inne";
           if (parsed.decyzja !== "niepewne") parsed.niepewne_kategoria = null;
@@ -4750,7 +4771,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           // v6.60: e-MTB, w którym nie widać tylnego amortyzatora, a ani model, ani tekst nie mówi, że to full (Levo, Powerfly… bywają hardtailami) → do sprawdzenia;
           // pewny full, a AI pisze, że amortyzatora nie ma → może brakować części
           const shockWarn = parsed.hardtail || parsed.odrzucenie || typ === "inny" ? null : shock?.brak ? "na zdjęciach nie widać tylnego amortyzatora — sprawdź, czy jest w komplecie"
-            : typ === "elektryk_gorski" && (shock?.jest === "nie_widac" || emtbNoShock) && !sureFull ? "nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail" : null;
+            : !sureFull && (shockSplit || (typ === "elektryk_gorski" && (shock?.jest === "nie_widac" || emtbNoShock))) ? "nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail" : null;
           if (shockWarn) parsed.ostrzezenia = [shockWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v6.16: w szosie / gravelu o cenie decyduje grupa osprzętu i hamulce — nierozpoznane albo tylko z wyglądu → do sprawdzenia
           const driveWarn = road && !parsed.odrzucenie && typ !== "inny" ? drivetrainNeedsCheck(parsed.naped) : null;
@@ -4956,6 +4977,28 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         krotki_opis: `${UNCERTAIN_LABELS.za_malo_opisu} — wyglądało na okazję, ale pełny opis był niedostępny (ocena z fragmentu): ${current.krotki_opis}` };
     }
 
+    // ── v6.60: krótkie pytanie o tylny amortyzator ── tylko rower, który może być hardtailem: model ma obie wersje albo jest nieznany,
+    // a sprzedawca nie pisze o pełnym zawieszeniu. Brak odpowiedzi niczego nie blokuje — rozstrzyga sama weryfikacja.
+    let shockAsk = null;
+    if (!road && !sureFull && allPhotos.length > 0 && !current.hardtail && ["full", "elektryk_gorski"].includes(current.typ_roweru)) {
+      const [askOv, askOpts] = stepConfig({ ...plan.ver, level: "low" });
+      const askPhotos = allPhotos.length > SHOCK_PHOTOS_MAX ? [...allPhotos.slice(0, SHOCK_PHOTOS_MAX - 1), allPhotos[allPhotos.length - 1]] : allPhotos;
+      try {
+        const data = await callGemini(shockQuestion(askPhotos.length), askOv, null, askOpts.model && askOpts.model !== geminiModel ? askOpts.model : null, askPhotos, null, false,
+          "amortyzator", askOpts.model ? { ...(routeMode || {}), role: "ver" } : routeMode || null);
+        if (data?.error) throw new Error(data.error.message || "błąd modelu");
+        const txt = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join("").match(/\{[\s\S]*\}/)?.[0] || "";
+        let ans = null;
+        try { ans = JSON.parse(txt); } catch { ans = JSON.parse(repairJsonText(txt)); }
+        if (Number(data.imagesAttached) > 0) shockAsk = normalizeShock(ans); // bez zdjęć odpowiedź nic nie znaczy
+        if (shockAsk) addLog(`🔩 Tylny amortyzator — krótkie pytanie do ${aiName(data._decisionModel || strongModel)}: ${{ tak: "jest", nie: "nie ma", nie_widac: "nie widać" }[shockAsk.jest]}${shockAsk.gdzie ? ` (${shockAsk.gdzie})` : ""} — ${listing.title}`, "info");
+      } catch (e) {
+        if (!runningRef.current) return { _aborted: true, _first: current };
+        addLog(`⚠️ Krótkie pytanie o tylny amortyzator bez wyniku (${String(e?.message || e).slice(0, 80)}) — rozstrzygnie sama weryfikacja — ${listing.title}`, "info");
+      }
+      if (!runningRef.current) return { _aborted: true, _first: current };
+    }
+
     // ── Weryfikacja okazji — "adwokat diabła" ─────────────────────────────────────────────
     // Ponowne zadanie TEGO SAMEGO pytania zwykle powtarza ten sam błąd. Dlatego weryfikator dostaje
     // INNE zadanie: szukać powodów, dla których to NIE jest okazja, i wycenić rower od nowa.
@@ -4966,7 +5009,7 @@ Wcześniejsza analiza uznała to ogłoszenie za OKAZJĘ: rocznik ${fk.rocznik ??
 Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — tylko część zysku. Twoim zadaniem jest SZUKAĆ POWODÓW, dla których to NIE jest okazja. Sprawdź po kolei:
 1. ROCZNIK — czy nazwa modelu, standard kół (26"/650B), napęd (przednia przerzutka / 3x / 2x = rower sprzed ${MIN_BIKE_YEAR}, wyjątki jak w KROKU 1), zawieszenie albo cytowany test wskazują na rower sprzed ${MIN_BIKE_YEAR}? (W dircie liczy się tylko rocznik PODANY w ogłoszeniu — oszacowany nie jest powodem do "nie".) Porównaj osprzęt z bike checkami modelu, datami podzespołów i znacznikami roweru sprzed 2017 z bazy. (Sam brak rocznika w ogłoszeniu to norma — NIE jest powodem do odrzucenia.)${brandMin ? ` Dla marki ${BRAND_NAMES[brandMin.brand] || brandMin.brand} minimalny rocznik to ${minYear}${brandMin.notEmtb ? " (bez silnika)" : ""} — starszy → "nie".` : ""}
 2. E-BIKE — czy rower ma silnik/akumulator (Wh, Fazua, Bosch, Shimano Steps/EP, Brose)?${["full", "elektryk_gorski"].includes(current.typ_roweru) ? `
-2a. TYLNY AMORTYZATOR — ${current.tylny_amortyzator?.jest === "nie" ? `wcześniejsza analiza go NIE widzi${current.tylny_amortyzator.gdzie ? ` (${current.tylny_amortyzator.gdzie})` : ""} — rozstrzygnij` : "wcześniejsza analiza mogła go założyć z nazwy modelu"}. Znajdź go na konkretnym zdjęciu i wpisz numer zdjęcia oraz miejsce w "tylny_amortyzator" (zasady TYLNY AMORTYZATOR). ${sureFull ? "Ten rower jest fullem (wynika to z modelu albo z opisu), więc gdy zdjęcie pokazuje puste miejsce po amortyzatorze, to brak części — uwzględnij go w wycenie, a typu nie zmieniaj"
+2a. TYLNY AMORTYZATOR — ${shockAsk?.jest === "nie" ? `osobne sprawdzenie samych zdjęć mówi, że go NIE MA${shockAsk.gdzie ? ` (${shockAsk.gdzie})` : ""} — rozstrzygnij` : shockAsk?.jest === "tak" ? `osobne sprawdzenie samych zdjęć go widzi (${shockAsk.gdzie}) — potwierdź` : current.tylny_amortyzator?.jest === "nie" ? `wcześniejsza analiza go NIE widzi${current.tylny_amortyzator.gdzie ? ` (${current.tylny_amortyzator.gdzie})` : ""} — rozstrzygnij` : "wcześniejsza analiza mogła go założyć z nazwy modelu"}. Znajdź go na konkretnym zdjęciu i wpisz numer zdjęcia oraz miejsce w "tylny_amortyzator" (zasady TYLNY AMORTYZATOR). ${sureFull ? "Ten rower jest fullem (wynika to z modelu albo z opisu), więc gdy zdjęcie pokazuje puste miejsce po amortyzatorze, to brak części — uwzględnij go w wycenie, a typu nie zmieniaj"
       : `Nie ma go → to hardtail: ${current.typ_roweru === "full" ? "rower bez silnika odrzuć (\"typ_roweru\": \"inny\", decyzja \"nie\")" : "e-MTB wyceń z pasma e-hardtaili"}`}.` : ""}
 3. SKLEP — czy to nowy rower ze sklepu w cenie detalicznej (Onlineshop, Lieferzeit, "Zustand: Neu")?
 4. CENA NOWEGO — czy szacunek nie jest zakotwiczony na "Neupreis"/"NP"/"UVP"?
@@ -4980,7 +5023,7 @@ Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — t
 Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej analizy. Decyzja "tak" tylko wtedy, gdy żaden punkt nie podważa okazji. Odpowiedz w tym samym formacie JSON co wyżej (z polem "fakty").`;
     addLog(`🕵️ Weryfikacja okazji — adwokat diabła (${stepLabel(plan.ver)}${allPhotos.length > 0 ? `, wszystkie zdjęcia: ${allPhotos.length}` : ""}${typeConflictNote ? ", do rozstrzygnięcia: sprzeczny typ" : ""}) — ${listing.title}`, "info");
     const [verOv, verOpts] = stepConfig(plan.ver);
-    const verified = await attemptAnalysis(verOv, { ...verOpts, extra: verifyNote, images: allPhotos.length > 0 ? allPhotos : null, verify: true, stage: "weryfikacja" });
+    const verified = await attemptAnalysis(verOv, { ...verOpts, extra: verifyNote, images: allPhotos.length > 0 ? allPhotos : null, verify: true, shockAsk, stage: "weryfikacja" });
     if (verified?._aborted || verified?._fatal) return { ...verified, _first: current }; // v5.14: wznowimy od weryfikacji
     if (verified?._budget) {
       // Nie wysyłamy niezweryfikowanej okazji, ale też jej nie chowamy do przyszłego miesiąca — do ręcznego sprawdzenia

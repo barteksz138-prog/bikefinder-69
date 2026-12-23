@@ -217,6 +217,49 @@ await test("Full bez silnika: pierwsza analiza nie widzi amortyzatora → rozstr
   }, { ...NEAR, tylny_amortyzator: shock });
 });
 
+const isAsk = (b) => promptOf(b).includes("Odpowiedz na jedno pytanie: czy ten rower ma TYLNY AMORTYZATOR (damper)?");
+const ASK = (o) => geminiResp(JSON.stringify(o), { imagesAttached: 3 });
+const imgsOf = (b) => (b.imageUrls || []).length;
+
+await test("Krótkie pytanie o amortyzator przed weryfikacją Levo: Qwen na „low”, najwyżej 8 zdjęć; „nie” + „tak” z weryfikacji → „niepewne”, zgodne „nie” → e-hardtail", async () => {
+  const run = (ask, ver, check, images = 12) => twoPhase({ cards: [LEVO], cfg: RELAY, world: { detail: () => ({ desc: EB, images }), ai: (b) => isAsk(b) ? ask : eb({ tylny_amortyzator: isVer(b) ? ver : GDZIE_TAK }) } }, check);
+  await run(ASK(GDZIE_NIE), GDZIE_TAK, async (app) => {
+    const r = await resOf(app, LEVO.id), g = genReqs(app.st), q = g.filter(isAsk), v = g.filter(isVer);
+    assert.equal(r.decyzja, "niepewne"); assert.equal(r.hardtail, false);
+    assert.match(r.krotki_opis, /możliwy hardtail: osobne sprawdzenie zdjęć nie widzi tylnego amortyzatora \(zdj\. 1: rurki przyspawane do rury podsiodłowej\)/);
+    assert.deepEqual(q.map(hop), [`cheapdev:${QWEN}`]); assert.equal(q[0].generationConfig.reasoningEffort, "low"); assert.equal(imgsOf(q[0]), 8);
+    assert.ok(promptOf(q[0]).startsWith("Na zdjęciach (8) jest rower z ogłoszenia.")); assert.ok(!promptOf(q[0]).includes("Levo"), "bez nazwy modelu — żeby nie podpowiadać");
+    assert.equal(v.length, 1);
+    assert.ok(promptOf(v[0]).includes("2a. TYLNY AMORTYZATOR — osobne sprawdzenie samych zdjęć mówi, że go NIE MA (zdj. 1: rurki przyspawane do rury podsiodłowej) — rozstrzygnij."));
+    assert.equal(deals(app.st).length, 0);
+    await app.waitLog(/🔩 Tylny amortyzator — krótkie pytanie do Qwen: nie ma \(zdj\. 1/);
+    assert.equal(await app.countLogs(/⏱ Weryfikacja:/), 1, "czas tylko dla samej weryfikacji");
+  });
+  await run(ASK(GDZIE_NIE), GDZIE_NIE, async (app) => { const r = await resOf(app, LEVO.id); assert.equal(r.hardtail, true); assert.equal(r.decyzja, "nie"); assert.equal(app.st.discord.filter(d => JSON.stringify(d.payload).includes(LEVO.title)).length, 0); });
+});
+
+await test("Krótkie pytanie: „tak” przy „nie” z weryfikacji → okazja z ostrzeżeniem; brak odpowiedzi, zepsuty JSON albo brak zdjęć → rozstrzyga sama weryfikacja", async () => {
+  const run = (ask, ver, check, images = 3) => twoPhase({ cards: [LEVO], cfg: RELAY, world: { detail: () => ({ desc: EB, images }), ai: (b) => isAsk(b) ? ask : eb({ tylny_amortyzator: isVer(b) ? ver : GDZIE_TAK }) } }, check);
+  await run(ASK(GDZIE_TAK), GDZIE_NIE, async (app) => {
+    await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
+    assert.match(JSON.stringify(deals(app.st)[0].payload), /nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail/);
+    assert.ok(promptOf(genReqs(app.st).find(isVer)).includes("osobne sprawdzenie samych zdjęć go widzi (zdj. 2: pod rurą górną, napis RockShox) — potwierdź."));
+  });
+  for (const [ask, images, asks] of [[ASK(GDZIE_TAK), 3, 1], [geminiResp("nie wiem", { imagesAttached: 3 }), 3, 1], [geminiResp(JSON.stringify(GDZIE_NIE), { imagesAttached: 0 }), 3, 1], [ASK(GDZIE_NIE), 0, 0]]) await run(ask, GDZIE_TAK, async (app) => {
+    await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
+    assert.equal(genReqs(app.st).filter(isAsk).length, asks);
+  }, images);
+});
+
+await test("Krótkie pytanie tylko tam, gdzie rower może być hardtailem: pewny full, AI już mówi „hardtail” i zwykłe „nie” — bez pytania", async () => {
+  const run = async (card, desc, ai, asks) => twoPhase({ cards: [card], cfg: RELAY, world: { detail: () => ({ desc, images: 3 }), ai: (b) => isAsk(b) ? ASK(GDZIE_TAK) : ai(b) } }, async (app) => { await resOf(app, card.id); assert.equal(genReqs(app.st).filter(isAsk).length, asks, card.title); });
+  await run(T(1), GOOD, () => YES({ tylny_amortyzator: GDZIE_TAK }), 0);
+  await run({ id: "6000000054", title: "Specialized Epic Torque Test", price: 900 }, GOOD, () => YES({ tylny_amortyzator: GDZIE_TAK }), 1);
+  await run(LEVO, EB + " Vollgefedert.", () => eb({ tylny_amortyzator: GDZIE_TAK }), 0);
+  await run(LEVO, EB, () => eb({ tylny_amortyzator: GDZIE_NIE, hardtail: true }), 0);
+  await run(LEVO, EB, () => eb({ tylny_amortyzator: GDZIE_TAK, decyzja: "nie", szacowana_sprzedaz_eur: 700, przewidywany_zysk: -70 }), 0);
+});
+
 await test("Pewny full (model tylko z pełnym zawieszeniem albo „Fully” w tekście): „nie” na zdjęciach nie odrzuca okazji, tylko dopisuje ostrzeżenie; e-MTB też", async () => {
   const WARN = /na zdjęciach nie widać tylnego amortyzatora — sprawdź, czy jest w komplecie/;
   const warnOf = (app) => Object.fromEntries(deals(app.st)[0].payload.embeds[0].fields.map(x => [x.name, x.value]))["⚠️ Do sprawdzenia"] || "";
@@ -229,7 +272,7 @@ await test("Pewny full (model tylko z pełnym zawieszeniem albo „Fully” w te
   });
   await run({ id: "6000000052", title: "Specialized Epic Torque Test", price: 900 }, GOOD + " Fully mit 120 mm.", () => YES({ tylny_amortyzator: GDZIE_NIE }), async (app) => assert.match(warnOf(app), WARN));
   // e-MTB: Trek Rail jest tylko fullem — nawet „hardtail”: true od AI nie ucina wyceny
-  await run({ id: "6000000053", title: "Trek Rail 5 Torque Test", price: 700 }, EB, () => eb({ tylny_amortyzator: GDZIE_NIE, hardtail: true }), async (app) => {
+  for (const title of ["Trek Rail 5 Torque Test", "Haibike AllTrail 3 Torque Test"]) await run({ id: "6000000053", title, price: 700 }, EB, () => eb({ tylny_amortyzator: GDZIE_NIE, hardtail: true }), async (app) => {
     const r = await resOf(app, "6000000053");
     assert.equal(r.hardtail, false); assert.equal(r.szacowana_sprzedaz_eur, 1290); assert.match(warnOf(app), WARN);
     await app.waitLog(/ℹ️ e-MTB: Qwen zaznaczył hardtaila, ale ten model jest tylko fullem — pomijam/);
