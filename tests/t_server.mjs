@@ -14,7 +14,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-srv-"));
 process.env.DDF_DATA_DIR = path.join(TMP, "data");
 process.env.DDF_LOG_DIR = path.join(TMP, "logs");
 process.env.DDF_QUIET = "1";
-const { server, untar, applyFiles, scrapePage } = await import(path.join(ROOT, "server.mjs"));
+const { server, untar, applyFiles, scrapePage, loadBot } = await import(path.join(ROOT, "server.mjs"));
 await new Promise(r => server.listen(0, "127.0.0.1", r));
 const PORT = server.address().port;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -57,6 +57,18 @@ r = await fetch(`${BASE}/api/discord-bridge`, { method: "POST", body: JSON.strin
 assert.match((await r.json()).error, /nie jest skonfigurowany/);
 r = await fetch(`${BASE}/api/discord-bridge`);
 assert.equal(r.status, 405);
+// v6.64: tłumacz rozmowy — karta skanera czeka na zlecenie; zerwane połączenie go nie gubi, a czekanie nie zapełnia logu
+r = await fetch(`${BASE}/api/reply-wait`); assert.equal(r.status, 405);
+r = await fetch(`${BASE}/api/reply-wait`, { method: "POST", headers: { Origin: "https://evil.example" } }); assert.equal(r.status, 403);
+{
+  const { replies } = await loadBot(), pause = (ms) => new Promise((res) => setTimeout(res, ms)), wait = (signal) => fetch(`${BASE}/api/reply-wait`, { method: "POST", signal }).then((x) => x.json());
+  assert.equal(replies.alive(), false, "żadna karta nie czeka");
+  const waiting = wait(); await pause(200); assert.equal(replies.alive(), true);
+  const asked = replies.ask({ text: "Weg." }, "a"), { job } = await waiting; assert.equal(job.text, "Weg."); assert.equal(replies.done(job.id, job.lease, { reply: 1 }), true); assert.deepEqual(await asked, { reply: 1 });
+  const stop = new AbortController(), dead = wait(stop.signal).catch(() => "zerwane"); await pause(150); stop.abort(); assert.equal(await dead, "zerwane"); await pause(150);
+  const asked2 = replies.ask({ text: "Moin" }, "b"), next = await wait(); assert.equal(next.job.text, "Moin", "zlecenie czeka na następną kartę"); replies.done(next.job.id, next.job.lease, { reply: 2 }); assert.deepEqual(await asked2, { reply: 2 });
+  r = await fetch(`${BASE}/api/log?lines=100`); assert.ok(!/reply-wait/.test(await r.text()), "czekanie nie trafia do logu");
+}
 // v6.44: znak życia karty i odczyt uwag / promptów
 r = await fetch(`${BASE}/api/heartbeat`, { method: "POST", body: JSON.stringify({ running: false, webhook: "" }) });
 assert.equal(r.status, 200); assert.equal((await r.json()).ok, true);

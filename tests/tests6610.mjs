@@ -30,7 +30,7 @@ await test("Bot: okazja i „na granicy” mają wiadomość z płatnością z u
     const d = published(app, "deal"), n = published(app, "near");
     const m = msgOf(d.payload);
     assert.match(m, /^```\nHallo,\nist das Rad noch zu haben\? Wie viele Kilometer hat das Rad, und wie gut hält der Akku\?\nIch wohne in Polen, ein Fahrer würde das Rad für mich abholen\. .*Echtzeitüberweisung.*auf Ihrem Konto ist\.\nWäre das für Sie in Ordnung\?\nViele Grüße\nJan\n```$/);
-    assert.deepEqual(d.deal, { location: "74906 Bad Rappenau", ebike: true });
+    assert.ok(d.deal.limit >= 900 && d.deal.limit < 1700, `v6.64: najwyższa opłacalna cena, ${d.deal.limit}`); assert.deepEqual({ ...d.deal, limit: 0 }, { location: "74906 Bad Rappenau", ebike: true, limit: 0 });
     const mn = msgOf(n.payload);
     assert.match(mn, /Bremsbeläge verschlissen, Schaltung einstellen\), und der Transport nach Polen kommt noch dazu\. Deshalb könnte ich Ihnen \d+ € anbieten\.\nEin Fahrer würde das Rad für mich abholen\./); assert.ok(!/bar bezahlen/.test(mn), "bez obietnicy gotówki"); assert.equal(n.deal.location, "56072 Koblenz");
     assert.ok(mn.includes(`${n.deal.offer} €`) && n.deal.offer <= n.deal.maxPrice && n.deal.maxPrice < 1100 && n.deal.profit > 0, "kwoty „na granicy” dla bota"); assert.ok(!("offer" in d.deal));

@@ -74,7 +74,7 @@ await test("Okazja wychodzi z przyciskami statusu i transportu, „na granicy”
   const [, ok] = await w.publish(); assert.equal(ok.ok, true);
   const sent = w.calls.find((c) => c.method === "POST" && c.url === `/channels/${DEAL}/messages`).body;
   assert.deepEqual(ids(sent.components[0]), ["take", "wrote", "replied", "bought", "lost"].map((k) => `deal:${k}:${LID}`));
-  assert.equal(ids(sent.components[1])[0], `tr:open:${LID}:0`); assert.match(ids(sent.components[1])[1], /^bike:correct:/);
+  assert.deepEqual(ids(sent.components[1]).slice(0, 2), [`deal:text:${LID}`, `tr:open:${LID}:0`]); assert.match(ids(sent.components[1])[2], /^bike:correct:/); // v6.64: najpierw wiadomość do skopiowania
   assert.equal(sent.embeds[0].fields.length, EMBED.fields.length, "na początku bez pól statusu");
   assert.equal(w.rec().region, "74"); assert.equal(w.rec().messageId, MSG); assert.equal(w.rec().price, 1200);
   await w.publish({ category: "near", evaluation: { url: LINK.replace(LID, "3593321535"), title: "Neuron", verdict: "near", model: "m", reason: "r", priceEur: 950 } });
@@ -96,7 +96,7 @@ await test("Biorę → status w wiadomości; kolega bez uprawnień i drugi chęt
   const no = await w.click(`deal:take:${LID}`, MATE); assert.equal(no.type, 4); assert.equal(no.data.flags, 64); assert.match(no.data.content, /\/ustaw osoba/); assert.equal(w.rec().status, null);
   const r = await w.click(`deal:take:${LID}`); assert.equal(r.type, 7, "zmienia tę samą wiadomość");
   assert.match(fieldOf(r.data, "📌 Status"), /Bierze \*\*Szef\*\* · <t:\d+:R>/); assert.equal(r.data.embeds[0].fields[0].name, "📌 Status", "status na górze");
-  assert.equal(r.data.components[0].components[0].style, 3); assert.equal(r.data.components[1].components[0].style, 1, "transport podświetlony, gdy ktoś bierze rower");
+  assert.equal(r.data.components[0].components[0].style, 3); assert.equal(r.data.components[1].components.find((c) => /^tr:open/.test(c.custom_id)).style, 1, "transport podświetlony, gdy ktoś bierze rower");
   assert.ok(fieldOf(r.data, MESSAGE_FIELD), "wiadomość do sprzedawcy zostaje");
   const perm = await w.command({ name: "ustaw", options: [{ name: "osoba", type: 1, options: [{ name: "kto", value: MATE.user.id }] }] }); assert.match(perm.data.content, /może klikać/);
   const taken = await w.click(`deal:wrote:${LID}`, MATE); assert.equal(taken.type, 4); assert.match(taken.data.content, /prowadzi już \*\*Szef\*\*/); assert.equal(w.rec().status, "take");

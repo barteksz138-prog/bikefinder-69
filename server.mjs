@@ -76,7 +76,7 @@ export const scrapePage = async (url) => {
 // starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
 const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
 let botPromise = null;
-const loadBot = () => {
+export const loadBot = () => {
   if (!botPromise) {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
@@ -192,6 +192,21 @@ async function handleBridge(req, res) {
   return res.status(code).json(out);
 }
 
+// v6.64: tłumacz rozmowy ze sprzedawcą — karta skanera wisi na tym zapytaniu, aż ktoś na Discordzie wklei wiadomość
+async function handleReplyWait(req, res) {
+  if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Dozwolony tylko POST." });
+  const origin = req.headers.origin;
+  if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  req.resume();
+  const bot = await loadBot();
+  if (!bot?.replies) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
+  const gone = new AbortController();
+  res.on("close", () => { if (!res.writableFinished) gone.abort(); });
+  const job = await bot.replies.wait(25000, gone.signal);
+  if (gone.signal.aborted) { if (job) bot.replies.release(job.id, job.lease); return; } // karta zniknęła w tej samej chwili — zlecenie wraca do kolejki
+  return res.status(200).json({ ok: true, job });
+}
+
 // Odpowiedź w stylu Vercela: res.status(…).json(…) / .send(…) / .end()
 const vercelRes = (res) => {
   res.status = (code) => { res.statusCode = code; return res; };
@@ -262,6 +277,8 @@ export const server = http.createServer(async (req, res) => {
   const started = Date.now();
   const url = new URL(req.url, `http://${HOST}:${PORT}`);
   const name = API[url.pathname];
+  // v6.64: tu karta skanera czeka na zlecenie tłumaczenia (do 25 s, w kółko). To nie praca, więc nie wstrzymuje restartu po aktualizacji ani nie zapełnia logu.
+  if (url.pathname === "/api/reply-wait") return void handleReplyWait(req, res).catch((e) => { log(`BŁĄD ${url.pathname}: ${e?.message || e}`); try { res.end(); } catch {} });
   inFlight++;
   res.on("close", () => {
     inFlight--;

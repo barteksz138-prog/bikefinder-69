@@ -1,6 +1,6 @@
 # Bike Finder 69 jako bot Discord (v6.41, laptop)
 
-Bot zastępuje webhooki. Wysyła okazje, szosy, oferty „na granicy”, niepewne i komunikaty o problemach. Pod każdą oceną jest przycisk **Popraw ocenę**, a pod okazjami także statusy i **🚚 Transport**. Komenda `/panel` daje przycisk **Sprawdź rower**: wklejasz link z Kleinanzeigen, a skaner ocenia ogłoszenie swoim modelem i zasadami.
+Bot zastępuje webhooki. Wysyła okazje, szosy, oferty „na granicy”, niepewne i komunikaty o problemach. Pod każdą oceną jest przycisk **Popraw ocenę**, a pod okazjami także statusy i **🚚 Transport**. Komenda `/panel` daje przyciski **Sprawdź rower** (wklejasz link z Kleinanzeigen, a skaner ocenia ogłoszenie swoim modelem i zasadami), **🔤 Przetłumacz** i **🧭 Odbiory**. Panel wysłany przed v6.64 nie ma dwóch ostatnich, więc wpisz `/panel` jeszcze raz.
 
 Bot działa na serwerze skanera na laptopie (`server.mjs`). Łączy się z Discordem sam, przez stałe połączenie wychodzące (Gateway). **Nie potrzebuje publicznego adresu, Vercela ani bazy Redis.** Ustawienia trzyma w `C:\bikefinder\data\discord-bot.json`, oceny w `data\discord-oceny.json`, a uwagi w `data\discord-uwagi.json`. Te pliki nigdy nie trafiają do repozytorium.
 
@@ -49,11 +49,30 @@ Pod każdą okazją i ofertą „na granicy” (także szosą) są dwa rzędy pr
 - **⏰ Przypomnienie:** doba po „Napisałem” bez „Odpisał” daje jedno przypomnienie z gotowym ponowieniem po niemiecku. W nocy (22–8) i przy usuniętym ogłoszeniu nie przychodzi.
 - **✉️ Wiadomość do sprzedawcy** jest gotowa do skopiowania w każdej okazji. Od v6.63 zaczyna się od pytania o rzecz, której nie ma w opisie (np. kiedy był serwis widelca), więc kolejne wiadomości różnią się od siebie. Sposób płatności, miejscowość dostawy i podpis ustawia się w skanerze: **Ustawienia → Discord → Wiadomości do sprzedawcy i transport**. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro.
 
+- **📋 Wiadomość (v6.64):** wysyła tylko Tobie sam tekst do sprzedawcy, bez ramki. W aplikacji na iPhonie tekstu z ramki nie da się skopiować, a tu wystarczy przytrzymać wiadomość i wybrać „Kopiuj tekst”. Tak samo działają **📋 Ponowienie** pod przypomnieniem oraz **📋 Zapytanie** i **📝 Post na Facebooka** w transporcie.
+
 - **🤝 Do negocjacji (v6.62):** oferta „na granicy”, której nikt nie wziął i która dalej wisi, wraca po 3, 7 i 14 dniach z trochę wyższą kwotą w gotowej wiadomości, najwyżej do „opłaca się do”. Najwyżej 5 dziennie, między 8:00 a 20:00. Wyłącznik jest w tych samych ustawieniach co sposób płatności.
 
 - **🔧 Do naprawy (v6.63):** usterki z ogłoszenia, cena części z tabeli i czas pracy. Zysk w alercie jest już po odjęciu części. Kwoty zmieniasz w skanerze: **Ustawienia → Zysk i budżet → Koszty napraw**.
 
 Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc także przy zamkniętej karcie skanera.
+
+## Tłumacz rozmowy (v6.64)
+
+- **🔤 Przetłumacz** jest pod okazją, gdy ktoś już pisze ze sprzedawcą, i w panelu (dla dowolnego roweru). Wklejasz jego wiadomość, a w drugim polu możesz napisać po polsku, co chcesz odpisać. Wystarczy jedno z pól.
+- Bot odpowiada tylko Tobie: czy sprzedawca się zgadza, jaką podał cenę i czy się jeszcze opłaca, o co pyta i co musisz uzupełnić sam. Druga wiadomość to sama odpowiedź po niemiecku, gotowa do skopiowania.
+- **✏️ Zmień odpowiedź** otwiera to samo okienko z wpisanym tekstem. Rozmowę bot pamięta godzinę i nie zapisuje jej na dysku.
+- **🚨 Ostrzeżenia** (zaliczka, PayPal dla znajomych, kod z SMS-a, dane banku, link, obcy kurier) wykrywa program, niezależnie od AI.
+- Telefony, e-maile, adresy, numery kont i linki program wycina, zanim tekst trafi do dostawcy AI.
+- Wklejona odpowiedź sama zmienia status na **💬 Odpisał**, jeśli rower prowadzisz Ty.
+- Karta skanera musi być otwarta, bo tylko ona zna klucze do AI. Skanowanie może być zatrzymane.
+
+## Rowery w pobliżu (v6.64)
+
+- **🧭 W pobliżu** pod okazją pokazuje kupione i prowadzone rowery do 60 km dalej (w linii prostej), a przy rowerze, który sam prowadzisz, także wolne.
+- **`/odbiory`** układa rowery w grupy na jeden kurs: najpierw wokół kupionych, potem prowadzonych, na końcu wolnych.
+- Zapytanie do przewoźnika obejmuje wszystkie kupione rowery z tej okolicy, które nie mają jeszcze transportu.
+- Odległości liczy tabela kodów pocztowych na laptopie (dane GeoNames, licencja CC BY 4.0). Nic nie wychodzi do zewnętrznych map.
 
 ## Przewoźnicy (v6.61)
 
