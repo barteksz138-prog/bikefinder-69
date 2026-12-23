@@ -43,12 +43,42 @@ await test("Kontrola wyboru AI: część nieobecna w opisie, silnik w zwykłym r
   assert.deepEqual(n([{ id: "stery", zrodlo: "opis" }, { id: "naped", zrodlo: "opis" }]), { items: [], skipped: ["stery", "kaseta, łańcuch i zębatka"] });
   assert.deepEqual(n([{ id: "silnik_bosch2", zrodlo: "opis" }], { text: "Motor macht Geräusche" }).skipped, ["zestaw naprawczy silnika Bosch gen. 2"]);
   assert.equal(n([{ id: "silnik_bosch2", zrodlo: "opis" }], { text: "Motor macht Geräusche", ebike: true }).items.length, 1);
-  assert.deepEqual(n([{ id: "hamulce", zrodlo: "zdjecie" }, { id: "opony", zrodlo: "zdjecie" }]).items.map((x) => [x.id, x.zrodlo]), [["opony", "zdjecie"]]);
+  assert.deepEqual(n([{ id: "hamulce", zrodlo: "zdjecie" }, { id: "opony", zrodlo: "zdjecie" }], { photos: 3 }).items.map((x) => [x.id, x.zrodlo]), [["opony", "zdjecie"]]);
+  assert.deepEqual(n([{ id: "opony", zrodlo: "zdjecie" }]).items, [], "AI nie dostała zdjęć, więc nic na nich nie widziała");
+  assert.deepEqual(n([{ id: "opony", zrodlo: "opis", dowod: "Reifen abgefahren" }], { photos: 3 }), { items: [], skipped: ["dwie opony z mlekiem"] }, "usterka „z opisu” bez śladu w opisie nie zamienia się w usterkę ze zdjęcia");
   assert.deepEqual(n([{ id: "damper_maly", zrodlo: "opis" }, { id: "damper_pelny", zrodlo: "opis" }]).items.map((x) => x.id), ["damper_pelny"], "pełny serwis zawiera mały");
   assert.deepEqual(n(["damper_maly", "DAMPER_MALY ", "nie_ma_takiej", null, 5]).items.map((x) => x.id), ["damper_maly"], "powtórki i śmieci odpadają");
   assert.equal(n([{ id: "damper_maly", zrodlo: "opis", dowod: "Dämpfer verliert Luft" }]).items[0].dowod, "Dämpfer verliert Luft");
   assert.equal(n([{ id: "damper_maly", zrodlo: "opis", dowod: "Dämpfer komplett defekt" }]).items[0].dowod, undefined, "cytat, którego nie ma w opisie, nie trafia do alertu");
   for (const x of [undefined, null, "brak", {}, []]) assert.deepEqual(n(x), { items: [], skipped: [] });
+});
+
+// Przegląd kodu przez ChatGPT i Gemini (23.12.2026) — każda potwierdzona uwaga ma tu swój przykład
+await test("Uwagi z przeglądu: jeden silnik i jedna bateria, trzeszczący suport to nie trzy naprawy, żadna naprawa nie znika", () => {
+  const ids = (list, text, o = {}) => R.normalizeRepairs(list.map((id) => ({ id, zrodlo: "opis" })), { text, ebike: true, ...o }).items.map((x) => x.id);
+  assert.deepEqual(ids(["silnik_bosch2", "silnik_yamaha"], "Bosch Motor macht Geräusche"), ["silnik_bosch2"]);
+  assert.deepEqual(ids(["silnik_bosch2", "silnik_yamaha"], "Yamaha PW Motor macht Geräusche"), ["silnik_yamaha"]);
+  assert.deepEqual(ids(["bateria_smart", "bateria_stara"], "Bosch Smart System, PowerTube fehlt"), ["bateria_smart"]);
+  assert.deepEqual(ids(["bateria_smart", "bateria_stara"], "Bosch, Akku tot"), ["bateria_stara"], "bez wskazówki droższa");
+  assert.deepEqual(ids(["suport", "lozyska_ramy", "piasty"], "Tretlager knackt"), ["suport"]);
+  assert.deepEqual(ids(["widelec_pelny"], "Dämpfung der Gabel ohne Funktion"), ["widelec_pelny"]);
+  const all = ["widelec_pelny", "damper_pelny", "lozyska_ramy", "naped", "hamulce", "tarcze", "opony", "suport", "bateria_stara"];
+  assert.deepEqual(ids(all, "Gabel und Dämpfer defekt, Hinterbau hat Spiel, Kette, Bremsen, Scheiben, Reifen und Tretlager runter, Akku tot"), all, "dziewiąta pozycja też się liczy");
+  for (const [id, t] of [["damper_maly", "Vivid Air verliert leicht Luft."], ["damper_pelny", "DHX2 schmatzt."], ["widelec_maly", "Ölfilm am Tauchrohr."], ["widelec_pelny", "Bomber Z1 verliert Luft."], ["opony", "Bereifung müsste bald neu."],
+    ["opony", "Die Schlappen sind runter."], ["kola", "Hinten eiert es leicht."], ["naped", "Zahnkranz ist verschlissen, springt im schweren Gang."], ["lozyska_ramy", "Hinten hat es leichtes Spiel."], ["piasty", "Lager in den Laufrädern müssen neu"]]) assert.deepEqual(ids([id], t), [id], t);
+  assert.deepEqual(ids(["lancuch"], "Lackabplatzer an der Kettenstrebe"), [], "Kettenstrebe to rura ramy");
+});
+await test("Uwagi z przeglądu: pytanie nie dotyczy baterii, której nie ma, zasięg to nie przebieg, hardtail nie ma dampera", () => {
+  const e = (text, o = {}) => S.sellerQuestion({ text, typ: "elektryk_gorski", ...o });
+  for (const t of ["Kein Akku vorhanden", "Verkauf ohne Akku", "PowerTube fehlt", "Akku nicht dabei"]) assert.equal(e(t), "Wie viele Kilometer ist das Rad gelaufen?", t);
+  for (const t of ["Akku neu. 50 km pro Ladung.", "Akku hält 60 km", "Mit einer Akkuladung komme ich 80 km weit, Akku top"]) assert.equal(e(t), "Wie viele Kilometer ist das Rad gelaufen?", t);
+  assert.equal(e("Akku hat 15 Ladezyklen, 900 km gefahren. Keine Dellen. Kette neu.", { hardtail: true }), "Wann wurde die Gabel zuletzt gewartet?");
+  assert.equal(e("Akku ist super und das Rad hat 1200 km. Keine Dellen, Kette neu, Service gemacht"), "Gibt es Mängel, die man auf den Fotos nicht sieht?");
+  assert.equal(e("Bosch 500 Wh Akku. 1200 km"), "Wie gut hält der Akku noch?", "sama pojemność to nie stan baterii");
+  const f = (text) => { const out = new Set(); for (let i = 0; i < 12; i++) out.add(S.sellerQuestion({ text, typ: "full", id: String(i) })); return [...out].join(" | "); };
+  assert.ok(!/Dellen/.test(f("Der Rahmen ist rissfrei und dellenfrei."))); assert.ok(!/Dellen/.test(f("Kein Rahmenriss."))); assert.ok(/Dellen/.test(f("Trek Modell 2019")), "„Modell” to nie „Delle”");
+  for (const t of ["Gabel und Dämpfer waren letztes Jahr in der Inspektion.", "Federgabel frisch gemacht.", "Fahrwerk wurde im Frühjahr revidiert."]) assert.ok(!/gewartet/.test(f(t)), t);
+  assert.ok(!/Kassette/.test(f("Alle Verschleißteile neu"))); assert.ok(/Kassette/.test(f("Kratzer an der Kettenstrebe")));
 });
 
 await test("Zapis ustawień: tylko zmienione kwoty, własne naprawy z limitem; śmieci wracają do domyślnych", () => {
@@ -196,6 +226,11 @@ await test("Ustawienia: zmiana kwoty i własna naprawa zapisują się, da się j
     await box.getByLabel("Przywróć: suport").click(); await box.getByLabel("Usuń: nowa przerzutka").click();
     await app.waitUntil(async () => { const x = await saved(); return !Object.keys(x.rows).length && !x.own.length; }, 5000, "cofnięcie");
     assert.equal(await box.getByLabel("Części: suport").inputValue(), "85"); assert.deepEqual(app.st.errors, []);
+    // pełna pamięć: komunikat zamiast fałszywego „zapisane”
+    await app.page.evaluate(() => { const o = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === "ddf_cfg") throw new DOMException("pełno", "QuotaExceededError"); return o.call(this, k, v); }; });
+    await box.getByLabel("Części: suport").fill("90"); await box.getByLabel("Części: suport").blur();
+    await app.page.getByRole("button", { name: /Skaner/ }).first().click();
+    await app.waitLog(/Ustawień nie udało się zapisać \(QuotaExceededError\)/, 5000);
   } finally { await app.close(); }
 });
 

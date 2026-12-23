@@ -34,6 +34,7 @@ Wersja testowa (preview) Vercela ma inny adres → pustą pamięć i ustawienia;
 - **Od v6.39 skaner działa na laptopie** (`http://localhost:8069`, folder `C:\bikefinder`) — Vercel Hobby wstrzymany do 14.01.2027 (limit Fluid Active CPU). Log serwera: z karty skanera `fetch("/api/log?lines=300")`.
 - Vercel: projekt `bikefinder-69` (`prj_CM1XcEu7jPRVx9cNXFfGP6gQUnLw`, team `team_y4GQdmO9qWb1J0W9TswfmIV2`), produkcja https://bikefinder-69.vercel.app, plan Hobby: logi funkcji tylko 1 h, błędy (get_runtime_errors) 7 dni.
 - Skaner działa w karcie **Chrome** właściciela, w grupie kart Claude (Claude in Chrome). Wolno czytać log/konsolę i odświeżyć kartę po scaleniu nowej wersji; niczego innego nie klikaj bez zgody. Uwaga: zamknięcie ostatniej karty w grupie usuwa grupę.
+- ChatGPT i Gemini w Chrome właściciela (zgoda z 23.12.2026, dopóki starczy limitów): zawsze nowy czat w osobnej karcie, tylko kod z publicznego repo i wymyślone dane — bez ogłoszeń, kluczy i danych właściciela. Dobre do danych testowych, przeglądu diffu i sprawdzania niemieckiego; każdą uwagę trzeba potwierdzić samemu.
 - Czytanie danych z karty skanera: `javascript_tool` + `console.log` w kawałkach po 3000 znaków + `read_console_messages` (duże wyniki są obcinane).
 
 ## Ustawienia właściciela (11.2026)

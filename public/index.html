@@ -1198,24 +1198,24 @@ const BUYER_DEFAULT = { pay: "instant", town: "", name: "", nego: true }; // neg
 const cleanBuyer = (b) => ({ pay: SELLER_PAY[b?.pay] ? b.pay : BUYER_DEFAULT.pay, town: String(b?.town || "").slice(0, 60), name: String(b?.name || "").slice(0, 40), nego: b?.nego !== false });
 const sellerSign = (buyer) => ["Viele Grüße", ...(buyer.name.trim() ? [buyer.name.trim()] : [])];
 // Pytanie z listy zależy od numeru ogłoszenia, więc kolejne wiadomości nie są takie same
-const sellerQuestion = ({ text = "", typ = null, id = "", naprawy = null, pekniecie = null } = {}) => {
+const sellerQuestion = ({ text = "", typ = null, id = "", naprawy = null, pekniecie = null, hardtail = false } = {}) => {
   if (pekniecie) return "Wo genau ist der Riss, und wie lang ist er?";
   const t = String(text), said = (re) => re.test(t), list = [];
   if (typ === "elektryk_gorski") {
     // „Akku schafft 70 km” to zasięg, a nie przebieg — patrzę na to samo zdanie albo jego część
     const km = said(/kilometerstand|laufleistung|tacho/i) || [...t.matchAll(/\d[\d.]*\s*(?:km|kilometer)(?![a-zäöüß/])/gi)].some((m) => {
       const before = t.slice(0, m.index).split(/[,.;!?\n]/).pop().slice(-60), after = t.slice(m.index + m[0].length).split(/[,.;!?\n]/)[0].slice(0, 25);
-      return /gefahren|gelaufen/i.test(after) || !/reichweite|schafft|eco|reicht|akku|bis zu/i.test(before + after);
+      return /gefahren|gelaufen|gesamt/i.test(after) || !/reichweite|schafft|schaffe|eco|reicht|h(?:ä|ae)lt|weit|ladung|akku (?:für|noch)|bis zu/i.test(before + after);
     });
-    const akku = said(/(?:akku|batterie)(?![^.!?\n]{0,12}\d+\s*wh\b[^.!?\n]{0,3}(?:[.!?\n]|$))[^.!?\n]{0,70}(?:neu|top|gut|hält|haelt|prima|zustand|prozent|%|einwandfrei|defekt|fehlt|tot|gestohlen|schafft|reicht)|reichweite|kapazit|ohne akku/i);
+    const akku = naprawy?.items?.some((x) => /^bateria_/.test(x.id)) || said(/(?:kein(?:e|en)?|ohne) (?:akku|batterie)|reichweite|kapazit|ladezykl|(?<![a-z])soh(?![a-z])|(?:akku|batterie|power ?(?:tube|pack))(?![^.!?\n]{0,12}\d+\s*wh\b[^.!?\n]{0,3}(?:[.!?\n]|$))[^.!?\n]{0,70}(?:neu|top|gut|super|hält|haelt|prima|zustand|prozent|%|einwandfrei|defekt|fehlt|nicht|tot|gestohlen|schafft|reicht|genutzt|geladen)/i);
     if (!akku) return km ? "Wie gut hält der Akku noch?" : "Wie viele Kilometer hat das Rad, und wie gut hält der Akku?";
     if (!km) return "Wie viele Kilometer ist das Rad gelaufen?";
   }
   if (naprawy?.items?.some((x) => x.zrodlo === "opis")) return "Gibt es außer dem, was Sie beschrieben haben, noch weitere Mängel?";
   const road = typ === "szosa" || typ === "gravel";
-  if (!road && !said(/service|gewartet|wartung|überhol|ueberhol/i)) list.push(typ === "dirt" ? "Wann wurde die Gabel zuletzt gewartet?" : "Wann wurden Gabel und Dämpfer zuletzt gewartet?");
-  if (!said(/dellen?(?![a-zäöüß])|beulen?(?![a-zäöüß])|ri(?:ss|sse|ß)(?![a-zäöüß])|rahmen(?:schaden|bruch)/i)) list.push("Hat der Rahmen irgendwo Dellen oder Risse?");
-  if (!said(/kette|kassette|ritzel|antrieb/i)) list.push("Sind Kette und Kassette noch in Ordnung?");
+  if (!road && !said(/service|gewartet|wartung|überhol|ueberhol|inspektion|revi(?:sion|diert)|dichtungen|(?:ö|oe)lwechsel|(?:gabel|d(?:ä|ae)mpfer|fahrwerk)[^.!?\n]{0,25}(?:frisch|neu) gemacht/i)) list.push(typ === "dirt" || hardtail ? "Wann wurde die Gabel zuletzt gewartet?" : "Wann wurden Gabel und Dämpfer zuletzt gewartet?");
+  if (!said(/(?<![a-zäöüß])(?:delle|beule)|(?<![a-zäöüß])(?:haar|rahmen)?ri(?:ss|ß)|rahmen(?:schaden|bruch)|bruchfrei|unfallfrei/i)) list.push("Hat der Rahmen irgendwo Dellen oder Risse?");
+  if (!said(/kette(?!nstrebe)|kassette|ritzel|antrieb|zahnkranz|verschlei(?:ß|ss)teil/i)) list.push("Sind Kette und Kassette noch in Ordnung?");
   if (!list.length) return "Gibt es Mängel, die man auf den Fotos nicht sieht?";
   let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return list[h % list.length];
@@ -1784,30 +1784,34 @@ const normalizeCrack = (o, text) => {
 // program — raz, na końcu, tak jak połowę przy pękniętej ramie. Wcześniej AI sama obniżała cenę „na oko” i nie podawała kwoty.
 // Kwoty w zł: środek cen ze sklepów z 23.12.2026 (plan „BikeFinder 2027”, zakładka „Koszty napraw”); właściciel zmienia je w Ustawieniach (ddf_cfg.repairs).
 // [id, nazwa, części w zł, godziny, kiedy (dla AI), słowa w ogłoszeniu bez których usterki „z opisu” nie uznajemy, powód do wiadomości po niemiecku]
+const REPAIR_FORK = /gabel|fork|federung|fahrwerk|simmer|standrohr|tauchrohr|casting|d(?:ä|ae)mpfung|lyrik|pike|zeb|yari|domain|revelation|reba|boxxer|fox|rock ?shox|marzocchi|bomber|manitou|mattoc|mezzer|suntour|durolux|aion|selva|öhlins|lockout|widel/i;
+const REPAIR_SHOCK = /d(?:ä|ae|a)mpfer|d(?:ä|ae)mpfung|shock|federbein|federung|fahrwerk|zugstufe|float|deluxe|monarch|dpx|dhx|vivid|topaz|storia|kitsuma|(?<![a-z0-9])x2(?![a-z0-9])|amortyz/i;
 const REPAIRS = [
-  ["widelec_maly", "mały serwis widelca", 170, 1, "przegląd należny albo lekko cieknące uszczelki („Gabelservice fällig”, „leichter Ölfilm an der Gabel”)", /gabel|fork|federung|fahrwerk|simmer|standrohr|lyrik|pike|zeb|yari|domain|revelation|reba|fox|rock ?shox|marzocchi|manitou|suntour|widel/i, "Gabelservice"],
-  ["widelec_pelny", "pełny serwis widelca", 370, 2, "widelec traci powietrze albo dużo oleju, nie działa tłumienie lub blokada („Gabel verliert Luft”, „Dämpfung ohne Funktion”)", /gabel|fork|federung|fahrwerk|simmer|standrohr|lyrik|pike|zeb|yari|domain|revelation|reba|fox|rock ?shox|marzocchi|manitou|suntour|lockout|widel/i, "großer Gabelservice"],
-  ["damper_maly", "mały serwis dampera", 180, 1, "przegląd należny albo traci powietrze („Dämpferservice fällig”, „Dämpfer verliert Luft”)", /d(?:ä|ae|a)mpfer|shock|federbein|federung|fahrwerk|float|deluxe|monarch|dpx|amortyz/i, "Dämpferservice"],
-  ["damper_pelny", "pełny serwis dampera", 320, 2, "traci olej, mlaska, nie działa tłumienie („Dämpfer schmatzt”, „Zugstufe ohne Funktion”)", /d(?:ä|ae|a)mpfer|shock|federbein|federung|fahrwerk|float|deluxe|monarch|dpx|zugstufe|amortyz/i, "großer Dämpferservice"],
-  ["lozyska_ramy", "łożyska wahacza", 400, 2, "luz albo zużyte łożyska w tylnym zawieszeniu („Hinterbau hat Spiel”, „Lager im Hinterbau ausgeschlagen”)", /hinterbau|schwinge|wippe|gelenk|lager|buchse|spiel|pivot|bearing|łożysk/i, "Lager im Hinterbau"],
-  ["lancuch", "łańcuch", 85, 0.2, "do wymiany jest tylko łańcuch („Kette muss neu”)", /kette|chain|antrieb|łańcuch/i, "neue Kette"],
-  ["naped", "kaseta, łańcuch i zębatka", 550, 1, "zużyta kaseta albo cały napęd, łańcuch przeskakuje („Kette und Kassette verschlissen”, „Antrieb runter”)", /kette|kassette|ritzel|antrieb|schalt|chain|cassette|drivetrain|napęd|kaset/i, "Kette und Kassette"],
+  ["widelec_maly", "mały serwis widelca", 170, 1, "przegląd należny albo lekko cieknące uszczelki („Gabelservice fällig”, „leichter Ölfilm an der Gabel”)", REPAIR_FORK, "Gabelservice"],
+  ["widelec_pelny", "pełny serwis widelca", 370, 2, "widelec traci powietrze albo dużo oleju, nie działa tłumienie lub blokada („Gabel verliert Luft”, „Dämpfung der Gabel ohne Funktion”)", REPAIR_FORK, "großer Gabelservice"],
+  ["damper_maly", "mały serwis dampera", 180, 1, "przegląd należny albo traci powietrze („Dämpferservice fällig”, „Dämpfer verliert Luft”)", REPAIR_SHOCK, "Dämpferservice"],
+  ["damper_pelny", "pełny serwis dampera", 320, 2, "traci olej, mlaska, nie działa tłumienie („Dämpfer schmatzt”, „Zugstufe ohne Funktion”)", REPAIR_SHOCK, "großer Dämpferservice"],
+  ["lozyska_ramy", "łożyska wahacza", 400, 2, "luz albo zużyte łożyska w tylnym zawieszeniu („Hinterbau hat Spiel”, „Lager im Hinterbau ausgeschlagen”)", /hinterbau|schwinge|wippe|gelenk|buchse|umlenk|rahmenlager|(?<![a-zäöüß])lager(?![a-zäöüß])|hinten[^.!?\n]{0,25}spiel|spiel[^.!?\n]{0,25}hinten|pivot|linkage|bearing|łożysk/i, "Lager im Hinterbau"],
+  ["lancuch", "łańcuch", 85, 0.2, "do wymiany jest tylko łańcuch („Kette muss neu”)", /kette(?!nstrebe)|chain|antrieb|łańcuch/i, "neue Kette"],
+  ["naped", "kaseta, łańcuch i zębatka", 550, 1, "zużyta kaseta albo cały napęd, łańcuch przeskakuje („Kette und Kassette verschlissen”, „Antrieb runter”)", /kette(?!nstrebe)|kassette|ritzel|zahnkranz|antrieb|schalt|springt|verschlei(?:ß|ss)teil|chain|cassette|drivetrain|napęd|kaset/i, "Kette und Kassette"],
   ["hamulce", "klocki i odpowietrzenie hamulców", 180, 1, "klocki do wymiany, zapowietrzone albo słabe hamulce („Bremsen müssen entlüftet werden”, „Beläge runter”)", /brems|bel(?:a|ä|ae)g|druckpunkt|entl(?:ü|ue)ft|brake|hamul|klock/i, "Bremsen"],
   ["tarcze", "dwie tarcze hamulcowe", 200, 0.5, "zużyte albo krzywe tarcze („Bremsscheiben verschlissen”, „Scheibe verzogen”)", /scheibe|rotor|brems|disc|tarcz/i, "Bremsscheiben"],
-  ["opony", "dwie opony z mlekiem", 420, 0.5, "opony do wymiany („Reifen abgefahren”, „Reifen porös”)", /reifen|m(?:a|ä|ae)ntel|profil|tire|tyre|opon/i, "neue Reifen"],
-  ["piasty", "łożyska piast", 100, 1, "luz albo zużyte łożyska w piaście („Nabe hat Spiel”, „Radlager defekt”)", /nabe|radlager|lager|laufr(?:a|ä|ae)d|freilauf|hub|piast/i, "Radlager"],
+  ["opony", "dwie opony z mlekiem", 420, 0.5, "opony do wymiany („Reifen abgefahren”, „Reifen porös”)", /reifen|bereifung|m(?:a|ä|ae)ntel|schlappen|pneu|profil|maxxis|schwalbe|conti|tire|tyre|opon/i, "neue Reifen"],
+  ["piasty", "łożyska piast", 100, 1, "luz albo zużyte łożyska w piaście („Nabe hat Spiel”, „Radlager defekt”)", /nabe|radlager|laufr(?:a|ä|ae)d|hinterrad|vorderrad|freilauf|hub|piast/i, "Radlager"],
   ["suport", "suport", 85, 0.5, "suport trzeszczy albo ma luz („Tretlager knackt”, „Innenlager defekt”)", /tretlager|innenlager|kurbel|bottom|suport/i, "Tretlager"],
   ["stery", "stery", 125, 1, "luz albo zużyte łożyska sterów („Steuersatz hat Spiel”)", /steuer|headset|lenkkopf|stery/i, "Steuersatz"],
-  ["kola", "centrowanie kół", 0, 1, "koło bije albo ma pękniętą szprychę („Achter”, „muss zentriert werden”, „Speiche gebrochen”)", /laufr(?:a|ä|ae)d|hinterrad|vorderrad|felge|achter|speiche|schlag|zentrier|koł|szprych/i, "Laufräder zentrieren"],
+  ["kola", "centrowanie kół", 0, 1, "koło bije albo ma pękniętą szprychę („Achter”, „muss zentriert werden”, „Speiche gebrochen”)", /laufr(?:a|ä|ae)d|hinterrad|vorderrad|felge|achter|speiche|schlag|zentrier|eier[nt]|unwucht|rundlauf|koł|szprych/i, "Laufräder zentrieren"],
   ["sztyca_serwis", "serwis regulowanej sztycy", 120, 0.5, "sztyca opada albo chodzi wolno („Sattelstütze sinkt ab”)", /sattelst|vario|dropper|reverb|transfer|absenk|st(?:ü|ue)tze|seatpost|sztyc/i, "Service der Sattelstütze"],
   ["sztyca_nowa", "nowa regulowana sztyca", 660, 0.5, "regulowana sztyca zepsuta („Vario-Stütze defekt”)", /sattelst|vario|dropper|reverb|transfer|absenk|st(?:ü|ue)tze|seatpost|sztyc/i, "Sattelstütze defekt"],
   ["silnik_bosch2", "zestaw naprawczy silnika Bosch gen. 2", 600, 4, "e-MTB: hałasuje silnik Bosch z małą zębatką (2014–2019), rower jedzie", /motor|antrieb|silnik/i, "Motorlager"],
   ["silnik_yamaha", "łożyska silnika Yamaha", 560, 3, "e-MTB: hałasuje silnik Yamaha / Giant SyncDrive, rower jedzie", /motor|antrieb|silnik/i, "Motorlager"],
-  ["bateria_smart", "bateria Bosch Smart System", 2000, 0, "e-MTB z Bosch Smart System (od 2022): brak baterii albo martwa", /akku|batter|bateri/i, "neuer Akku"],
-  ["bateria_stara", "bateria starszego Boscha", 3200, 0, "e-MTB ze starszym Boschem (do 2021): brak baterii albo martwa", /akku|batter|bateri/i, "neuer Akku"],
+  ["bateria_smart", "bateria Bosch Smart System", 2000, 0, "e-MTB z Bosch Smart System (od 2022): brak baterii albo martwa", /akku|batter|bateri|power ?(?:tube|pack)/i, "neuer Akku"],
+  ["bateria_stara", "bateria starszego Boscha", 3200, 0, "e-MTB ze starszym Boschem (do 2021): brak baterii albo martwa", /akku|batter|bateri|power ?(?:tube|pack)/i, "neuer Akku"],
 ];
 const REPAIR_FROM_PHOTO = new Set(["opony", "lancuch"]);                 // tylko to widać na zdjęciu na tyle pewnie, żeby odejmować pieniądze
-const REPAIR_COVERS = { widelec_pelny: "widelec_maly", damper_pelny: "damper_maly", naped: "lancuch", sztyca_nowa: "sztyca_serwis", bateria_stara: "bateria_smart" };
+const REPAIR_COVERS = { widelec_pelny: "widelec_maly", damper_pelny: "damper_maly", naped: "lancuch", sztyca_nowa: "sztyca_serwis" };
+// Rower ma jeden silnik i jedną baterię: gdy AI poda obie wersje, rozstrzyga ogłoszenie, a bez wskazówki zostaje droższa
+const REPAIR_ONE_OF = [["silnik_yamaha", /yamaha|sync ?drive/i, "silnik_bosch2"], ["bateria_smart", /smart ?system|kiox ?300|led remote|flow app/i, "bateria_stara"]];
 const REPAIR_EBIKE = /^(?:silnik|bateria)_/;
 const REPAIR_OWN_MAX = 10;
 const repairNum = (v, max, def) => { const n = typeof v === "string" ? Number(v.replace(",", ".")) : v; return typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= max ? n : def; };
@@ -1821,19 +1825,21 @@ const repairTable = (saved) => {
   const c = cleanRepairs(saved);
   return [...REPAIRS.map(([id, label, zl, h, kiedy, re, de]) => ({ id, label, zl: c.rows[id]?.[0] ?? zl, h: c.rows[id]?.[1] ?? h, zl0: zl, h0: h, kiedy, re, de })), ...c.own.map((x) => ({ ...x, own: true, kiedy: x.label, re: null, de: null }))];
 };
-// AI bywa zbyt domyślna, więc usterka „z opisu” liczy się tylko wtedy, gdy ogłoszenie w ogóle wspomina o tej części; ze zdjęć — tylko opony i łańcuch
-const normalizeRepairs = (raw, { text = "", ebike = false, table = repairTable() } = {}) => {
-  const items = [], skipped = [], flat = String(text).replace(/\s+/g, " ").toLowerCase();
+// AI bywa zbyt domyślna, więc usterka „z opisu” liczy się tylko wtedy, gdy ogłoszenie w ogóle wspomina o tej części; ze zdjęć (gdy AI je dostała)
+// tylko opony i łańcuch. Pozycje odrzucone wracają w `skipped` i trafiają do logu.
+const normalizeRepairs = (raw, { text = "", ebike = false, photos = 0, table = repairTable() } = {}) => {
+  let items = []; const skipped = [], flat = String(text).replace(/\s+/g, " ").toLowerCase();
   for (const x of Array.isArray(raw) ? raw : []) {
     const row = table.find((r) => r.id === String(typeof x === "string" ? x : x?.id ?? "").trim().toLowerCase());
     if (!row || items.some((i) => i.id === row.id) || skipped.includes(row.label)) continue;
-    const said = x?.zrodlo !== "zdjecie" && (!row.re || row.re.test(text));
-    if ((REPAIR_EBIKE.test(row.id) && !ebike) || (!said && !REPAIR_FROM_PHOTO.has(row.id))) { skipped.push(row.label); continue; }
+    const photo = x?.zrodlo === "zdjecie", said = !photo && (!row.re || row.re.test(text));
+    if ((REPAIR_EBIKE.test(row.id) && !ebike) || (!said && !(photo && photos > 0 && REPAIR_FROM_PHOTO.has(row.id)))) { skipped.push(row.label); continue; }
     const quote = String(x?.dowod || "").replace(/["„”“]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
     items.push({ id: row.id, label: row.label, zl: row.zl, h: row.h, zrodlo: said ? "opis" : "zdjecie", ...(said && quote.length >= 5 && flat.includes(quote.toLowerCase()) ? { dowod: quote } : {}) });
   }
-  const covered = new Set(items.map((i) => REPAIR_COVERS[i.id]).filter(Boolean));
-  return { items: items.filter((i) => !covered.has(i.id)).slice(0, 8), skipped };
+  const drop = new Set(items.map((i) => REPAIR_COVERS[i.id]).filter(Boolean)), has = (id) => items.some((i) => i.id === id);
+  for (const [a, re, b] of REPAIR_ONE_OF) if (has(a) && has(b)) drop.add(re.test(text) ? b : a);
+  return { items: items.filter((i) => !drop.has(i.id)), skipped };
 };
 const repairCost = (items) => ({ zl: Math.round(items.reduce((n, x) => n + x.zl, 0)), h: Math.round(items.reduce((n, x) => n + x.h, 0) * 10) / 10 });
 const repairHours = (h) => h > 0 ? `${String(h).replace(".", ",")} h` : "";
@@ -2800,7 +2806,7 @@ function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const saveSettings = (silent = false) => {
     const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, verV657: true, verV660: true, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, repairs, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
-    try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
+    try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch (e) { addLog(`❌ Ustawień nie udało się zapisać (${e?.name || "błąd"}): pamięć przeglądarki jest pełna albo zablokowana. Po odświeżeniu wrócą poprzednie.`, "error"); return; } // v6.63: wcześniej błąd ginął
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
   // v5.11: ustawienia zapisują się same chwilę po każdej zmianie (wcześniej tylko przyciskiem — odświeżenie strony je gubiło)
@@ -4714,7 +4720,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             addLog(`💥 Pęknięta rama (${CRACK_SOURCE_LABELS[crack.zrodlo]}${crack.gdzie ? `: ${crack.gdzie}` : ""}): z całą ramą ${parsed.pekniecie.sprzedaz_cala_eur}€ → liczę połowę, ${sprzedazNum}€ — ${listing.title}`, "info");
           }
           // ── v6.63: KOSZT NAPRAWY — AI podała cenę po naprawie i wybrała usterki z listy; części z tabeli odejmujemy raz, po wszystkich limitach
-          const rep = road || typ === "inny" ? null : normalizeRepairs(parsed.usterki, { text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, ebike: fakty.e_bike === true || typ === "elektryk_gorski", table: repairRows });
+          const rep = road || typ === "inny" ? null : normalizeRepairs(parsed.usterki, { text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, ebike: fakty.e_bike === true || typ === "elektryk_gorski", photos: Number(data?.imagesAttached) || 0, table: repairRows });
           delete parsed.usterki;
           parsed.naprawy = null;
           if (rep?.skipped.length) addLog(`ℹ️ ${aiName(modelForCall || geminiModel)}: bez potwierdzenia w ogłoszeniu, nie odejmuję: ${rep.skipped.join(", ")} — ${listing.title}`, "info");
@@ -4738,7 +4744,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           parsed.przewidywany_zysk = zyskLiczony;
           parsed.transport_eur = transport;
-          parsed.pytanie = sellerQuestion({ text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, typ, id: listing.listingId, naprawy: parsed.naprawy, pekniecie: parsed.pekniecie }); // v6.63
+          parsed.pytanie = sellerQuestion({ text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, typ, id: listing.listingId, naprawy: parsed.naprawy, pekniecie: parsed.pekniecie, hardtail: parsed.hardtail === true || parsed.tylny_amortyzator?.jest === "nie" }); // v6.63
 
           // ── Brak rocznika sam w sobie NIE jest powodem do "niepewne" ──
           // Gdy model i tak tak odpowie, a podał liczby — decyzję liczymy z liczb (każde "tak" i tak
