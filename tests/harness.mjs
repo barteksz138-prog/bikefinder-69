@@ -86,6 +86,13 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
       const name = new URL(url).searchParams.get("name");
       return route.fulfill({ contentType: "application/json", body: name ? JSON.stringify(world.backup || {}) : JSON.stringify({ ok: true, files: world.backup ? [{ name: "pamiec-2026-12-21.json", day: "2026-12-21", size: 1000 }] : [] }) });
     }
+    if (url.startsWith("http://app.localhost/api/reply-wait")) { // v6.64: tłumacz rozmowy — world.replyJob(n, st) → zlecenie, null (nikt nie prosi) albo brak funkcji = stary serwer (404)
+      if (!world.replyJob) return route.fulfill({ status: 404, body: "" });
+      st.replyWaits = (st.replyWaits || 0) + 1;
+      const job = await world.replyJob(st.replyWaits, st);
+      if (!job) await new Promise(res => setTimeout(res, 1500));
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, job: job || null }) }).catch(() => {});
+    }
     if (url.startsWith("http://app.localhost/api/discord")) {
       const body = JSON.parse(req.postData());
       st.discord.push(body);
