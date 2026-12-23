@@ -198,10 +198,11 @@ async function handleReplyWait(req, res) {
   const origin = req.headers.origin;
   if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
   req.resume();
-  const bot = await loadBot();
-  if (!bot?.replies) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
   const gone = new AbortController();
-  res.on("close", () => { if (!res.writableFinished) gone.abort(); });
+  res.on("close", () => { if (!res.writableFinished) gone.abort(); }); // przed pierwszym await, żeby nie przegapić karty zamkniętej w trakcie
+  const bot = await loadBot();
+  if (gone.signal.aborted) return;
+  if (!bot?.replies) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
   const job = await bot.replies.wait(25000, gone.signal);
   if (gone.signal.aborted) { if (job) bot.replies.release(job.id, job.lease); return; } // karta zniknęła w tej samej chwili — zlecenie wraca do kolejki
   return res.status(200).json({ ok: true, job });

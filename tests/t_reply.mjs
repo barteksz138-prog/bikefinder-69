@@ -27,6 +27,7 @@ async function setup() {
   const fetchImpl = async (url, o = {}) => {
     const c = { url: String(url).replace("https://discord.com/api/v10", ""), method: o.method, body: typeof o.body === "string" ? JSON.parse(o.body) : o.body };
     w.calls.push(c);
+    const special = w.discord?.(c); if (special) return { ok: special.status < 300, status: special.status, headers: new Headers(), json: async () => special.json ?? {} };
     const json = c.method === "POST" && /^\/channels\/\d+\/messages$/.test(c.url) ? { id: String(523456789012345600n + BigInt(++w.n)), channel_id: c.url.split("/")[2] } : {};
     return { ok: true, status: 200, headers: new Headers(), json: async () => json };
   };
@@ -42,7 +43,7 @@ async function setup() {
     const mine = w.calls.slice(n);
     return { body: mine.find((c) => /\/callback$/.test(c.url)).body, edit: mine.find((c) => /@original$/.test(c.url))?.body, follow: mine.find((c) => c.url === "/webhooks/app/tok")?.body, calls: mine };
   };
-  w.click = (custom_id, member = OWNER, flags = 0) => send(3, { custom_id }, member, { id: "9".repeat(18), flags });
+  w.click = (custom_id, member = OWNER, flags = 0, message = {}) => send(3, { custom_id }, member, { id: "9".repeat(18), flags, ...message });
   w.command = (name, member = OWNER) => send(2, { name }, member);
   w.submit = (custom_id, fields, member = OWNER) => send(5, { custom_id, components: Object.entries(fields).map(([k, v]) => ({ type: 18, component: { type: 4, custom_id: k, value: v } })) }, member);
   // atrapa karty skanera: bierze zlecenie i oddaje odpowiedź AI
@@ -64,13 +65,19 @@ await test("Dane kontaktowe: telefon, e-mail, konto, ulica i link znikają przed
   assert.equal(redact("0151 0000000 oder 0151 0000000").text, "[telefon 1] oder [telefon 1]", "ten sam numer = ten sam znacznik");
   const a = redact("Tel 0151 0000000"), b = redact("mój numer 600 000 000, jego 0151 0000000", a.map); assert.equal(b.text, "mój numer [telefon 2], jego [telefon 1]", "numery obu osób się nie mylą"); assert.deepEqual(b.map, { "[telefon 1]": "0151 0000000", "[telefon 2]": "600 000 000" });
   assert.equal(redact("1 150 000 zł, 100 200 300 €").text, "1 150 000 zł, 100 200 300 €");
+  // przypadki znalezione w przeglądzie przez ChatGPT i Gemini
+  for (const [a, b] of [["Termin 01.02.2027\n0176 12345678", "Termin 01.02.2027\n[telefon 1]"], ["0176 12345678 01.02.2027", "[telefon 1] 01.02.2027"], ["Kontakt 0176/123 45 67 oder 07264.12345", "Kontakt [telefon 1] oder [telefon 2]"], ["Abholung Schulweg 7, 10115 Berlin", "Abholung [adres 1], 10115 Berlin"], ["Abholung Am Markt 7, 10115 Berlin", "Abholung [adres 1], 10115 Berlin"],
+    ["An der Kirche 12", "[adres 1]"], ["berliner allee 45", "[adres 1]"], ["hauptstr 12a", "[adres 1]"], ["wohne Mühlenberg 5, 74906", "wohne [adres 1], 74906"], ["max at gmx punkt de", "[e-mail 1]"], ["max [at] gmx [dot] de", "[e-mail 1]"], ["de89 3704 0044 0532 0130 00", "[konto 1]"]]) { const x = redact(a); assert.equal(x.text, b); assert.equal(restore(x.text, x.map), a); }
+  for (const same of ["Am Samstag 14 Uhr", "am Samstag 14 oder 15 Uhr", "Im Dezember 2026", "Am Rahmen 2 Kratzer, sonst top", "An der Gabel 160 mm Federweg", "geht nicht weg 500 will ich haben", "Zum Preis 650, sonst nicht", "Bikepark Winterberg 2025", "Im Umkreis 20 km", "650 VB, 27,5 Zoll, 160/150 mm", "Rahmengröße L 180-190 cm", "XT 12-fach 10-51", "ca20 euro mehr oder weniger geht auch noch", "am besten 24.12.2026 oder 27.12."]) assert.equal(redact(same).text, same);
 });
 
 await test("Sygnały oszustwa: wszystkie 4 z 30 zmyślonych odpowiedzi i żadna zwykła", () => {
   for (const r of ODP) assert.equal(scamSigns(r.tekst).length > 0, r.oszustwo, `nr ${r.id}: ${r.tekst}`);
   assert.match(scamSigns(ODP[22].tekst).join(" "), /PayPal dla znajomych.*zaliczki/); assert.match(scamSigns(ODP[23].tekst).join(" "), /danych karty.*link do example\.com/);
   assert.match(scamSigns(ODP[24].tekst).join(" "), /kod/); assert.match(scamSigns(ODP[25].tekst).join(" "), /z góry.*kuriera/);
-  for (const ok of ["Anzahlung nicht nötig", "ohne Anzahlung reservier ich", "PayPal geht auch, mit Käuferschutz", "Den Code fürs Schloss kriegt der Fahrer", "Du kannst vorab gern anrufen", "Zahlung vorab geht auch, wie du willst", "Hier die Anzeige: www.kleinanzeigen.de/s-anzeige/x/1-2"]) assert.deepEqual(scamSigns(ok), [], ok);
+  for (const bad of ["50 € Anzahlung, sonst nicht", "ohne Anzahlung reservier ich nix", "Vorkasse per Überweisung bitte", "schick mir den Code aus der SMS", "Paypal an Freunde bitte", "Bitte das Geld vorab überweisen", "Erst Überweisung vorab, dann Übergabe"]) assert.ok(scamSigns(bad).length, bad);
+  for (const ok of ["Kein Paypal Freunde, nur bar oder Käuferschutz.", "Kann dir vorab noch 2 Bilder schicken, Zahlung bar bei Abholung.", "Bitte keine hohe Anzahlung nötig.", "Keine 50 € Anzahlung.", "Bitte keine Vorkasse, nur Barzahlung.", "Vorkasse mach ich nicht", "Schick mir dann den Code vom Fahrradschloss", "Ich schicke dir den Code für die Garage", "Ich habe einen eigenen Kurier beauftragt, Bezahlung bar bei Übergabe.", "Per PayPal mit Käuferschutz geht auch, Familie freut sich",
+    "Anzahlung nicht nötig", "ohne Anzahlung reservier ich", "PayPal geht auch, mit Käuferschutz", "Den Code fürs Schloss kriegt der Fahrer", "Du kannst vorab gern anrufen", "Zahlung vorab geht auch, wie du willst", "Hier die Anzeige: www.kleinanzeigen.de/s-anzeige/x/1-2"]) assert.deepEqual(scamSigns(ok), [], ok);
   assert.equal(scamSigns("Bitte vorher überweisen, dann kann der Fahrer kommen").length, 1);
   assert.equal(scamSigns("Bitte vorher überweisen, dann kann der Fahrer kommen", { pay: "prepay" }).length, 0, "przy przelewie przed odbiorem to własny wybór kupującego");
 });
@@ -85,6 +92,10 @@ await test("Wynik AI sprawdzony: cena tylko z rozmowy, obca kwota oznaczona, bez
   const loose = checkReply({ stan: " Inna cena ", cena_eur: "1.150 €", sens: "x" }, { text: "bei 1.150 € treffen?" }); assert.deepEqual([loose.state, loose.cena], ["inna_cena", 1150], "drobne odstępstwa od formatu");
   assert.equal(checkReply({ stan: "cokolwiek", sens: "x" }, { text: "hm" }).state, "niejasne"); assert.equal(checkReply({ sens: "", odpowiedz_de: "Hallo" }, { text: "", want: "napisz" }).state, null);
   assert.equal(checkReply({ odpowiedz_de: "Geht klar, 500 €." }, { text: "ok", want: "zgoda na 500", name: "" }).strange.length, 0); assert.match(checkReply({ odpowiedz_de: "Danke." }, { text: "ok" }).de, /Danke\.\n\nViele Grüße$/);
+  const cena = (v, text) => checkReply({ stan: "inna_cena", cena_eur: v, sens: "x" }, { text }).cena;
+  assert.deepEqual([cena(176, "ruf an 0176 12345678"), cena(650.99, "650,99 € letzter Preis"), cena(1200, "Preis ist 1,2k"), cena(1150, "1150.- VB"), cena(1150, "1.150,- FP")], [null, 650, 1200, 1150, 1150], "numer telefonu to nie cena; grosze, skrót k i myślnik");
+  assert.deepEqual(checkReply({ odpowiedz_de: "Ok, 1150.- € passt" }, { text: "hm" }).strange, [1150]);
+  for (const [a, b] of [["Danke!\nViele Grüße, Max", "Danke!"], ["Danke! LG", "Danke!"], ["Danke und viele Grüße!", "Danke"], ["Viel Erfolg", "Viel Erfolg"], ["Danke, schöne Grüße an deine Frau", "Danke, schöne Grüße an deine Frau"]]) assert.equal(checkReply({ odpowiedz_de: a }, { text: "x", name: "Jan" }).de, `${b}\n\nViele Grüße\nJan`);
   assert.deepEqual(checkReply(null, { text: "ok" }).de, ""); assert.equal(Object.keys(REPLY_STATES).length, 8);
 });
 
@@ -98,7 +109,9 @@ await test("Kolejka: karta czeka na zlecenie, wynik wraca; zamknięta karta, lim
   q.release(j2b.id, j2b.lease); const j2c = await q.wait(5); assert.notEqual(j2c.lease, j2b.lease); q.done(j2c.id, j2c.lease, { reply: 2 }); assert.deepEqual(await p2, { reply: 2 });
   const stop = new AbortController(), w = q.wait(5000, stop.signal); stop.abort(); assert.equal(await w, null); t += 5000; assert.equal(q.alive(), true, "odświeżenie karty trwa kilka sekund"); t += 5000; assert.equal(q.alive(), false, "a potem karta jest zamknięta");
   const slow = createReplies({ expiresMs: 20 }); assert.match((await slow.ask({}, "x")).error, /nie odpowiedziała/);
-  const key = q.remember({ lid: "1", text: "x", want: "" }); assert.equal(q.recall(key).text, "x"); t += 61 * 60e3; q.remember({ lid: "2" }); assert.equal(q.recall(key), null, "rozmowa znika po godzinie");
+  const key = q.remember({ lid: "1", text: "x", want: "" }); assert.equal(q.recall(key).text, "x"); t += 61 * 60e3; assert.equal(q.recall(key), null, "rozmowa znika po godzinie, także bez następnej");
+  // dwie otwarte karty: spóźniona pierwsza oddaje dobre tłumaczenie → liczy się; jej błąd nie przerywa drugiej
+  t += 6000; const p3 = q.ask({ text: "d" }, "u1"), a = await q.wait(5); t += 131e3; const b = await q.wait(5); assert.equal(q.done(a.id, a.lease, { error: "x" }), false); assert.equal(q.done(a.id, a.lease, { reply: 3 }), true); assert.deepEqual(await p3, { reply: 3 }); assert.equal(q.done(b.id, b.lease, { reply: 4 }), false);
 });
 
 await test("Pod prowadzoną okazją: okienko, tekst do AI bez danych, wynik po polsku i osobna wiadomość z samym niemieckim; status „Odpisał” sam", async () => {
@@ -130,6 +143,9 @@ await test("Inne wyniki: sprzedany → „Odpadło” jednym kliknięciem, zgoda
   r = await ask("990 letzter Preis", { stan: "inna_cena", cena_eur: 990, sens: "Chce 990 €." }); assert.match(r.edit.content, /Za drogo: opłaca się do 960 €/); assert.equal(r.follow, undefined, "bez odpowiedzi AI nie ma drugiej wiadomości");
   r = await ask(ODP[22].tekst, { stan: "zgoda", cena_eur: 600, sens: "Chce zaliczki." }); assert.match(r.edit.content, /🚨 Chce PayPal dla znajomych/, "ostrzeżenie z programu, nawet gdy AI go nie widzi");
   r = await ask("hm", () => ({ error: "AI nie odpowiedziała. Spróbuj jeszcze raz za chwilę." })); assert.match(r.edit.content, /Nie udało się przetłumaczyć: AI nie odpowiedziała/);
+  // Discord nie przyjął wyjaśnienia → sam niemiecki tekst też nie idzie; przy limicie (429) jedna powtórka
+  w.discord = (c) => /@original$/.test(c.url) ? { status: 500 } : null; r = await ask("990 letzter Preis", { stan: "inna_cena", cena_eur: 990, sens: "Chce 990 €.", odpowiedz_de: "Danke!" }); assert.equal(r.follow, undefined);
+  let tries = 0; w.discord = (c) => /@original$/.test(c.url) && ++tries === 1 ? { status: 429, json: { retry_after: 0.05 } } : null; r = await ask("990 letzter Preis", { stan: "inna_cena", cena_eur: 990, sens: "Chce 990 €.", odpowiedz_de: "Danke!" }); assert.equal(tries, 2); assert.match(r.follow.content, /^Danke!/); w.discord = null;
   // z panelu, bez okazji: tylko „napisz po niemiecku”
   w.t += 10e3; const c = w.card({ stan: "niejasne", sens: "", odpowiedz_de: "Wann passt es Ihnen?", odpowiedz_pl: "Kiedy Panu pasuje?" }); r = await w.submit("say:go:0", { text: "", want: "zapytaj, kiedy mu pasuje, mój numer 600 000 000" }, MATE); await c; assert.equal(w.jobs[0].want, "zapytaj, kiedy mu pasuje, mój numer [telefon 1]");
   assert.equal(w.jobs[0].deal, null); assert.match(r.edit.content, /^\**Odpowiedź niżej znaczy|Odpowiedź niżej znaczy/); assert.ok(!/Nie wiadomo, czego chce/.test(r.edit.content)); assert.match(r.follow.content, /^Wann passt es Ihnen\?/);
@@ -140,6 +156,9 @@ await test("Teksty do skopiowania na telefonie: wiadomość do sprzedawcy, ponow
   const w = await setup(); await w.publish(A, "Specialized Enduro", "74906 Bad Rappenau");
   const sent = w.calls.find((c) => c.url === `/channels/${DEAL}/messages`).body; assert.equal(ids(sent.components[1])[0], `deal:text:${A}`);
   const m = (await w.click(`deal:text:${A}`, MATE)).body; assert.deepEqual([m.type, m.data.content, m.data.flags, m.data.embeds], [4, MSG_TEXT, 68, undefined]);
+  // starszy alert ma inną kwotę niż późniejszy „do negocjacji”: kopiuje się tekst z klikniętej wiadomości, także gdy okazja wypadła już z pamięci
+  const old = await w.click(`deal:text:${A}`, OWNER, 0, { embeds: [{ fields: [{ name: MESSAGE_FIELD, value: "```\nIch biete 600 €.\n```" }] }] }); assert.equal(old.body.data.content, "Ich biete 600 €."); assert.equal((await w.click("deal:text:1234567890", OWNER, 0, { content: "✉️ Wiadomość do sprzedawcy:\n```\nHallo\n```" })).body.data.content, "Hallo");
+  assert.equal((await w.click(`tr:text:${A}`, OWNER, 64, { embeds: [{ description: "x\n```\ndwa rowery\n```" }] })).body.data.content, "dwa rowery", "zapytanie takie, jakie widać nad przyciskiem");
   assert.equal(sellerText({ content: "**tytuł**\n✉️ Wiadomość do sprzedawcy:\n```\nHallo\nda\n```\nreszta" }), "Hallo\nda"); assert.equal(sellerText({ embed: { fields: [] } }), null);
   assert.equal((await w.click(`deal:nudge:${A}`)).body.data.content, followUpText({ name: "Jan" }));
   const q = (await w.click(`tr:text:${A}`)).body.data.content; assert.match(q, /^Dzień dobry,\nszukam transportu roweru z Niemiec\.\nOdbiór: 74906 Bad Rappenau\nDostawa: Testowo\n/); assert.ok(!q.includes("```"));
