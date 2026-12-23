@@ -165,7 +165,7 @@ await test("Baza cen: pęknięta rama = połowa, naprawiona i niesprawny silnik 
   assert.match(KB.core, /- PĘKNIĘTA RAMA albo wahacz \(decyzja właściciela 22\.12\.2026\) → rower wart POŁOWĘ ceny takiego samego z całą ramą/);
   assert.match(KB.core, /- rama po naprawie \(spawana, klejona, laminowana\), niesprawny silnik → niepewne albo odrzuć/);
   assert.ok(!/pęknięcia i spawy ramy/.test(KB.core));
-  assert.match(KB.chunks.emtb_core.text, /Wady istotne \(błędy napędu, zalany silnik/);
+  assert.match(KB.chunks.emtb_core.text, /Wady istotne \(błędy napędu, zalany albo niesprawny silnik.*→ niepewne \/ odrzuć\. Brak baterii albo martwa bateria przy Boschu .* to usterki z listy NAPRAWY/); // v6.63
   assert.match(KB.chunks.emtb_core.text, /Pęknięta rama: połowa ceny takiego samego roweru z całą ramą/);
   assert.match(KB.core, /e-HARDTAIL .*2020\+: 3000–4500 zł/); // decyzja 22.12.2026: nie podnosić
 });

@@ -162,7 +162,7 @@ await test("Napisałem → po dobie jedno przypomnienie z ponowieniem i oznaczen
   for (let i = 0; i < 20; i++) { await w5.svc.deals.tick(); w5.t += 30 * MIN; } assert.equal(w5.calls.slice(n5).filter((c) => c.method === "POST" && /messages$/.test(c.url)).length, 5); assert.equal(w5.rec().remindAt, null);
   const night = Date.UTC(2026, 11, 23, 22, 30); assert.equal(new Date(outOfNight(night)).getUTCHours(), 7, "23:30 w Polsce → przypomnienie rano o 8:30");
   assert.equal(outOfNight(Date.UTC(2026, 11, 23, 11, 0)), Date.UTC(2026, 11, 23, 11, 0));
-  assert.ok(!/Transport/.test(followUpText({ pay: "self" })));
+  assert.equal(followUpText({ pay: "self" }), "Hallo,\nich wollte nur kurz nachfragen, ob das Rad noch zu haben ist. Ich hätte weiterhin Interesse.\nViele Grüße"); // v6.63: jednakowo dla każdej płatności
 });
 
 await test("Transport: prywatna wiadomość z firmami, umówienie widać przy okazji, „Dojechał” trafia do książki i podnosi firmę na liście", async () => {

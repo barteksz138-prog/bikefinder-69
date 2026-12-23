@@ -123,7 +123,8 @@ await test("domyślnie wyłączone: żadnych wyszukiwań szos, polecenie MTB bez
     assert.ok(app.st.urls.some(u => /preis:200:1400\/Canyon Torque\/k0c217\+fahrraeder\.type_s:\(ebike,mountainbike\)/.test(u)), "link MTB bez zmian");
     const p = promptOf(genReqs(app.st)[0]);
     assert.ok(p.startsWith("Jesteś ekspertem od rowerów dirtowych, MTB full-suspension i e-MTB górskich."), "część stała MTB");
-    assert.ok(!p.includes("BAZA CEN SZOS I GRAVELI") && !p.includes('"naped"'), "MTB nie dostaje bazy ani pól szos");
+    // v6.63: "naped" to też numer naprawy na liście części, więc szukamy samego pola szosowego
+    assert.ok(!p.includes("BAZA CEN SZOS I GRAVELI") && !p.includes('"naped": {'), "MTB nie dostaje bazy ani pól szos");
     assert.ok(app.st.groqReqs.every(b => !isRoadGroq(b)), "Groq: tylko polecenie MTB");
     assert.match(await app.text(), /Szosy i gravele — wyłączone/);
     assert.equal(JSON.parse(await app.ls("ddf_cfg")).roadEnabled, undefined, "ustawienia nietknięte");

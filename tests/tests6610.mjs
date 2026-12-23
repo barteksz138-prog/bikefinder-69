@@ -29,10 +29,10 @@ await test("Bot: okazja i „na granicy” mają wiadomość z płatnością z u
     await app.waitUntil(() => published(app, "deal") && published(app, "near"), 30000, "okazja i „na granicy” na Discordzie");
     const d = published(app, "deal"), n = published(app, "near");
     const m = msgOf(d.payload);
-    assert.match(m, /^```\nHallo,\nist das Fahrrad noch zu haben\? Ich nehme es gern zum angegebenen Preis\.\nIch wohne in Polen, .*Echtzeitüberweisung.*geben Sie das Rad heraus\.\nWelcher Tag würde Ihnen passen\?\nViele Grüße\nJan\n```$/);
+    assert.match(m, /^```\nHallo,\nist das Rad noch zu haben\? Wie viele Kilometer hat das Rad, und wie gut hält der Akku\?\nIch wohne in Polen, ein Fahrer würde das Rad für mich abholen\. .*Echtzeitüberweisung.*auf Ihrem Konto ist\.\nWäre das für Sie in Ordnung\?\nViele Grüße\nJan\n```$/);
     assert.deepEqual(d.deal, { location: "74906 Bad Rappenau", ebike: true });
     const mn = msgOf(n.payload);
-    assert.match(mn, /Bremsbeläge verschlissen, Schaltung einstellen\), daher würde ich Ihnen \d+ € anbieten\.\nIch wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen\./); assert.ok(!/bar bezahlen/.test(mn), "bez obietnicy gotówki"); assert.equal(n.deal.location, "56072 Koblenz");
+    assert.match(mn, /Bremsbeläge verschlissen, Schaltung einstellen\), und der Transport nach Polen kommt noch dazu\. Deshalb könnte ich Ihnen \d+ € anbieten\.\nEin Fahrer würde das Rad für mich abholen\./); assert.ok(!/bar bezahlen/.test(mn), "bez obietnicy gotówki"); assert.equal(n.deal.location, "56072 Koblenz");
     assert.ok(mn.includes(`${n.deal.offer} €`) && n.deal.offer <= n.deal.maxPrice && n.deal.maxPrice < 1100 && n.deal.profit > 0, "kwoty „na granicy” dla bota"); assert.ok(!("offer" in d.deal));
     for (const p of [d, n]) { const e = p.payload.embeds[0]; assert.ok(e.fields.length <= 25 && e.fields.every((f) => f.value.length <= 1024)); assert.equal(e.fields.filter((f) => f.name === FIELD).length, 1); }
     assert.deepEqual(app.st.discord.find((b) => b.action === "config").buyer, { pay: "instant", town: "Testowo", name: "Jan", nego: true });
@@ -46,9 +46,9 @@ await test("Webhook bez bota: ta sama wiadomość, bez podpisu, gdy go nie wpisa
   try {
     await app.start();
     await app.waitUntil(() => app.st.discord.some((b) => /OKAZJA/.test(b.payload?.content || "")), 30000, "wersja tekstowa");
-    assert.match(msgOf(app.st.discord.find((b) => b.payload?.embeds).payload), /Den Betrag überweise ich vorab, .*\nWelcher Tag würde Ihnen passen\?\nViele Grüße\n```$/);
+    assert.match(msgOf(app.st.discord.find((b) => b.payload?.embeds).payload), /Ich überweise Ihnen den Betrag vorab, .*\nWäre das für Sie in Ordnung\?\nViele Grüße\n```$/);
     const t = app.st.discord.find((b) => /OKAZJA/.test(b.payload?.content || "")).payload.content;
-    assert.ok(t.length <= 2000); assert.match(t, /Den Betrag überweise ich vorab/); assert.equal((t.match(/```/g) || []).length, 2, "blok do skopiowania zamknięty");
+    assert.ok(t.length <= 2000); assert.match(t, /Ich überweise Ihnen den Betrag vorab/); assert.equal((t.match(/```/g) || []).length, 2, "blok do skopiowania zamknięty");
     await app.stop(); await app.waitStopped();
   } finally { await app.close(); }
 });
