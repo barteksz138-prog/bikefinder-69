@@ -62,7 +62,7 @@ const loadHandler = async (name) => {
 const API = { "/api/scrape": "scrape", "/api/gemini": "gemini", "/api/discord": "discord" };
 
 // v6.61: strona ogłoszenia dla bota tym samym handlerem co dla karty skanera — kontrola domeny, limit czasu i wspólna przerwa po HTTP 402
-const scrapePage = async (url) => {
+export const scrapePage = async (url) => {
   const handler = await loadHandler("scrape");
   return new Promise((resolve) => {
     let code = 200;

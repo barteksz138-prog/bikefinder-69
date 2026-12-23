@@ -45,7 +45,8 @@ const EB = "Verkaufe mein E-MTB, Bosch CX Motor, 625 Wh Akku, 1200 km, Größe L
 const eht = (o = {}) => ({ typ_roweru: "elektryk_gorski", hardtail: true, decyzja: "tak", szacowana_sprzedaz_eur: 1560, fakty: EF(2023), pekniecie: { jest: false }, ...o });
 const E = { excludeElektryk: false };
 await test("E-hardtail zaznaczony przez AI: wycena 1560 € ucięta do 1030 € (4500 zł) → „nie”, bez „na granicy”", async () => {
-  await run({ price: 800, title: "Cube Reaction Hybrid Pro 750 2023", desc: EB, cfg: E, ai: eht({ przewidywany_zysk: 690 }) }, async ({ r, msgs, logs }) => {
+  // tytuł bez nazwy modelu: rozpoznany z nazwy e-hardtail za 800 € od v6.62 odpada przed AI (tests6620)
+  await run({ price: 800, title: "Cube E-MTB Pro 750 2023", desc: EB, cfg: E, ai: eht({ przewidywany_zysk: 690 }) }, async ({ r, msgs, logs }) => {
     assert.equal(r.szacowana_sprzedaz_eur, 1030);
     assert.equal(r.decyzja, "nie");
     assert.equal(msgs.length, 0, "nic na Discordzie");
@@ -63,7 +64,7 @@ await test("E-hardtail jako mega okazja dalej przechodzi, z uciętą wyceną; do
   });
 });
 await test("AI nie zaznaczyła hardtaila, ale nazwa mówi wszystko (Cube Reaction) → też ucięty; pęknięty e-hardtail = połowa z uciętej ceny", async () => {
-  await run({ price: 800, title: "Cube Reaction Hybrid SLX 2022", desc: EB, cfg: E, ai: eht({ hardtail: false, przewidywany_zysk: 690 }) }, async ({ r, logs }) => {
+  await run({ price: 500, title: "Cube Reaction Hybrid SLX 2022", desc: EB, cfg: E, ai: eht({ hardtail: false, przewidywany_zysk: 690 }) }, async ({ r, logs }) => {
     assert.equal(r.hardtail, true);
     assert.equal(r.szacowana_sprzedaz_eur, 1030);
     assert.match(logs, /„Cube Reaction” to hardtail, choć pole „hardtail” nie było zaznaczone/);

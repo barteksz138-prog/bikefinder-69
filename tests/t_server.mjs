@@ -14,7 +14,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-srv-"));
 process.env.DDF_DATA_DIR = path.join(TMP, "data");
 process.env.DDF_LOG_DIR = path.join(TMP, "logs");
 process.env.DDF_QUIET = "1";
-const { server, untar, applyFiles } = await import(path.join(ROOT, "server.mjs"));
+const { server, untar, applyFiles, scrapePage } = await import(path.join(ROOT, "server.mjs"));
 await new Promise(r => server.listen(0, "127.0.0.1", r));
 const PORT = server.address().port;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -77,6 +77,21 @@ for (const p of ["/api/okazje", "/api/przewoznicy"]) {
   assert.equal((await fetch(BASE + p, { headers: { Origin: "https://evil.example" } })).status, 403, "obca strona: " + p);
   assert.equal((await fetch(BASE + p, { method: "POST", body: "{}" })).status, 405, "tylko odczyt: " + p);
   assert.equal(await new Promise((ok, no) => http.get({ host: "127.0.0.1", port: PORT, path: p, headers: { Host: "evil.example:8069" } }, (x) => { x.resume(); ok(x.statusCode); }).on("error", no)), 403, "podstawiona domena: " + p);
+}
+
+// v6.62: strona ogłoszenia dla bota — ten sam handler co dla karty (kontrola domeny, status 1:1, przekierowania), bez sieci w teście
+{
+  const { readAdState } = await import(path.join(ROOT, "lib/ad-state.mjs"));
+  const real = globalThis.fetch, page = `<script>showPausedVeil: false, showDeletedVeil: false</script><h1 id="viewad-title">Rower</h1><h2 id="viewad-price">950 € VB</h2><p id="viewad-description-text">Opis</p>`;
+  let reply = () => new Response(page, { status: 200, headers: { "Content-Type": "text/html" } }); const asked = [];
+  globalThis.fetch = (u, o) => /kleinanzeigen\.de/.test(String(u)) ? (asked.push(String(u)), Promise.resolve(reply(String(u)))) : real(u, o);
+  try {
+    const ok = await scrapePage("https://www.kleinanzeigen.de/s-anzeige/x/3600933629-217-1234");
+    assert.equal(ok.status, 200); assert.deepEqual(readAdState(ok), { state: "live", price: 950 }); assert.equal(asked.length, 1);
+    reply = () => new Response("", { status: 403 }); assert.equal(readAdState(await scrapePage("https://www.kleinanzeigen.de/s-anzeige/x/3600933629")).state, "blocked");
+    reply = () => { throw new TypeError("fetch failed"); }; assert.equal(readAdState(await scrapePage("https://www.kleinanzeigen.de/s-anzeige/x/3600933629")).state, "unknown");
+    const n = asked.length; assert.equal((await scrapePage("https://evil.example/")).status, 400); assert.equal(asked.length, n, "obca domena — bez zapytania");
+  } finally { globalThis.fetch = real; }
 }
 
 // v6.55: codzienna kopia pamięci skanera — tylko z tego komputera, bez kluczy, webhooków i tokenu bota, 7 ostatnich dni
