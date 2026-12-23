@@ -4330,21 +4330,23 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             addLog(`⚡ Gemini: z opisu wynika e-bike — zmieniam typ "${typ}" na "elektryk_gorski" — ${listing.title}`, "info");
             typ = "elektryk_gorski";
           }
-          // v6.60: tylny amortyzator z osobnego pola. „nie” w e-MTB = e-hardtail (niżej), w fullu = hardtail bez silnika: w weryfikacji od razu
-          // „nie”, a w pierwszej analizie tylko bez „na granicy” — rozstrzyga weryfikator, żeby pomyłka tańszego modelu nie zgubiła okazji.
+          // v6.60: tylny amortyzator z osobnego pola. „nie” w weryfikacji: full = hardtail bez silnika → odrzucony, e-MTB = e-hardtail (niżej).
+          // „nie” w pierwszej analizie: tylko bez „na granicy” — rozstrzyga weryfikator, żeby pomyłka tańszego modelu nie zgubiła okazji.
           const shock = !road && (typ === "full" || typ === "elektryk_gorski") ? normalizeShock(parsed.tylny_amortyzator, listing.title) : null;
           parsed.tylny_amortyzator = shock;
-          const shockTxt = shock?.gdzie ? ` (${shock.gdzie})` : "";
+          const shockTxt = shock?.gdzie ? ` (${shock.gdzie})` : "", shockAi = aiName(data?._decisionModel || modelForCall || geminiModel); // model, który naprawdę odpowiedział
           const plainHardtail = typ === "full" && shock?.jest === "nie";
-          if (plainHardtail) addLog(`ℹ️ ${aiName(modelForCall || geminiModel)} nie widzi tylnego amortyzatora${shockTxt} — ${opts.verify ? "to hardtail, odrzucam" : "możliwy hardtail, rozstrzygnie weryfikacja"} — ${listing.title}`, "info");
+          if (plainHardtail) addLog(`ℹ️ ${shockAi} nie widzi tylnego amortyzatora${shockTxt} — ${opts.verify ? "to hardtail, odrzucam" : "możliwy hardtail, rozstrzygnie weryfikacja"} — ${listing.title}`, "info");
           if (plainHardtail && opts.verify) typ = "inny";
           parsed.typ_roweru = typ;
-          if (typ === "elektryk_gorski" && shock?.jest === "nie" && parsed.hardtail !== true) addLog(`ℹ️ e-MTB: ${aiName(modelForCall || geminiModel)} nie widzi tylnego amortyzatora${shockTxt} — liczę jak e-hardtail — ${listing.title}`, "info");
-          parsed.hardtail = typ === "elektryk_gorski" && (parsed.hardtail === true || shock?.jest === "nie"); // v6.50: e-MTB bez tylnego amortyzatora
+          const emtbNoShock = typ === "elektryk_gorski" && shock?.jest === "nie" && parsed.hardtail !== true; // pole „hardtail” mówi co innego
+          if (emtbNoShock) addLog(`ℹ️ e-MTB: ${shockAi} nie widzi tylnego amortyzatora${shockTxt} — ${opts.verify ? "liczę jak e-hardtail" : "możliwy e-hardtail, rozstrzygnie weryfikacja"} — ${listing.title}`, "info");
+          parsed.hardtail = typ === "elektryk_gorski" && (parsed.hardtail === true || (emtbNoShock && !!opts.verify)); // v6.50: e-MTB bez tylnego amortyzatora
           if (typ === "elektryk_gorski" && !parsed.hardtail) { // v6.54: model to napisał, ale nie zaznaczył pola
             const aiTxt = withoutHtPedals([parsed.zdjecia, parsed.ostrzezenia, parsed.powod_decyzji, parsed.bez_wartosci_powod].filter(Boolean).join(" · ")); // v6.55: bez pedałów HT
             const htTitle = withoutHtPedals(listing.title);
-            const hit = (EHT_TEXT_RE.test(aiTxt) && !EHT_TEXT_NEG_RE.test(aiTxt)) || (EHT_TITLE_RE.test(htTitle) && !/\bfully\b/i.test(htTitle));
+            // v6.60: gdy AI wskazała amortyzator na zdjęciu, luźna uwaga w tekście („możliwy hardtail”) już nie wystarcza; nazwa modelu i tytuł — tak
+            const hit = (shock?.jest !== "tak" && EHT_TEXT_RE.test(aiTxt) && !EHT_TEXT_NEG_RE.test(aiTxt)) || (EHT_TITLE_RE.test(htTitle) && !/\bfully\b/i.test(htTitle));
             const htModel = !hit && !EHT_TEXT_NEG_RE.test(aiTxt) && !EHT_MODEL_NEG_RE.test(htTitle) ? (htTitle.match(EHT_MODEL_RE) || [])[0] : null; // v6.59
             if (hit || htModel) {
               parsed.hardtail = true;
@@ -4652,7 +4654,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             parsed.bez_wartosci = true;
             parsed.bez_wartosci_powod = `e-MTB na najtańszym widelcu (${String(parsed.widelec?.model || parsed.widelec).slice(0, 40)})`;
           }
-          if (plainHardtail && !parsed.bez_wartosci) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "hardtail — brak tylnego amortyzatora"; } // v6.60
+          if ((plainHardtail || emtbNoShock) && !parsed.bez_wartosci) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "hardtail — brak tylnego amortyzatora"; } // v6.60
           if (typeConflict) parsed._typeConflict = modelTyp;
           if (parsed.decyzja === "niepewne" && !parsed.niepewne_kategoria) parsed.niepewne_kategoria = "inne";
           if (parsed.decyzja !== "niepewne") parsed.niepewne_kategoria = null;
@@ -4720,7 +4722,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             : oldFork.sticker ? "widelec to stary RockShox U-Turn, nie Pike DJ (naklejka myli) — wycena obniżona" : forkStickerWarn(parsed.widelec);
           if (stickerWarn) parsed.ostrzezenia = [stickerWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v6.60: e-MTB, w którym nie widać tylnego amortyzatora, a tekst nie mówi, że to full (Levo, Powerfly… bywają hardtailami) → do sprawdzenia
-          if (typ === "elektryk_gorski" && !parsed.hardtail && !parsed.odrzucenie && shock?.jest === "nie_widac" && !HIDDEN_SHOCK_RE.test(listing.title || "")
+          if (typ === "elektryk_gorski" && !parsed.hardtail && !parsed.odrzucenie && (shock?.jest === "nie_widac" || emtbNoShock) && !HIDDEN_SHOCK_RE.test(listing.title || "")
             && !FULL_TEXT_RE.test(`${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`))
             parsed.ostrzezenia = ["nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail", parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v6.16: w szosie / gravelu o cenie decyduje grupa osprzętu i hamulce — nierozpoznane albo tylko z wyglądu → do sprawdzenia
@@ -4937,7 +4939,7 @@ Wcześniejsza analiza uznała to ogłoszenie za OKAZJĘ: rocznik ${fk.rocznik ??
 Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — tylko część zysku. Twoim zadaniem jest SZUKAĆ POWODÓW, dla których to NIE jest okazja. Sprawdź po kolei:
 1. ROCZNIK — czy nazwa modelu, standard kół (26"/650B), napęd (przednia przerzutka / 3x / 2x = rower sprzed ${MIN_BIKE_YEAR}, wyjątki jak w KROKU 1), zawieszenie albo cytowany test wskazują na rower sprzed ${MIN_BIKE_YEAR}? (W dircie liczy się tylko rocznik PODANY w ogłoszeniu — oszacowany nie jest powodem do "nie".) Porównaj osprzęt z bike checkami modelu, datami podzespołów i znacznikami roweru sprzed 2017 z bazy. (Sam brak rocznika w ogłoszeniu to norma — NIE jest powodem do odrzucenia.)${brandMin ? ` Dla marki ${BRAND_NAMES[brandMin.brand] || brandMin.brand} minimalny rocznik to ${minYear}${brandMin.notEmtb ? " (bez silnika)" : ""} — starszy → "nie".` : ""}
 2. E-BIKE — czy rower ma silnik/akumulator (Wh, Fazua, Bosch, Shimano Steps/EP, Brose)?${["full", "elektryk_gorski"].includes(current.typ_roweru) ? `
-2a. TYLNY AMORTYZATOR — ${current.tylny_amortyzator?.jest === "nie" ? `wcześniejsza analiza go NIE widzi${current.tylny_amortyzator.gdzie ? ` (${current.tylny_amortyzator.gdzie})` : ""} — rozstrzygnij` : "wcześniejsza analiza mogła go założyć z nazwy modelu"}. Znajdź go na konkretnym zdjęciu i wpisz numer zdjęcia oraz miejsce w "tylny_amortyzator" (zasady TYLNY AMORTYZATOR). Nie ma go → to hardtail, a hardtaili nie kupujemy.` : ""}
+2a. TYLNY AMORTYZATOR — ${current.tylny_amortyzator?.jest === "nie" ? `wcześniejsza analiza go NIE widzi${current.tylny_amortyzator.gdzie ? ` (${current.tylny_amortyzator.gdzie})` : ""} — rozstrzygnij` : "wcześniejsza analiza mogła go założyć z nazwy modelu"}. Znajdź go na konkretnym zdjęciu i wpisz numer zdjęcia oraz miejsce w "tylny_amortyzator" (zasady TYLNY AMORTYZATOR). Nie ma go → to hardtail: ${current.typ_roweru === "full" ? "rower bez silnika odrzuć (\"typ_roweru\": \"inny\", decyzja \"nie\")" : "e-MTB wyceń z pasma e-hardtaili"}.` : ""}
 3. SKLEP — czy to nowy rower ze sklepu w cenie detalicznej (Onlineshop, Lieferzeit, "Zustand: Neu")?
 4. CENA NOWEGO — czy szacunek nie jest zakotwiczony na "Neupreis"/"NP"/"UVP"?
 5. WALUTY — czy kwoty z bazy zapisane w złotówkach nie zostały potraktowane jak euro?

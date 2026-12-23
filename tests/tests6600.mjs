@@ -140,6 +140,31 @@ await test("e-MTB: pole „hardtail” = false, ale AI nie widzi amortyzatora �
   });
 });
 
+await test("e-MTB: „nie” tylko w pierwszej analizie → rozstrzyga weryfikacja (widzi amortyzator → okazja; nie udała się → „niepewne” z ostrzeżeniem); bez „na granicy”", async () => {
+  const run = (first, ver, check) => twoPhase({ cards: [LEVO], cfg: RELAY, world: { detail: () => ({ desc: EB, images: 3 }), ai: (b) => isVer(b) ? ver : eb({ tylny_amortyzator: GDZIE_NIE, ...first }) } }, check);
+  await run({}, eb({ tylny_amortyzator: GDZIE_TAK }), async (app) => {
+    await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
+    assert.ok(promptOf(genReqs(app.st).find(isVer)).includes("2a. TYLNY AMORTYZATOR — wcześniejsza analiza go NIE widzi (zdj. 1: rurki przyspawane do rury podsiodłowej) — rozstrzygnij."));
+    await app.waitLog(/ℹ️ e-MTB: DeepSeek nie widzi tylnego amortyzatora .* — możliwy e-hardtail, rozstrzygnie weryfikacja/);
+    assert.ok(!JSON.stringify(deals(app.st)[0].payload).includes("nie widać tylnego amortyzatora"));
+  });
+  await run({}, geminiResp("to nie jest JSON"), async (app) => {
+    const r = await resOf(app, LEVO.id);
+    assert.equal(r.decyzja, "niepewne"); assert.match(r.krotki_opis, /NIEZWERYFIKOWANA/);
+    assert.match(r.ostrzezenia, /^nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail/);
+  });
+  // AI sama zaznaczyła hardtaila → jak dotąd od razu e-hardtail, bez weryfikacji
+  await run({ hardtail: true }, eb({ tylny_amortyzator: GDZIE_TAK }), async (app) => {
+    const r = await resOf(app, LEVO.id);
+    assert.equal(r.hardtail, true); assert.equal(r.decyzja, "nie"); assert.equal(genReqs(app.st).filter(isVer).length, 0);
+  });
+  // zysk tuż pod progiem → bez hardtaila poszłoby „na granicy”
+  for (const [shock, n] of [[GDZIE_NIE, 0], [GDZIE_TAK, 1]]) await run({ decyzja: "nie", szacowana_sprzedaz_eur: 980, przewidywany_zysk: 210, tylny_amortyzator: shock }, eb(), async (app) => {
+    assert.equal((await resOf(app, LEVO.id)).decyzja, "nie");
+    await app.waitUntil(() => app.st.discord.filter(d => /NA GRANICY/i.test(JSON.stringify(d.payload)) && JSON.stringify(d.payload).includes(LEVO.title)).length === n, 8000, `na granicy: ${n}`);
+  });
+});
+
 await test("e-MTB: amortyzator wskazany na zdjęciu → okazja bez ostrzeżenia; „nie widać” (albo „tak” bez wskazania miejsca) → okazja z ostrzeżeniem o hardtailu", async () => {
   for (const [shock, warn] of [[GDZIE_TAK, false], [{ jest: "nie_widac", gdzie: null }, true], [{ jest: "tak", gdzie: "" }, true], [undefined, false]]) {
     await twoPhase({ cards: [LEVO], cfg: RELAY, world: { detail: () => ({ desc: EB, images: 3 }), ai: () => eb({ tylny_amortyzator: shock }) } }, async (app) => {
@@ -155,12 +180,25 @@ await test("e-MTB: amortyzator wskazany na zdjęciu → okazja bez ostrzeżenia;
   });
 });
 
+await test("e-MTB: wskazany amortyzator ma pierwszeństwo przed luźną uwagą AI, ale nie przed nazwą samego hardtaila; gdy odpowiada zapasowy Sol, log podaje jego", async () => {
+  for (const [title, o, ht] of [[LEVO.title, { tylny_amortyzator: GDZIE_TAK, ostrzezenia: "możliwe, że to e-hardtail" }, false], [LEVO.title, { tylny_amortyzator: { jest: "nie_widac" }, ostrzezenia: "możliwe, że to e-hardtail" }, true],
+    ["Cube Reaction Hybrid Torque 750", { tylny_amortyzator: GDZIE_TAK }, true]]) {
+    await twoPhase({ cards: [{ ...LEVO, title }], cfg: RELAY, world: { detail: () => ({ desc: EB, images: 3 }), ai: () => eb(o) } }, async (app) => { assert.equal((await resOf(app, LEVO.id)).hardtail, ht, `${title} ${JSON.stringify(o)}`); });
+  }
+  await twoPhase({ cards: [LEVO], cfg: RELAY, testCfg: { aiTimeoutMs: 1200 }, world: { detail: () => ({ desc: EB, images: 3 }), ai: (b) => b.model === QWEN ? { __delay: 2500, __json: eb() } : eb(isVer(b) ? { tylny_amortyzator: GDZIE_NIE } : {}) } }, async (app) => {
+    assert.equal((await resOf(app, LEVO.id)).hardtail, true);
+    assert.ok(promptOf(genReqs(app.st).find(isVer)).includes("Nie ma go → to hardtail: e-MTB wyceń z pasma e-hardtaili."));
+    await app.waitLog(/ℹ️ e-MTB: GPT nie widzi tylnego amortyzatora/);
+  });
+});
+
 await test("Full bez silnika: pierwsza analiza nie widzi amortyzatora → rozstrzyga weryfikacja (tak → okazja, nie → odrzucony jako hardtail); bez „na granicy”", async () => {
   const run = (verShock, check, first = {}) => twoPhase({ cards: [T(1)], cfg: RELAY, world: { ai: (b) => YES(isVer(b) ? { tylny_amortyzator: verShock } : { tylny_amortyzator: GDZIE_NIE, ...first }) } }, check);
   await run(GDZIE_TAK, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
     const v = promptOf(genReqs(app.st).find(isVer));
     assert.ok(v.includes("2a. TYLNY AMORTYZATOR — wcześniejsza analiza go NIE widzi (zdj. 1: rurki przyspawane do rury podsiodłowej) — rozstrzygnij."));
+    assert.ok(v.includes('Nie ma go → to hardtail: rower bez silnika odrzuć ("typ_roweru": "inny", decyzja "nie").'));
     await app.waitLog(/ℹ️ DeepSeek nie widzi tylnego amortyzatora .* — możliwy hardtail, rozstrzygnie weryfikacja/);
   });
   await run(GDZIE_NIE, async (app) => {
