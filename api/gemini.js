@@ -233,14 +233,17 @@ const callClaude = async ({ model, apiKey, contents, generationConfig, relay = "
 const OPENAI_RELAYS = {
   "freemodel-gpt":   { url: "https://claude-n-codex.com:8443/v1/chat/completions", label: "Freemodel", models: /^gpt-[a-z0-9.\-]+$/i },
   "apiduck-openai":  { url: "https://apiduck.servepics.com/v1/chat/completions",    label: "ApiDuck",   models: /^(gpt|deepseek)-[a-z0-9.\-]+$/i },
-  // v6.29: CheapDev — format OpenAI pod https://cheapdev.ru/v1 (klucz cd-… jako Bearer), GPT i DeepSeek
-  "cheapdev-openai": { url: "https://cheapdev.ru/v1/chat/completions",               label: "CheapDev",  models: /^(gpt|deepseek)-[a-z0-9.\-]+$/i },
+  // v6.29: CheapDev — format OpenAI pod https://cheapdev.ru/v1 (klucz cd-… jako Bearer), GPT i DeepSeek; v6.60: także Qwen (nazwy „qwen3.8-max”)
+  "cheapdev-openai": { url: "https://cheapdev.ru/v1/chat/completions",               label: "CheapDev",  models: /^(?:(?:gpt|deepseek)-|qwen\d)[a-z0-9.\-]+$/i },
 };
 const GPT_EFFORTS = ["low", "medium", "high"];
 // DeepSeek (dokumentacja API, 11.2026): reasoning_effort przyjmuje tylko "low" / "high" / "max" (domyślnie high),
 // limit odpowiedzi to max_tokens (nie max_completion_tokens). "medium" z planu analizy → "high" (domyślny poziom DeepSeek).
 const isDeepseekModel = (m) => /^deepseek-/i.test(m || "");
 const DEEPSEEK_EFFORT = { low: "low", medium: "high", high: "high" };
+// v6.60: Qwen przez CheapDev — tak jak w teście 22.12.2026 (18 z 18 poprawnych JSON-ów): reasoning_effort jak GPT, limit w max_tokens,
+// bez response_format (trybu JSON przy włączonym myśleniu nie sprawdzaliśmy); format odpowiedzi wymusza samo polecenie.
+const isQwenModel = (m) => /^qwen\d/i.test(m || "");
 const toOpenAiContent = (parts) => (Array.isArray(parts) ? parts : []).map(p => {
   if (p?.inlineData?.data) return { type: "image_url", image_url: { url: `data:${p.inlineData.mimeType};base64,${p.inlineData.data}` } };
   return { type: "text", text: String(p?.text ?? "") };
@@ -256,7 +259,7 @@ const callOpenAiRelay = async ({ relay, model, apiKey, contents, generationConfi
   const effort = GPT_EFFORTS.includes(generationConfig?.reasoningEffort) ? generationConfig.reasoningEffort : claudeLevel === "xhigh" ? "high" : claudeLevel;
   const minTokens = effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000; // rozumowanie liczy się do limitu
   const maxTokens = Math.min(64000, Math.max(minTokens, Number(generationConfig?.maxOutputTokens) || 0));
-  const deepseek = isDeepseekModel(model);
+  const deepseek = isDeepseekModel(model), qwen = isQwenModel(model);
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
@@ -264,8 +267,8 @@ const callOpenAiRelay = async ({ relay, model, apiKey, contents, generationConfi
       model,
       messages,
       reasoning_effort: deepseek ? DEEPSEEK_EFFORT[effort] || "high" : effort,
-      ...(deepseek ? { max_tokens: maxTokens } : { max_completion_tokens: maxTokens }),
-      ...(generationConfig?.responseMimeType === "application/json" ? { response_format: { type: "json_object" } } : {}),
+      ...(deepseek || qwen ? { max_tokens: maxTokens } : { max_completion_tokens: maxTokens }),
+      ...(generationConfig?.responseMimeType === "application/json" && !qwen ? { response_format: { type: "json_object" } } : {}),
     }),
   });
   const data = await resp.json().catch(() => ({}));
@@ -281,8 +284,9 @@ const callOpenAiRelay = async ({ relay, model, apiKey, contents, generationConfi
     return { status: 502, body: { error: { message: `${label} HTTP ${resp.status}: odpowiedź bez treści`, code: 502 } } };
   }
   const choice = data.choices[0] || {};
-  const text = typeof choice.message?.content === "string" ? choice.message.content
+  const rawText = typeof choice.message?.content === "string" ? choice.message.content
     : Array.isArray(choice.message?.content) ? choice.message.content.map(c => c?.text || "").join("") : "";
+  const text = qwen ? rawText.replace(/<think>[\s\S]*?<\/think>/g, "").trim() : rawText; // v6.60: gdyby pośrednik wkleił myślenie Qwena do odpowiedzi
   const finishReason = choice.finish_reason === "length" ? "MAX_TOKENS" : choice.finish_reason === "content_filter" ? "SAFETY" : "STOP";
   const u = data.usage || {};
   const d = u.prompt_tokens_details || {};
