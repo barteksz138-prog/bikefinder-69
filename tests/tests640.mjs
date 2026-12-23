@@ -206,10 +206,11 @@ await test("U2: obecny układ kart (h3, cena „650 € VB”, lokalizacja w <sp
   } finally { await close(app); }
 });
 
+const KB_VERSION = (await import("node:fs")).readFileSync(new URL("../public/index.html", import.meta.url), "utf8").match(/"version": "([^"]+)"/)[1];
 await test("Nocne sprawdzanie cen: obniżka przy wycenie → analiza; za drogie → do zakresu → analiza; usunięte wypada; odrzucone na stałe pomijane", async () => {
   const old = Date.now() - 3 * 24 * 3600e3;
   const seen = [
-    { id: "2000000661", price: 445, lowest: 445, type: "full", lastSeenAt: old, watchSale: 770, watchT: 70 },
+    { id: "2000000661", price: 445, lowest: 445, type: "full", lastSeenAt: old, watchSale: 770, watchT: 70, kv: KB_VERSION }, // v6.66: wycena z obecnego cennika (stara szłaby do oceny od nowa)
     { id: "2000000662", price: 1600, lowest: 1600, overMax: true, lastSeenAt: old },
     { id: "2000000663", price: 1600, lowest: 1600, overMax: true, lastSeenAt: old },
     { id: "2000000664", price: 1500, lowest: 1500, overMax: true, lastSeenAt: old, rej: "stary" },
