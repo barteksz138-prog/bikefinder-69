@@ -47,8 +47,8 @@ await test("Przycisk „Usterki” tylko przy znanej usterce; szósty przycisk i
   assert.ok(!ids({ lid: LID }).flat().some((x) => /^fix:/.test(x))); assert.ok(!ids({ lid: LID, faults: ["opony"] }).flat().some((x) => /^fix:/.test(x)));
   assert.ok(ids({ lid: LID, faults: ["silnik_nie_dziala"] })[1].includes(`fix:show:${LID}`)); assert.ok(!ids({ lid: LID, faults: ["silnik"], status: "lost" }).flat().some((x) => /^fix:/.test(x)));
   const full = ids({ lid: LID, evaluationId: "11111111-2222-3333-4444-555555555555", status: "bought", faults: ["damper"], transport: { who: "x" } }, 2);
-  assert.deepEqual(full.map((r) => r.length), [5, 5, 1]); assert.deepEqual(full[1], [`say:open:${LID}`, `fix:show:${LID}`, `tr:open:${LID}:0`, `tr:here:${LID}`, `near:show:${LID}`]);
-  assert.equal(new Set(full.flat()).size, 11, "każdy przycisk raz");
+  assert.deepEqual(full.map((r) => r.length), [5, 5, 2]); assert.deepEqual(full[1], [`say:open:${LID}`, `fix:show:${LID}`, `mag:open:${LID}`, `tr:open:${LID}:0`, `tr:here:${LID}`]);
+  assert.equal(new Set(full.flat()).size, 12, "każdy przycisk raz (od v6.67 także „Magazyn” przy kupionym)");
 });
 await test("Kliknięcia: ściąga dla każdego z kanału, sam niemiecki tekst do skopiowania, spokojna odpowiedź przy starej okazji", () => {
   const dataDir = tmp(), deals = createDeals({ dataDir, rest: async () => ({ ok: true, status: 200, json: async () => ({}) }) }), carriers = createCarriers({ dataDir });

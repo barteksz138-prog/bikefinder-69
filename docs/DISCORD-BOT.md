@@ -36,7 +36,7 @@ Gdy bot jest włączony, webhooki nie są używane. Gdy go wyłączysz, skaner w
 - Osoba z uprawnieniem **Zarządzanie serwerem** wpisuje `/panel` w kanale panelu i osobno w kanale uwag.
 - **Sprawdź rower**: przyjmuje link z Kleinanzeigen. Jeśli skaner już oceniał to ogłoszenie, bot od razu pisze, **dlaczego je odrzucił i jakim modelem** (albo że zrobił to filtr programu bez AI lub Groq w etapie 1) oraz kiedy. Nie robi przy tym nowej analizy. Ogłoszenie, którego skaner nie oceniał, dostaje nową ocenę. Karta skanera musi pracować, a odpowiedź pojawia się w tej samej wiadomości, zwykle w ciągu 15 s, przy nowej ocenie w ciągu kilku minut. W kolejce mieści się najwyżej 12 zleceń, a jedna osoba może zlecić jedno sprawdzenie na 90 s.
 - **💡 Napisz do Claude** (w obu panelach): każdy może wpisać prośbę albo pomysł na zmianę w skanerze, do 2000 znaków. Wpis trafia do tego samego pliku co uwagi (`data\discord-uwagi.json`, pole `type: "prompt"`) i do eksportu „Pobierz dane”. Claude czyta je z karty skanera (`/api/uwagi?type=prompt&open=1`) i oznacza załatwione.
-- **Popraw ocenę**: zapisuje, co jest błędne i jaka powinna być ocena. Wiadomości wysłane wcześniej przez webhook nie mają tego przycisku.
+- **Popraw ocenę**: zapisuje, co jest błędne i jaka powinna być ocena. Od v6.67 możesz też wpisać, za ile Ty byś ten rower sprzedał; na takich liczbach sprawdzimy modele AI i cennik. Wiadomości wysłane wcześniej przez webhook nie mają tego przycisku.
 - **Pobierz dane** (kanał uwag, osoby zarządzające serwerem): bot wysyła prywatny plik JSON z uwagami, po 200 wpisów na część.
 
 ## Karta okazji (v6.61)
@@ -78,6 +78,18 @@ Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc 
 - Zapytanie do przewoźnika obejmuje wszystkie kupione rowery z tej okolicy, które nie mają jeszcze transportu.
 - Odległości liczy tabela kodów pocztowych na laptopie (dane GeoNames, licencja CC BY 4.0). Nic nie wychodzi do zewnętrznych map.
 
+## Magazyn (v6.67)
+
+- **Skąd się biorą rowery:** „Kupiłem” pod okazją dodaje rower samo (cena, data, transport, wycena z alertu). Kupiony gdzie indziej dodasz przyciskiem **➕ Dodaj rower**.
+- **`/magazyn`** albo przycisk **📦 Magazyn** w panelu i pod kupioną okazją: lista rowerów, ile w nich leży pieniędzy, a po wybraniu jednego przyciski **🔧 Gotowy**, **📢 Wystawiony** (potem **📢 Nowa cena**), **💰 Sprzedany**, **✏️ Popraw** i **🗑 Usuń**. Usunięty da się przywrócić.
+- **Karta okazji i magazyn:** cena i koszt transportu idą za kartą, dopóki nie wpiszesz w magazynie własnych. Cofnięte „Kupiłem” odkłada rower do kosza, a ponowne zabiera go stamtąd razem z datami i uwagami.
+- **💰 Sprzedane:** zysk w miesiącu i roku, marża (zysk podzielony przez koszt, jak w arkuszu), średni czas od kupna do sprzedaży. Od trzech rowerów z alertów także przeciętna pomyłka wycen skanera.
+- **📄 Plik CSV:** pierwsze 11 kolumn w tej samej kolejności co w arkuszu „Dziennik sprzedaży rowerów”, więc da się je wkleić.
+- **Kwoty:** poniżej 1600 bez waluty to euro, od 1600 złotówki; „900 zł” albo „2500 €” rozstrzyga samo. Koszty można dodać: „300+150”. **Daty:** „20.12”, „1 grudnia”, „wczoraj”, „3 dni temu” albo puste, czyli dziś.
+- **Przypomnienia:** po 14 dniach od kupna albo dojazdu bez „Wystawiony” (potem co tydzień) i po 60 dniach od wystawienia bez „Sprzedany” (potem co miesiąc), najwyżej 4 na etap, od 8:00 do 21:00. Po każdej zmianie wpisu jest tydzień spokoju, po nowej cenie miesiąc. Rower z alertu przypomina się na kanale, na którym był alert, dodany ręcznie na kanale okazji.
+- **Kto co widzi:** osoba z uprawnieniem **Zarządzanie serwerem** cały magazyn, osoba dodana komendą `/ustaw osoba` tylko rowery, które sama kupiła. Kwoty są wyłącznie w prywatnych wiadomościach. Na kanale przypomnienie podaje tytuł ogłoszenia (albo nazwę wpisaną ręcznie, bez kwot) i liczbę dni.
+- Dane: `data/magazyn.json` na laptopie, nigdy w repo. Raz dziennie bot robi kopię w `data/kopie/magazyn-RRRR-MM-DD.json` (14 ostatnich) i sam z niej korzysta, gdy plik się zepsuje.
+
 ## Przewoźnicy (v6.61)
 
 - **🚚 Transport** pod okazją pokazuje (tylko klikającemu) zapytanie do skopiowania i przewoźników dobranych do kodu pocztowego odbioru: telefon, WhatsApp z wpisaną treścią, dni powrotu z Niemiec i cenę, jeśli jest znana. Niżej są wyszukiwania na Facebooku, OLX i Clicktrans oraz **📝 Post na Facebooka** do wklejenia na grupy.
@@ -105,7 +117,7 @@ Wiadomości idą na kanał problemów: przez bota, a gdy bot jest wyłączony, n
 
 ## Jeden panel, statystyki dnia i migawki ogłoszeń (v6.46)
 
-- **Jeden panel:** `/panel` w dowolnym kanale pokazuje trzy przyciski: **Sprawdź rower**, **💡 Napisz do Claude** i **Pobierz dane**. „Pobierz dane” działa tylko dla osób z uprawnieniem Zarządzanie serwerem. Stare panele działają dalej. Żeby mieć nowy układ, wpisz `/panel` jeszcze raz.
+- **Jeden panel:** `/panel` w dowolnym kanale pokazuje przyciski **Sprawdź rower**, **🔤 Przetłumacz**, **🧭 Odbiory**, **📦 Magazyn** (od v6.67), a niżej **💡 Napisz do Claude** i **Pobierz dane**. „Pobierz dane” działa tylko dla osób z uprawnieniem Zarządzanie serwerem. Stare panele działają dalej. Żeby mieć nowy układ, wpisz `/panel` jeszcze raz.
 - **`/ustaw kanal rodzaj:…`** (tylko zarządzający; opcjonalnie `kanal:` — domyślnie ten, w którym piszesz):
   - **Statystyki dnia:** w tym kanale bot trzyma jedną wiadomość na dzień: nowe ogłoszenia, sprawdzone, okazje, na granicy, niepewne i odrzucone. Wiadomość jest aktualizowana na bieżąco, mniej więcej co minutę. Następnego dnia powstaje nowa, a poprzednie zostają.
   - **Licznik: sprawdzone rowery** i **Licznik: wysłane okazje:** bot zmienia nazwę kanału, np. „🔍 Sprawdzono dziś: 123” albo „🔥 Okazje dziś: 4”. Discord pozwala zmienić nazwę najwyżej 2 razy na 10 minut, więc licznik w nazwie odświeża się co około 10 minut. Najlepiej użyć kanałów głosowych, bo zachowują spacje i wielkie litery. Bot potrzebuje do tego uprawnienia **Zarządzanie kanałami** (Manage Channels) w tych kanałach.

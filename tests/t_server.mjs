@@ -91,6 +91,20 @@ for (const p of ["/api/okazje", "/api/przewoznicy"]) {
   assert.equal(await new Promise((ok, no) => http.get({ host: "127.0.0.1", port: PORT, path: p, headers: { Host: "evil.example:8069" } }, (x) => { x.resume(); ok(x.statusCode); }).on("error", no)), 403, "podstawiona domena: " + p);
 }
 
+// v6.67: magazyn — odczyt z tego komputera, a wpisanie rowerów z arkusza tylko z karty skanera; wzory okazji tylko do odczytu
+r = await fetch(`${BASE}/api/magazyn`); assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true, rate: 4.3, bikes: [] });
+r = await fetch(`${BASE}/api/wzorce`); assert.deepEqual(await r.json(), { ok: true, patterns: [] });
+{
+  const put = (body, Origin = "http://localhost:8069") => fetch(`${BASE}/api/magazyn`, { method: "POST", headers: Origin ? { Origin } : {}, body });
+  const one = JSON.stringify({ bikes: [{ title: "Radon Testowy", bought: "2026-10-15", eur: 470 }] });
+  for (const o of ["https://evil.example", null]) assert.equal((await put(one, o)).status, 403, `obcy zapis: ${o}`);
+  assert.equal((await put("{zle")).status, 400); assert.equal((await put('{"bikes":5}')).status, 400); assert.equal((await fetch(`${BASE}/api/magazyn`, { method: "DELETE" })).status, 405);
+  assert.equal((await fetch(`${BASE}/api/magazyn`, { headers: { Origin: "https://evil.example" } })).status, 403);
+  assert.equal((await fetch(`${BASE}/api/wzorce`, { method: "POST", body: "{}" })).status, 405);
+  r = await put(one); assert.equal(r.status, 200); assert.equal((await r.json()).added.length, 1); assert.deepEqual((await (await put(one)).json()).skipped, [{ title: "Radon Testowy", why: "już jest w magazynie albo w koszu" }]); assert.equal((await put(JSON.stringify({ bikes: Array(201).fill({}) }))).status, 400);
+  assert.equal((await (await fetch(`${BASE}/api/magazyn`)).json()).bikes[0].eur, 470);
+}
+
 // v6.62: strona ogłoszenia dla bota — ten sam handler co dla karty (kontrola domeny, status 1:1, przekierowania), bez sieci w teście
 {
   const { readAdState } = await import(path.join(ROOT, "lib/ad-state.mjs"));

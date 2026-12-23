@@ -1541,6 +1541,7 @@ const localDayKey = (t = Date.now()) => { const d = new Date(t); return `${d.get
 // v6.46: tyle błędów połączenia z rzędu (serwer nie dosięga Kleinanzeigen: HTTP 500 / 502 / 504 / brak odpowiedzi) = brak internetu
 const OFFLINE_AFTER_ERRORS = 3;
 const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wyszukiwaniami (+ losowo do 1,5 s); w v5.11 było 3 s — za szybko (blokady)
+const VERLOG_MAX = 400;                           // v6.67: dziennik weryfikacji okazji (ddf_verlog)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
 // Ważne zdarzenia do dziennika (oprócz wszystkich błędów): start/stop, wysłane alerty, blokady, budżet, autostart
 const EVENT_RE = /^(🚀|⏹|⛔|📨 Wysłano|🤏 Wysłano|🎲 Wysłano|❓ Zaległa|🔁|💰 .*wyczerp|🏷️ Wersja|⏱ Weryfikacja|🔩)/; // v6.60: + czas weryfikacji i krótkie pytanie o amortyzator
@@ -2329,7 +2330,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.66 (2026-12-23)";
+const APP_VERSION = "v6.67 (2026-12-23)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2637,7 +2638,7 @@ function App() {
         if (Array.isArray(arr) && arr.length > keep) { localStorage.setItem(k, JSON.stringify(fromStart ? arr.slice(0, keep) : arr.slice(-keep))); trims.push(k); }
       } catch {}
     };
-    trim("ddf_chat", 30); trim("ddf_results", 50, true); trim("ddf_events", 50);
+    trim("ddf_chat", 30); trim("ddf_results", 50, true); trim("ddf_events", 50); trim("ddf_verlog", 100);
     try {
       localStorage.setItem(key, value);
       addLog(`💾 Pamięć przeglądarki była pełna — przycięto ${trims.join(", ") || "nic"}; zapis „${key}” się udał`, "error");
@@ -3506,6 +3507,20 @@ function App() {
     }
   };
   // v6.42: kto zdecydował — model AI, Groq (etap 1) albo filtr programu bez AI (dla „Sprawdź rower” na Discordzie)
+  // v6.67: dziennik weryfikacji (ddf_verlog) — pierwsza i druga wycena tej samej oferty, wynik i czas. Z 18 weryfikacji z 21–23.12.2026
+  // potwierdziło się 6, więc wstępny alert myliłby się w 2 na 3 przypadkach. Po ok. 60 wpisach widać, przy jakim zysku można mu zaufać.
+  const logVerification = (listing, first, second, ms) => {
+    try {
+      const old = JSON.parse(localStorage.getItem("ddf_verlog") || "[]"), num = (x) => (Number.isFinite(x) ? Math.round(x) : null);
+      const buy = num(first?.cena_zakupu_eur) ?? num(listing.price);
+      safeSetItem("ddf_verlog", JSON.stringify([...(Array.isArray(old) ? old : []), {
+        t: Date.now(), id: listing.listingId, tytul: String(listing.title || "").slice(0, 80), typ: first?.typ_roweru || null, cena: buy, prog: buy ? minProfitFor(buy) : null,
+        s1: num(first?.szacowana_sprzedaz_eur), z1: num(first?.przewidywany_zysk), m1: decisionModelLabel(first),
+        wynik: second ? second.decyzja || null : "brak", s2: num(second?.szacowana_sprzedaz_eur), z2: num(second?.przewidywany_zysk), m2: second ? decisionModelLabel(second) : null,
+        powod: String(second?.powod_decyzji || "").slice(0, 160) || null, sek: Math.round(ms / 1000),
+      }].slice(-VERLOG_MAX)));
+    } catch {} // sam pomiar — nigdy nie zatrzymuje analizy
+  };
   const decisionModelLabel = (a = {}) => {
     if (a._decisionModel) return String(a._decisionModel);
     const t = String(a.krotki_opis || "");
@@ -3545,7 +3560,9 @@ function App() {
     // v6.64: limit — najwyższa cena, przy której zysk jeszcze spełnia próg (tłumacz odpowiedzi mówi, czy nowa cena sprzedawcy się opłaca)
     deal: { location: listing.location || "", ebike: analysis?.typ_roweru === "elektryk_gorski",
       ...(verdict === "approved" && !analysis?.hardtail ? { limit: bestPriceAtMost(analysis?.szacowana_sprzedaz_eur, analysis?.transport_eur, maxBuyPrice) } : {}), ...(near && !near.fault ? { offer: near.offer, maxPrice: near.maxPrice, profit: near.profitAtOffer, pln: plnRate, ...(analysis?.naprawy?.eur ? { repair: true } : {}) } : {}),
-      ...(analysis?.naprawy?.items?.length ? { faults: analysis.naprawy.items.map((x) => x.id) } : {}) }, // v6.65: do przycisku „Usterki”
+      ...(analysis?.naprawy?.items?.length ? { faults: analysis.naprawy.items.map((x) => x.id) } : {}), // v6.65: do przycisku „Usterki”
+      // v6.67: do magazynu — za ile rower miał się sprzedać (po naprawie, w zł) i czy był do naprawy
+      ...(saleShown(analysis) > 0 ? { est: Math.round(saleShown(analysis) * plnRate) } : {}), ...(analysis?.pekniecie || analysis?.naprawy?.items?.length ? { broken: true } : {}) },
   });
   const hasNearDiscord = () => botMode ? bridgeChannelsRef.current.near : Boolean(nearWebhook);
   // v6.46 (prośba z Discorda): szosy i gravele — „na granicy” i niepewne tylko na kanał szos (bot: kanał szos; webhook: szos albo okazji)
@@ -5440,8 +5457,10 @@ Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — t
 Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej analizy. Decyzja "tak" tylko wtedy, gdy żaden punkt nie podważa okazji. Odpowiedz w tym samym formacie JSON co wyżej (z polem "fakty").`;
     addLog(`🕵️ Weryfikacja okazji — adwokat diabła (${stepLabel(plan.ver)}${allPhotos.length > 0 ? `, wszystkie zdjęcia: ${allPhotos.length}` : ""}${typeConflictNote ? ", do rozstrzygnięcia: sprzeczny typ" : ""}) — ${listing.title}`, "info");
     const [verOv, verOpts] = stepConfig(plan.ver);
+    const verT0 = Date.now();
     const verified = await attemptAnalysis(verOv, { ...verOpts, extra: verifyNote, images: allPhotos.length > 0 ? allPhotos : null, verify: true, shockAsk, stage: "weryfikacja" });
     if (verified?._aborted || verified?._fatal) return { ...verified, _first: current }; // v5.14: wznowimy od weryfikacji
+    if (!verified?._budget) logVerification(listing, current, verified, Date.now() - verT0); // v6.67
     if (verified?._budget) {
       // Nie wysyłamy niezweryfikowanej okazji, ale też jej nie chowamy do przyszłego miesiąca — do ręcznego sprawdzenia
       addLog(`💰 Weryfikacja okazji niemożliwa — budżet AI wyczerpany — przenoszę do niepewnych — ${listing.title}`, "error");
@@ -7629,11 +7648,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => {
     if (!botMode && !cfg.discordBot?.on) return;
     let alive = true;
-    const push = async () => { const r = await callDiscordBridge("config", { setup: discordBot, buyer }); if (alive) setBotStatus(r); };
+    const push = async () => { const r = await callDiscordBridge("config", { setup: discordBot, buyer: { ...buyer, rate: plnRate } }); if (alive) setBotStatus(r); };
     const t1 = setTimeout(push, 700);
     const t2 = botMode ? setInterval(push, 30000) : null;
     return () => { alive = false; clearTimeout(t1); if (t2) clearInterval(t2); };
-  }, [discordBot, buyer]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [discordBot, buyer, plnRate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v6.46: statystyki dnia do bota (embed dnia + liczniki w nazwach kanałów) — co minutę, gdy się zmieniły; dziś i wczoraj
   useEffect(() => {
@@ -7670,7 +7689,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
     if (!hasAiRoute(strongModel, "ver")) { addLog(`❌ ${noAiRouteMsg(strongModel, "ver")}`, "error"); setTab("settings"); return; }
     if (botMode) {
-      const bridge = await callDiscordBridge("config", { setup: discordBot, buyer });
+      const bridge = await callDiscordBridge("config", { setup: discordBot, buyer: { ...buyer, rate: plnRate } });
       setBotStatus(bridge);
       if (!bridge.ok) { addLog("❌ Bot Discord: " + describeDiscordError(bridge), "error"); setTab("settings"); return; }
       bridgeChannelsRef.current = bridge.channels;
