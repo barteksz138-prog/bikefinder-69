@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createDiscordService, TRANSPORT_COMMAND, USTAW_COMMAND } from "../lib/discord-service.mjs";
-import { CHECKS, MESSAGE_FIELD, fitEmbed, followUpText, outOfNight } from "../lib/deals.mjs";
+import { CHECKS, MESSAGE_FIELD, NEGO_PER_DAY, fitEmbed, followUpText, negoOffer, outOfNight } from "../lib/deals.mjs";
 import { readAdState } from "../lib/ad-state.mjs";
 import { SEED } from "../lib/carriers.mjs";
 
@@ -200,6 +200,57 @@ await test("Przewoźnicy: dodanie z wklejonego ogłoszenia, poprawka, usunięcie
   const city = await w.command({ name: "transport", options: [{ name: "skad", value: "Stuttgart" }] }); assert.match(city.data.embeds[0].fields[0].value, /jeździ przez: Stuttgart/);
   const fb = await w.click(`tr:fb:${LID}`); assert.match(fb.data.content, /Szukam transportu roweru z Niemiec do Polski\.\nOdbiór: 74906 Bad Rappenau/);
   assert.ok((await w.click("tr:fb:0")).data.content.includes("[kod pocztowy i miasto]"), "z komendy /transport — bez okazji też działa");
+});
+
+// v6.62: lista do negocjacji
+const NEAR_EMBED = { title: "🤏 NA GRANICY: Canyon Neuron 7", url: LINK, color: 0xf59e0b, fields: [{ name: "💰 Cena z ogłoszenia", value: "**1100€**", inline: true }, { name: "✅ Opłaca się do", value: "**1000€**", inline: true }, { name: "🤝 Proponuj", value: "**880€** (zysk ~400€)", inline: true },
+  { name: "🕒 Dodano", value: "2 godz. temu", inline: true }, { name: MESSAGE_FIELD, value: "```\nHallo,\nEs ist noch etwas zu machen (Kette rostig), daher würde ich Ihnen 880 € anbieten.\nViele Grüße\nJan\n```" }] };
+const nearOf = (w, lid, o = {}) => w.svc.bridge({ action: "publish", category: "near", noticeId: "near-" + lid, payload: { embeds: [NEAR_EMBED] }, deal: { location: "74906 Bad Rappenau", offer: 880, maxPrice: 1000, profit: 400, pln: 4.3, ...o },
+  evaluation: { url: LINK.replace(LID, lid), title: "Canyon Neuron " + lid.slice(-2), verdict: "near", model: "m", reason: "r", category: "full", priceEur: o.price || 1100 } });
+const POSTS = (w, from = 0) => w.calls.slice(from).filter((c) => c.method === "POST" && /\/messages$/.test(c.url));
+// 23.12.2026 12:00 w Polsce; unikalne numery wiadomości
+const negoSetup = async (page = adPage({ price: "1.100 €" })) => { const w = await setup({ page }); let n = 0; w.discord = (c) => (c.method === "POST" && /\/messages$/.test(c.url) ? { status: 200, json: { id: String(700000000000000000n + BigInt(++n)), channel_id: c.url.split("/")[2] } } : null); return w; };
+
+await test("Lista do negocjacji: „na granicy”, która dalej wisi, wraca po 3, 7 i 14 dniach z rosnącą kwotą, potem spokój", async () => {
+  const w = await negoSetup(); await nearOf(w, LID); const t0 = w.t; const before = w.rec().messageId;
+  w.t = t0 + DAY; await w.svc.deals.tick(); w.t = t0 + 3 * DAY - HOUR; await w.svc.deals.tick(); assert.equal(POSTS(w).length, 1, "przed trzecim dniem nic");
+  w.t = t0 + 3 * DAY; await w.svc.deals.tick(); const p = POSTS(w); assert.equal(p.length, 2); assert.equal(p[1].url, `/channels/${NEAR}/messages`);
+  const e = p[1].body.embeds[0]; assert.match(e.title, /^🤝 DO NEGOCJACJI · dalej wisi po 3 dniach: Canyon Neuron/);
+  assert.match(fieldOf(p[1].body, MESSAGE_FIELD), /\(Kette rostig\), daher würde ich Ihnen 920 € anbieten\./, "powody zostają, kwota rośnie"); assert.ok(!fieldOf(p[1].body, MESSAGE_FIELD).includes("880"));
+  assert.match(fieldOf(p[1].body, "🤝 Proponuj"), /^\*\*920€\*\* \(≈ 3 ?956 zł\) \(zysk ~360€ .*po transporcie\) · ostatnio proponowane 880€$/); assert.equal(fieldOf(p[1].body, "🕒 Dodano"), undefined); assert.match(fieldOf(p[1].body, "👀 Ogłoszenie"), /wisi/);
+  assert.deepEqual(ids(p[1].body.components[0]).slice(0, 2), [`deal:take:${LID}`, `deal:wrote:${LID}`]); assert.notEqual(w.rec().messageId, before, "statusy idą do nowej wiadomości");
+  for (let i = 0; i < 5; i++) { w.t += HOUR; await w.svc.deals.tick(); } assert.equal(POSTS(w).length, 2, "raz dziennie");
+  w.t = t0 + 7 * DAY + MIN; await w.svc.deals.tick(); assert.match(fieldOf(POSTS(w).at(-1).body, MESSAGE_FIELD), /Ihnen 960 € anbieten/); assert.match(POSTS(w).at(-1).body.embeds[0].title, /po 7 dniach/);
+  w.t = t0 + 14 * DAY + 2 * MIN; await w.svc.deals.tick(); assert.match(fieldOf(POSTS(w).at(-1).body, MESSAGE_FIELD), /Ihnen 1000 € anbieten/); assert.equal(POSTS(w).length, 4);
+  for (let i = 0; i < 10; i++) { w.t += DAY; await w.svc.deals.tick(); } assert.equal(POSTS(w).length, 4, "po trzech razach koniec");
+});
+
+await test("Lista do negocjacji: nie w nocy, nie gdy ktoś prowadzi, usunięte i zarezerwowane odpadają, wyłącznik w Ustawieniach, okazje się nie liczą", async () => {
+  const at = async (page, prep, days = 3, hourShift = 0) => { const w = await negoSetup(); await nearOf(w, LID); await prep?.(w); w.page = page; w.t += days * DAY + hourShift; const n = w.calls.length; await w.svc.deals.tick(); return { w, posts: POSTS(w, n).length }; };
+  const live = adPage({ price: "1.100 €" });
+  assert.equal((await at(live, null, 3, 9 * HOUR)).posts, 0, "21:00"); assert.equal((await at(live, null, 3, 19 * HOUR)).posts, 0, "7:00"); assert.equal((await at(live, null, 3, 20 * HOUR)).posts, 1, "8:00");
+  assert.equal((await at(live, (w) => w.click(`deal:wrote:${LID}`))).w.calls.filter((c) => /NEGOCJACJI/.test(JSON.stringify(c.body || ""))).length, 0, "ktoś już pisze");
+  const gone = await at(adPage({ deleted: true })); assert.equal(gone.posts, 0); assert.equal(gone.w.rec().ad.state, "gone"); assert.match(gone.w.calls.at(-1).body.embeds[0].fields[0].value, /usunięte/, "widać w starej wiadomości");
+  const res = await at(adPage({ paused: true })); assert.equal(res.posts, 0); res.w.page = live; res.w.t += DAY; await res.w.svc.deals.tick(); assert.equal(POSTS(res.w).length, 2, "zwolnione — wraca następnego dnia");
+  assert.equal((await at(live, (w) => w.svc.bridge({ action: "config", setup: CFG, buyer: { pay: "instant", town: "", name: "", nego: false } }))).posts, 0, "wyłączona");
+  assert.equal((await at(live, null, 11)).posts, 0, "zaległa ponad tydzień — odpada");
+  const d = await negoSetup(); await d.publish(); d.t += 3 * DAY; const n = d.calls.length; await d.svc.deals.tick(); assert.equal(POSTS(d, n).length, 0, "okazja to nie „na granicy”");
+  const cheaper = await at(adPage({ price: "950 €" })); const b = POSTS(cheaper.w).at(-1).body; assert.match(fieldOf(b, "💰 Cena z ogłoszenia"), /^\*\*950€\*\*.*w alercie 1100€/); assert.match(fieldOf(b, "👀 Ogłoszenie"), /teraz \*\*950 €\*\*/);
+  assert.equal(negoOffer({ near: { offer: 880, maxPrice: 1000 }, nego: 2 }, 950), 950, "nigdy ponad obecną cenę"); assert.equal(negoOffer({ near: { offer: 505, maxPrice: 511 } }, 600), 505, "nigdy poniżej poprzedniej");
+});
+
+await test("Lista do negocjacji: najwyżej 5 dziennie, najbliższe opłacalności pierwsze, reszta w następne dni; stan przeżywa restart", async () => {
+  const w = await negoSetup(); const lids = Array.from({ length: 8 }, (_, i) => String(3500000001 + i));
+  for (const [i, lid] of lids.entries()) await nearOf(w, lid, { maxPrice: 900 + i * 20 }); // im dalej, tym bliżej ceny
+  w.t += 3 * DAY; const n = w.calls.length, pages = w.pages; for (let i = 0; i < 12; i++) { await w.svc.deals.tick(); w.t += MIN; if (i === 2) w.restart(); }
+  const sent = POSTS(w, n).map((c) => /Neuron (\d+)$/.exec(c.body.embeds[0].title)[1]); assert.equal(sent.length, NEGO_PER_DAY); assert.deepEqual(sent, ["08", "07", "06", "05", "04"]); assert.ok(w.pages - pages >= 5);
+  w.t += DAY; const m = w.calls.length; for (let i = 0; i < 6; i++) { await w.svc.deals.tick(); w.t += MIN; } assert.deepEqual(POSTS(w, m).map((c) => /Neuron (\d+)$/.exec(c.body.embeds[0].title)[1]), ["03", "02", "01"]);
+});
+
+await test("Po 16 dniach treść alertu wypada z pamięci, a statusy i ceny zostają; prowadzony rower zostaje cały", async () => {
+  const w = await negoSetup(); await nearOf(w, LID); await nearOf(w, "3500000009"); await w.click("deal:take:3500000009"); w.t += 17 * DAY; await nearOf(w, "3500000010");
+  assert.equal(w.rec().embed, null); assert.equal(w.rec().price, 1100); assert.deepEqual(w.rec().near.maxPrice, 1000); assert.ok(w.svc.deals.get("3500000009").embed);
+  const r = await w.click(`deal:lost:${LID}`); assert.equal(r.type, 4, "stare przyciski dalej odpowiadają");
 });
 
 await test("Ten sam rower zgłoszony ponownie: status zostaje, a „Odpadło” zaczyna od nowa", async () => {

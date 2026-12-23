@@ -1199,8 +1199,8 @@ const SELLER_PAY = {
     near: "Ich wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen und bar bezahlen. Sie müssen nichts verpacken und nichts vorstrecken." },
   self: { label: "odbieram sam i płacę gotówką", deal: "Ich hole es selbst ab und bezahle bar.", near: "Ich könnte es selbst abholen und bar bezahlen." },
 };
-const BUYER_DEFAULT = { pay: "instant", town: "", name: "" };
-const cleanBuyer = (b) => ({ pay: SELLER_PAY[b?.pay] ? b.pay : BUYER_DEFAULT.pay, town: String(b?.town || "").slice(0, 60), name: String(b?.name || "").slice(0, 40) });
+const BUYER_DEFAULT = { pay: "instant", town: "", name: "", nego: true }; // nego (v6.62): lista do negocjacji
+const cleanBuyer = (b) => ({ pay: SELLER_PAY[b?.pay] ? b.pay : BUYER_DEFAULT.pay, town: String(b?.town || "").slice(0, 60), name: String(b?.name || "").slice(0, 40), nego: b?.nego !== false });
 const sellerSign = (buyer) => ["Viele Grüße", ...(buyer.name.trim() ? [buyer.name.trim()] : [])];
 const dealMessage = (buyer) => ["Hallo,", "ist das Fahrrad noch zu haben? Ich nehme es gern zum angegebenen Preis.", SELLER_PAY[buyer.pay].deal, "Welcher Tag würde Ihnen passen?", ...sellerSign(buyer)].join("\n");
 const SELLER_MESSAGE_FIELD = "✉️ Wiadomość do sprzedawcy (skopiuj)"; // ta sama nazwa w lib/deals.mjs (tego pola bot nie skraca)
@@ -1251,7 +1251,8 @@ const EHT_TITLE_RE = /\b(?:e[\s-]?)?hardtail\b|\bHT\b/i;
 const HT_PEDALS_RE = /peda[łl]\w*[^.,;·|()]{0,25}?\bHT\b|\bHT\b[\s-]*(?:components\b|peda[łl]|evo\b|leopard\b|nano\b|(?:T[12]|X[123]|M[12]|GT1|R1|D1)\b|(?:AE|AN|AR|ME|PA|PK)[\s-]?\d{2})/gi;
 const withoutHtPedals = (t) => String(t || "").replace(HT_PEDALS_RE, " ");
 // v6.59: modele, które istnieją tylko jako hardtaile — nazwa w tytule wystarczy, gdy AI nie zaznaczyła pola "hardtail" (Kato i Copperhead mają też fulle, więc ich tu nie ma)
-const EHT_MODEL_RE = /\bcube\b.*\breaction(?![a-z])|\be?-?big[.\s-]?(?:nine|seven)(?![a-z])|\bscott\b.*\b(?:aspect|scale)(?![a-z])|\bgiant\b.*\b(?:fathom|talon)(?![a-z])|\bfocus\b.*\b(?:whistler|raven)(?![a-z])|\bhard\s?(?:nine|seven)(?![a-z])|\bgrand\s*canyon(?![a-z])/i;
+// v6.62: + Raymon HardRay, Conway Cairon, Ghost Teru, Mondraker Prime, KTM Macina Team / Race / Ride / Force (wersje FS odcina EHT_MODEL_NEG_RE)
+const EHT_MODEL_RE = /\bcube\b.*\breaction(?![a-z])|\be?-?big[.\s-]?(?:nine|seven)(?![a-z])|\bscott\b.*\b(?:aspect|scale)(?![a-z])|\bgiant\b.*\b(?:fathom|talon)(?![a-z])|\bfocus\b.*\b(?:whistler|raven)(?![a-z])|\bhard\s?(?:nine|seven|ray)(?![a-z])|\bgrand\s*canyon(?![a-z])|\bcairon(?![a-z])|\bteru(?![a-z])|\bmondraker\b.*\be?-?prime(?![a-z])|\bmacina\s+(?:team|race|ride|force)(?![a-z])/i;
 const EHT_MODEL_NEG_RE = /\b(?:fully|vollgefedert|fs|stereo|gegen|tausch)\b/i;
 // Najwyższa wycena e-hardtaila: do 2019 2600 zł, od 2020 4500 zł. Od v6.59 dla KAŻDEGO e-hardtaila (decyzja właściciela 22.12.2026: „utnij wszystkie
 // ht, oczywiście poza dirtówkami”); wcześniej tylko dla rozpoznanych z tekstu, a Reaction Hybrid i Powerfly HT miały w katalogu do 7300 zł.
@@ -1282,6 +1283,21 @@ const FULLY_OTHER_AFTER_RE = /^[^.!?\n]{0,20}\b(?:gekauft|geholt|zugelegt|bestel
 const textSaysFull = (t) => FULL_TEXT_RE.test(t) || [...t.matchAll(/\bfully\b/gi)].some(m => !FULLY_OTHER_RE.test(t.slice(Math.max(0, m.index - 45), m.index)) && !FULLY_OTHER_AFTER_RE.test(t.slice(m.index + 5, m.index + 45)));
 const isFullOnlyModel = (title) => !EHT_TITLE_RE.test(withoutHtPedals(title)) && (HIDDEN_SHOCK_RE.test(title) || FULL_ONLY_MODELS.some(([brand, model]) => brand.test(title) && model.test(title)));
 const isSureFull = (title, desc = "") => isFullOnlyModel(title) || (!EHT_TITLE_RE.test(withoutHtPedals(title)) && textSaysFull(`${title}\n${desc}`));
+// v6.62: e-hardtail rozpoznany bez AI — po tytule, nazwie modelu albo opisie. Zwraca, skąd to wiadomo (do logu), albo null.
+// Z 89 wycen MTB i e-MTB z 22–23.12.2026 aż 24 to e-hardtaile za 760–1400 €, a przy wycenie uciętej do pasma i 2× progu żaden nie mógł być okazją.
+// Dirtów, fulli i rowerów bez silnika to nie dotyczy; przy wątpliwości decyduje AI.
+const HT_DESC_OTHER_RE = /\b(?:kein\w*|gegen|tausch\w*|such\w*|umst(?:ei|ie)g\w*|wechs\w*|auf|neue\w*|neuanschaff\w*|jetzt|statt|als|wie|vom|gegenüber|vergleich\w*)\b[^.!?\n]{0,25}$/i;
+const HT_DESC_OTHER_AFTER_RE = /^[^.!?\n]{0,20}\b(?:gekauft|geholt|zugelegt|bestellt|fahre|umgestiegen|gewechselt|gesucht|tausch\w*)\b/i;
+const eHardtailSign = (title, desc = "") => {
+  const t = withoutHtPedals(title), d = String(desc || "");
+  if (!looksElectric({ title: t, fullDesc: d }) || KB_DIRT_RE.test(t) || isSureFull(t, d)) return null;
+  if (!EHT_MODEL_NEG_RE.test(t)) { // „Fully, Tausch gegen Hardtail” to nie hardtail
+    if (EHT_TITLE_RE.test(t)) return "tytuł";
+    const model = t.match(EHT_MODEL_RE);
+    if (model) return `model ${model[0].trim()}`;
+  } else if (EHT_TITLE_RE.test(t)) return null;
+  return [...d.matchAll(/\b(?:e[\s-]?)?hardtail\b/gi)].some(m => !HT_DESC_OTHER_RE.test(d.slice(Math.max(0, m.index - 45), m.index)) && !HT_DESC_OTHER_AFTER_RE.test(d.slice(m.index + m[0].length, m.index + m[0].length + 45))) ? "opis" : null;
+};
 const normalizeShock = (v, { hidden = false, sureFull = false } = {}) => {
   if (!v || typeof v !== "object") return null; // pola nie ma w odpowiedzi — zostają dawne reguły
   const gdzie = typeof v.gdzie === "string" && !/^\s*(?:null|brak|-|nie wiem|nieznane)?\s*$/i.test(v.gdzie) ? v.gdzie.trim().slice(0, 120) : null;
@@ -2048,7 +2064,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.61 (2026-12-23)";
+const APP_VERSION = "v6.62 (2026-12-23)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3199,7 +3215,7 @@ function App() {
     category, payload, evaluation: botEvaluation(listing, analysis, verdict, reason),
     noticeId: botNoticeId(category, listing, analysis),
     // v6.61: do przycisku „Transport”; przy „na granicy” także kwoty, żeby bot mógł wrócić do oferty po kilku dniach
-    deal: { location: listing.location || "", ebike: analysis?.typ_roweru === "elektryk_gorski", ...(near ? { offer: near.offer, maxPrice: near.maxPrice, profit: near.profitAtOffer } : {}) },
+    deal: { location: listing.location || "", ebike: analysis?.typ_roweru === "elektryk_gorski", ...(near ? { offer: near.offer, maxPrice: near.maxPrice, profit: near.profitAtOffer, pln: plnRate } : {}) },
   });
   const hasNearDiscord = () => botMode ? bridgeChannelsRef.current.near : Boolean(nearWebhook);
   // v6.46 (prośba z Discorda): szosy i gravele — „na granicy” i niepewne tylko na kanał szos (bot: kanał szos; webhook: szos albo okazji)
@@ -5170,6 +5186,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     });
     return best;
   };
+  // v6.62: najwyższa cena zakupu, przy której e-hardtail wyceniony na górze swojego pasma daje jeszcze 2× próg zysku (przy progach 75/45/35/32%: 505 €)
+  const eHardtailMaxBuy = (year) => {
+    const cap = year != null && year <= 2019 ? EHT_SALE_CAP_EUR.old : EHT_SALE_CAP_EUR.new, T = Math.max(0, Number(transportCostEur) || 0);
+    for (let p = Math.min(maxBuyPrice, cap); p >= 1; p--) if ((cap - p - T) * 100 >= minProfitFor(p) * EHARDTAIL_PROFIT_FACTOR * p) return p;
+    return 0;
+  };
   // Liczby z analizy, z których da się liczyć zysk (null, gdy brak wyceny albo twarde odrzucenie)
   const profitInputs = (a) => {
     if (!a || a.decyzja !== "nie" || a.odrzucenie || ![...MTB_TYPES, ...ROAD_TYPES].includes(a.typ_roweru)) return null;
@@ -5456,6 +5478,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const rejectReasonOf = (txt) => {
     const t = String(txt || "");
     if (/filtrem słów/i.test(t)) return "slowa";
+    if (/elektryczny hardtail/i.test(t)) return "eht"; // v6.62: obniżka może to zmienić, więc nie jest na stałe
     if (/filtrem roku|rocznik|sprzed \d{4}/i.test(t)) return "stary";
     if (/e-MTB wykluczone/i.test(t)) return "ebike";
     if (/Groq/i.test(t) && /nie full|nie szosa|po przeczytaniu|inny/i.test(t)) return "inny";
@@ -5884,7 +5907,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const aOld = nowTs - (a.addedAt || 0) > JOB_AGING_MS, bOld = nowTs - (b.addedAt || 0) > JOB_AGING_MS;
         if (aOld !== bOld) return aOld ? -1 : 1;
         if (aOld) return (a.addedAt || 0) - (b.addedAt || 0);
-        return ((b.groqType !== "niepewne") - (a.groqType !== "niepewne")) || (b.addedAt - a.addedAt);
+        // v6.62 (plan rozbudowy): full, dirt i e-MTB przed szosą i gravelem — szosa czeka najwyżej JOB_AGING_MS
+        return (isRoad(a.listing) - isRoad(b.listing)) || ((b.groqType !== "niepewne") - (a.groqType !== "niepewne")) || (b.addedAt - a.addedAt);
       });
     if (candidates.length === 0) return;
     const candIds = new Set(candidates.map(j => j.listing.listingId));
@@ -6020,6 +6044,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           addLog(`🕰️ Pełny opis: rocznik ${markedYear} < ${minYDesc} — odrzucono bez AI: ${listing.title}`, "info");
           rejectJob(job, { typ_roweru: "inny", decyzja: "nie", oplaca_sie: false, krotki_opis: `Odrzucone — w pełnym opisie rocznik ${markedYear} (< ${minYDesc})` });
           continue;
+        }
+        // ── v6.62: e-hardtail za drogi już przy najlepszej możliwej wycenie → wynik jest pewny, więc bez AI ──
+        const ehtSign = isRoad(listing) || groqType === "dirt" || listing.price == null ? null : eHardtailSign(listing.title, listing.fullDesc || listing.desc);
+        if (ehtSign) {
+          const ehtMax = eHardtailMaxBuy(markedYear ?? extractYearFromTitle(listing.title));
+          if (listing.price > ehtMax) {
+            addLog(`🚫 Elektryczny hardtail (${ehtSign}) za ${listing.price}€ — przy Twoich progach opłaca się najwyżej do ${ehtMax}€ — odrzucono bez AI: ${listing.title}`, "info");
+            rejectJob(job, { typ_roweru: "elektryk_gorski", hardtail: true, decyzja: "nie", oplaca_sie: false, krotki_opis: `Odrzucone bez AI — elektryczny hardtail za ${listing.price}€, a przy Twoich progach opłaca się najwyżej do ${ehtMax}€` });
+            continue;
+          }
         }
         // ── "Niepewne" z etapu 1: druga, tania próba Groqa — tym razem z pełnym opisem (raz na ofertę) ──
         if (groqType === "niepewne" && listing.fullDesc && groqClassifierKey && !job.recheckedFull && !job.knownModel) {
@@ -6939,6 +6973,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     tanio_niepewny: ["odrzucony: niepewny typ i cena poniżej progu ofert niepewnych", "bez AI — filtr programu"],
     brak_ceny: ["odrzucony: brak ceny w ogłoszeniu", "bez AI — filtr programu"],
     bez_ai: ["odrzucony bez AI (e-bike / sklep / oczywista część)", "bez AI — filtr programu"],
+    eht: ["odrzucony: elektryczny hardtail droższy, niż pozwalają progi zysku", "bez AI — filtr programu"],
     czesc: ["odrzucony: z opisu wynika, że to sama część, nie kompletny rower", "AI (model nie zapisany)"],
   };
   const fmtWhen = (t) => t ? new Date(t).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
@@ -8012,8 +8047,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     <input type="text" aria-label="Podpis pod wiadomością" value={buyer.name} onChange={e => setBuyerField("name", e.target.value)} />
                   </div>
                 </div>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 13 }}>
+                  <input type="checkbox" style={{ width: "auto", flex: "none" }} checked={buyer.nego} onChange={e => setBuyerField("nego", e.target.checked)} aria-label="Lista do negocjacji" />
+                  🤝 Lista do negocjacji: codziennie do 5 ofert „na granicy”, które dalej wiszą
+                </label>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Każda okazja i oferta „na granicy” ma gotową wiadomość po niemiecku, która od razu mówi, kiedy sprzedawca dostanie pieniądze. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro, np. Revolut. Miejscowość trafia do zapytania o transport (przycisk „🚚 Transport” na Discordzie). Te dane zostają na tym komputerze i na Twoim Discordzie.
+                  Każda okazja i oferta „na granicy” ma gotową wiadomość po niemiecku, która od razu mówi, kiedy sprzedawca dostanie pieniądze. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro, np. Revolut. Miejscowość trafia do zapytania o transport (przycisk „🚚 Transport” na Discordzie). Lista do negocjacji: ofertę, której nikt nie wziął, bot przypomina po 3, 7 i 14 dniach, za każdym razem z trochę wyższą kwotą, najwyżej do „opłaca się do”. Te dane zostają na tym komputerze i na Twoim Discordzie.
                 </div>
               </div>
               <div className="fld">

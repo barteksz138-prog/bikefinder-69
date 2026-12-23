@@ -49,6 +49,8 @@ Pod każdą okazją i ofertą „na granicy” (także szosą) są dwa rzędy pr
 - **⏰ Przypomnienie:** doba po „Napisałem” bez „Odpisał” daje jedno przypomnienie z gotowym ponowieniem po niemiecku. W nocy (22–8) i przy usuniętym ogłoszeniu nie przychodzi.
 - **✉️ Wiadomość do sprzedawcy** jest gotowa do skopiowania w każdej okazji. Sposób płatności, miejscowość dostawy i podpis ustawia się w skanerze: **Ustawienia → Discord → Wiadomości do sprzedawcy i transport**. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro.
 
+- **🤝 Do negocjacji (v6.62):** oferta „na granicy”, której nikt nie wziął i która dalej wisi, wraca po 3, 7 i 14 dniach z trochę wyższą kwotą w gotowej wiadomości, najwyżej do „opłaca się do”. Najwyżej 5 dziennie, między 8:00 a 20:00. Wyłącznik jest w tych samych ustawieniach co sposób płatności.
+
 Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc także przy zamkniętej karcie skanera.
 
 ## Przewoźnicy (v6.61)

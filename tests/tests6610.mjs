@@ -35,7 +35,7 @@ await test("Bot: okazja i „na granicy” mają wiadomość z płatnością z u
     assert.match(mn, /Bremsbeläge verschlissen, Schaltung einstellen\), daher würde ich Ihnen \d+ € anbieten\.\nIch wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen\./); assert.ok(!/bar bezahlen/.test(mn), "bez obietnicy gotówki"); assert.equal(n.deal.location, "56072 Koblenz");
     assert.ok(mn.includes(`${n.deal.offer} €`) && n.deal.offer <= n.deal.maxPrice && n.deal.maxPrice < 1100 && n.deal.profit > 0, "kwoty „na granicy” dla bota"); assert.ok(!("offer" in d.deal));
     for (const p of [d, n]) { const e = p.payload.embeds[0]; assert.ok(e.fields.length <= 25 && e.fields.every((f) => f.value.length <= 1024)); assert.equal(e.fields.filter((f) => f.name === FIELD).length, 1); }
-    assert.deepEqual(app.st.discord.find((b) => b.action === "config").buyer, { pay: "instant", town: "Testowo", name: "Jan" });
+    assert.deepEqual(app.st.discord.find((b) => b.action === "config").buyer, { pay: "instant", town: "Testowo", name: "Jan", nego: true });
     assert.deepEqual(app.st.errors, []);
     await app.stop(); await app.waitStopped();
   } finally { await app.close(); }
@@ -61,8 +61,11 @@ await test("Ustawienia: domyślnie przelew natychmiastowy, bez imienia i miejsco
     assert.equal(await pay.inputValue(), "instant"); assert.equal(await name.inputValue(), "");
     await pay.selectOption("cash"); await town.fill("Nowe Testowo "); await name.fill("Jan");
     await app.waitUntil(async () => JSON.parse(await app.ls("ddf_cfg")).buyer?.name === "Jan", 5000, "zapis ustawień");
-    assert.deepEqual(JSON.parse(await app.ls("ddf_cfg")).buyer, { pay: "cash", town: "Nowe Testowo ", name: "Jan" });
+    assert.deepEqual(JSON.parse(await app.ls("ddf_cfg")).buyer, { pay: "cash", town: "Nowe Testowo ", name: "Jan", nego: true });
     await app.waitUntil(() => app.st.discord.some((b) => b.action === "config" && b.buyer?.pay === "cash" && b.buyer?.name === "Jan"), 5000, "ustawienia u bota");
+    // v6.62: wyłącznik listy do negocjacji
+    const nego = app.page.getByLabel("Lista do negocjacji"); assert.equal(await nego.isChecked(), true); await nego.uncheck();
+    await app.waitUntil(() => app.st.discord.some((b) => b.action === "config" && b.buyer?.nego === false), 5000, "wyłączona lista u bota");
     assert.deepEqual(app.st.errors, []);
   } finally { await app.close(); }
 });
