@@ -8104,7 +8104,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 </div>
                 <details>
                   <summary style={{ cursor: "pointer", fontSize: 13 }}>Pokaż listę ({repairRows.length})</summary>
-                  <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 92px 78px 26px", gap: "6px 8px", alignItems: "center", marginTop: 8, fontSize: 13 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 92px 78px 28px", gap: "6px 8px", alignItems: "center", marginTop: 8, fontSize: 13, maxWidth: 560 }}>
                     <span style={{ color: "#64748b", fontSize: 11 }}>Naprawa</span><span style={{ color: "#64748b", fontSize: 11 }}>Części (zł)</span><span style={{ color: "#64748b", fontSize: 11 }}>Godziny</span><span />
                     {repairRows.map(r => (
                       <React.Fragment key={r.id}>
@@ -8112,15 +8112,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                         <DraftNumber min={0} max={9999} step="5" value={r.zl} aria-label={`Części: ${r.label}`} onCommit={v => setRepair(r, "zl", v)} style={{ width: "100%" }} />
                         <DraftNumber min={0} max={99} step="0.1" value={r.h} aria-label={`Godziny: ${r.label}`} onCommit={v => setRepair(r, "h", v)} style={{ width: "100%" }} />
                         {r.own
-                          ? <button type="button" aria-label={`Usuń: ${r.label}`} title="Usuń" onClick={() => setRepairs(prev => cleanRepairs({ ...prev, own: prev.own.filter(x => x.id !== r.id) }))} style={{ padding: "2px 6px" }}>✕</button>
+                          ? <button type="button" className="mini-btn" aria-label={`Usuń: ${r.label}`} title="Usuń" onClick={() => setRepairs(prev => cleanRepairs({ ...prev, own: prev.own.filter(x => x.id !== r.id) }))}>✕</button>
                           : r.zl !== r.zl0 || r.h !== r.h0
-                            ? <button type="button" aria-label={`Przywróć: ${r.label}`} title={`Przywróć ${r.zl0} zł i ${String(r.h0).replace(".", ",")} h`} onClick={() => setRepairs(prev => { const rows = { ...prev.rows }; delete rows[r.id]; return cleanRepairs({ ...prev, rows }); })} style={{ padding: "2px 6px" }}>↺</button> : <span />}
+                            ? <button type="button" className="mini-btn" aria-label={`Przywróć: ${r.label}`} title={`Przywróć ${r.zl0} zł i ${String(r.h0).replace(".", ",")} h`} onClick={() => setRepairs(prev => { const rows = { ...prev.rows }; delete rows[r.id]; return cleanRepairs({ ...prev, rows }); })}>↺</button> : <span />}
                       </React.Fragment>
                     ))}
                   </div>
-                  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                    <input type="text" placeholder="Własna naprawa, np. nowa przerzutka" aria-label="Własna naprawa" maxLength={60} value={newRepair} onChange={e => setNewRepair(e.target.value)} onKeyDown={e => { if (e.key === "Enter") addRepair(); }} />
-                    <button type="button" onClick={addRepair} disabled={!newRepair.trim() || repairs.own.length >= REPAIR_OWN_MAX}>➕ Dodaj</button>
+                  <div style={{ display: "flex", gap: 8, marginTop: 8, maxWidth: 560 }}>
+                    <input type="text" placeholder="Własna naprawa, np. nowa przerzutka" style={{ flex: 1, minWidth: 0 }} aria-label="Własna naprawa" maxLength={60} value={newRepair} onChange={e => setNewRepair(e.target.value)} onKeyDown={e => { if (e.key === "Enter") addRepair(); }} />
+                    <button type="button" className="mini-btn" style={{ flex: "none", fontSize: 13, padding: "6px 14px", color: newRepair.trim() ? "#e2e8f0" : "#64748b" }} onClick={addRepair} disabled={!newRepair.trim() || repairs.own.length >= REPAIR_OWN_MAX}>➕ Dodaj</button>
                   </div>
                 </details>
               </div>
