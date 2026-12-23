@@ -146,13 +146,18 @@ await test("Brak salda i zwykła awaria tego samego dostawcy w jednej chwili →
 });
 
 await test("Brak środków wykryty przez jednego wykonawcę → drugi, który czekał na stronę ogłoszenia, nie zaczyna płatnej analizy", async () => {
-  const rec = [], [B, C] = [card(1), card(2)]; let failed = false;
-  await twoPhase({ cards: [B, C], cfg: { statusWebhook: "https://discord.com/api/webhooks/4/status" }, world: { detail: async (id) => { if (id === C.id || id === B.id) { if (rec.length) { await new Promise(r => setTimeout(r, 1500)); } } return own(id); },
-    ai: async (b) => { if (b.action) return {}; rec.push(b); await new Promise(r => setTimeout(r, 400)); failed = true; return { __status: 401, __json: { error: { message: "Claude HTTP 401 authentication_error: invalid x-api-key", code: 401 } } }; } } }, async (app) => {
-    await app.waitUntil(() => failed, 15000, "błąd klucza"); await app.waitLog(/⛔ Analizy AI wstrzymane/, 5000); const n = rec.length;
-    await app.page.waitForTimeout(300); assert.equal(rec.length, n, "bez następnego zapytania w tym cyklu");
-    assert.ok(JSON.parse(await app.ls("ddf_pending")).length >= 2, "obie oferty zostają w kolejce");
-  });
+  const rec = [], [B, C] = [card(1), card(2)]; let phase = 1, pages = 0, calls = 0, shown = false;
+  const app = await openApp({ cfg: { nightCheckEnabled: false, profitTiers: [35, 35, 35, 35] }, world: {
+    // Nowy cykl próbuje od nowa, więc ten musi trwać: nowe karty pokazujemy, gdy po Torque jest jeszcze jakieś wyszukiwanie (3 na cykl), a ono trwa długo
+    search: async (k) => { const last = calls++ % 3 === 2; if (k === "torque") return shown || (phase >= 2 && !last) ? (shown = true, [A, B, C]) : [A]; if (shown) await new Promise(r => setTimeout(r, 8000)); return []; },
+    detail: async (id) => { if (id !== A.id && ++pages === 2) await new Promise(r => setTimeout(r, 1500)); return own(id); },
+    ai: async (b) => { if (b.action) return {}; rec.push(b); await new Promise(r => setTimeout(r, 400)); return { __status: 401, __json: { error: { message: "Claude HTTP 401 authentication_error: invalid x-api-key", code: 401 } } }; } } });
+  try {
+    await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
+    await app.waitLog(/⛔ Analizy AI wstrzymane/, 20000); assert.equal(rec.length, 1);
+    await app.waitUntil(() => pages === 2, 5000, "strona drugiej oferty"); await app.page.waitForTimeout(2500);
+    assert.equal(rec.length, 1, "druga oferta bez zapytania do AI"); assert.equal(JSON.parse(await app.ls("ddf_pending")).length, 2, "obie zostają w kolejce");
+  } finally { await close(app); }
 });
 
 await test("Dwa podobne ogłoszenia, których stron nie da się odczytać: nie ustępują sobie w kółko, oba zostają ocenione z fragmentu", async () => {
@@ -222,18 +227,19 @@ await test("„Sprawdź rower” pyta o ogłoszenie, które jest właśnie oceni
   } finally { await close(app); }
 });
 
-await test("„Sprawdź rower” ocenia ogłoszenie, które czeka też w kolejce → kolejka nie zaczyna w tym czasie drugiej analizy tego samego", async () => {
+await test("„Sprawdź rower” ocenia ogłoszenie, które czeka też w kolejce → kolejka czeka i bierze tę samą ocenę, bez drugiej analizy", async () => {
   const B = card(1), rec = []; let ask = false, given = false; // karta B pojawia się na liście dopiero, gdy bot dostał pytanie
   const BOT = { on: true, token: "x".repeat(60), guild: "123456789012345678", deal: "123456789012345679" };
-  const app = await openApp({ cfg: { nightCheckEnabled: false, profitTiers: [35, 35, 35, 35], discordBot: BOT }, world: { detail: (id) => own(id), search: (k) => k === "torque" ? (given ? [A, B] : [A]) : [],
+  const app = await openApp({ cfg: { nightCheckEnabled: false, profitTiers: [35, 35, 35, 35], discordBot: BOT }, world: { detail: (id) => own(id, id === B.id ? { title: B.title, price: B.price } : {}), search: (k) => k === "torque" ? (given ? [A, B] : [A]) : [],
     ai: timed(rec, () => ({ __delay: 1500, __json: NO() })),
     discord: (b) => b.action === "config" ? { ok: true, channels: { near: false, uncertain: false } } : b.action === "claim" ? { ok: true, job: given || !ask ? null : (given = true, { id: "j1", lease: "l1", listing: { id: B.id, url: `https://www.kleinanzeigen.de/s-anzeige/x/${B.id}-217-1` } }) } : { ok: true } } });
   try {
     await app.start(); await app.waitLog(/Cykl #1 zakończony/); ask = true;
     await app.page.evaluate(() => { const d = Date.now; Date.now = () => d() + 16000; }); // następne pytanie do bota bez czekania 15 s
     await app.waitUntil(() => app.st.discord.some(b => b.action === "complete"), 25000, "odpowiedź na Discordzie");
-    await app.waitUntil(() => rec.length >= 2 && rec[1].to, 25000, "analiza z kolejki po odpowiedzi"); await app.waitQueueEmpty();
-    assert.ok(overlap(rec[0], rec[1]) <= 0, "nigdy dwie naraz dla tego samego ogłoszenia");
+    await app.waitUntil(async () => JSON.parse(await app.ls("ddf_results") || "[]").some(r => r.listing.listingId === B.id), 25000, "wynik z kolejki"); await app.waitQueueEmpty();
+    assert.equal(rec.length, 1, "jedna płatna analiza");
+    assert.equal(JSON.parse(await app.ls("ddf_results")).find(r => r.listing.listingId === B.id).analysis.decyzja, "nie", "wynik zapisany jak zwykle");
   } finally { await close(app); }
 });
 
@@ -273,6 +279,16 @@ await test("Noc po zmianie cennika: bliźniak oceniony po starym cenniku nie zas
     const s = Object.fromEntries(JSON.parse(await app.ls("ddf_seen")).map(e => [e.id, e]));
     assert.equal(s["6660000301"].kv, KB_VERSION); assert.equal(s["6660000303"].kv, KB_VERSION, "strona bez ceny: jedna próba na cennik"); assert.equal(s["6660000303"].watchSale, 1370, "stara wycena zostaje do obserwacji");
     await app.page.waitForTimeout(500); assert.equal(app.st.discord.filter(d => /6660000302/.test(JSON.stringify(d))).length, 0, "„niepewne” bez zysku nie idzie na Discord");
+  } finally { await close(app); }
+});
+
+await test("Noc po zmianie cennika: ten sam rower pod dwoma powiązanymi numerami → jedna ocena i jeden alert", async () => {
+  const day = Date.now() - 24 * 3600e3, dupes = { "6660000401": { tp: "canyon torque cf paar|1000", seller: "4242", dk: "stary", ik: null, t: day, kind: "nie", typ: "full", dec: "nie", opis: "stary cennik", ids: ["6660000402"], href: "h", alert: null, watchSale: 1390, watchT: 70 } };
+  const rec = [], app = await openApp({ cfg: { nightCheckHour: new Date().getHours(), nightOverMaxCap: 1400, profitTiers: [35, 35, 35, 35] }, ls: { ddf_seen: [seenE("6660000401", 1000, 1390), seenE("6660000402", 1000, 1390)], ddf_dupes: dupes }, world: { search: () => [],
+    detail: () => ({ desc: uniq("Paar"), seller: "4242", images: 3, title: "Canyon Torque CF Paar", price: 1000 }), ai: timed(rec, () => ({ __delay: 300, __json: YES({ cena_zakupu_eur: 1000, szacowana_sprzedaz_eur: 1700 }) })) } });
+  try {
+    await app.start(); await app.waitUntil(() => deals(app.st).length >= 1, 30000, "okazja"); await app.waitLog(/🔁 Duplikat ogłoszenia 666000040[12]/, 20000); await app.waitQueueEmpty();
+    assert.equal(rec.filter(r => !isVer(r.b)).length, 1); await app.page.waitForTimeout(500); assert.equal(deals(app.st).length, 1, "jeden alert");
   } finally { await close(app); }
 });
 

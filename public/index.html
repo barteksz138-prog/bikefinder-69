@@ -2684,6 +2684,7 @@ function App() {
   const relayFailGenRef = useRef({}); // v6.66: { "CheapDev|model": n } — ile porażek policzono; zapytanie wysłane przed ostatnią policzoną to ta sama awaria
   const aiGateRef = useRef({ live: new Set(), waiting: [] }); // v6.66: trwające zapytania analiz i weryfikacji oraz te, które czekają na swoją kolej
   const parallelOffUntilRef = useRef(0); // v6.66: do kiedy jedna analiza naraz (dostawca odmówił dwóch)
+  const askedRef = useRef(new Map()); // v6.66: świeże oceny z „Sprawdź rower” (numer → { key, analysis, at }) — kolejka bierze je zamiast płacić drugi raz
   const busyJobsRef = useRef(new Map()); // v6.66: numer ogłoszenia → { listing, rating }: kto jest teraz obsługiwany (rating = analiza już ruszyła)
   const relayTimeoutStreakRef = useRef({}); // v6.55: { "CheapDev|model": n } — ile zapytań z rzędu nie dostało odpowiedzi w czasie
   const relayEmptyStreakRef = useRef({}); // v6.51: { CheapDev: n } — ile ofert z rzędu wyczerpało ponowienia po pustej odpowiedzi
@@ -3123,6 +3124,7 @@ function App() {
         busyRetried.add(i);
         if (Date.now() >= parallelOffUntilRef.current) addLog(`⏸ ${r.via || "Klucz Anthropic"}: odmowa przy dwóch zapytaniach naraz (${String(err).slice(0, 120)}) — przez ${Math.round(PARALLEL_OFF_MS / 60000)} min analizuję po jednej ofercie, to zapytanie poczeka na swoją kolej`, "error");
         parallelOffUntilRef.current = Date.now() + PARALLEL_OFF_MS;
+        beganGen.delete(i); // ponowienie idzie samo, więc jego ewentualna porażka to już osobne zdarzenie
         i--; continue;
       }
       // v6.66: porażka zapytania wysłanego, zanim policzono poprzednią, to ta sama awaria (dwa zapytania naraz), a nie druga z rzędu
@@ -5726,7 +5728,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     let maybe = null;
     for (const [key, e] of Object.entries(map)) {
       const id = String(l.listingId);
-      if (key === id || (e.ids || []).includes(id)) continue;
+      if (key === id) continue;
+      // v6.66: przeliczenie po zmianie cennika — liczą się tylko oceny z obecnego cennika, za to także pod drugim numerem tego samego roweru
+      // (stara ocena nic nie mówi, a nowa jest już zrobiona i nie trzeba za nią płacić ani wysyłać drugiego alertu)
+      if (l.reprice ? e.kv !== priceRevOf(isRoad(l)) : (e.ids || []).includes(id)) continue;
       if (l.sellerId && e.seller && e.seller !== l.sellerId) continue; // różni sprzedawcy — różne rowery
       const sameSeller = !!(l.sellerId && e.seller === l.sellerId);
       if (e.tp !== tp) {
@@ -6322,7 +6327,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     let mine = null; // v6.66: oferta zajęta przez tego wykonawcę — zwalniana przy następnej i na końcu
     const release = () => { if (mine != null) { busy.delete(mine); mine = null; } };
     // v6.66: tymczasem drugi wykonawca trafił na brak środków albo serię błędów, albo ten (drugi) ma już nie pracować
-    const stopNow = () => cb.halted || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
+    const halted = () => cb.halted || cycleBudgetRef.current?.halted === true; // także w cyklu, który zaczął się w międzyczasie
+    const stopNow = () => halted() || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
     try {
       for (const job of candidates) {
         release();
@@ -6372,7 +6378,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           const det = await fetchListingDetails(listing);
           touchActivity();
           if (!runningRef.current) return;
-          if (changed()) continue; // v6.66
+          if (changed()) { if (det.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS); continue; } // v6.66
           if (det.ok) {
             listing.fullDesc = det.desc;
             listing.fullDescTruncated = det.truncated === true;
@@ -6503,9 +6509,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         busy.get(jobId).rating = true; // od tego miejsca do końca analizy podobne ogłoszenia czekają (stąd do zapytania nie ma żadnego czekania)
 
         // ── Duplikat (v6.1, v6.2): pewny → wynik pierwszego ogłoszenia, bez AI; możliwy → normalna analiza z ostrzeżeniem ──
-        // v6.66: przy przeliczeniu po zmianie cennika ocena bliźniaka ze starego cennika nic nie mówi — nie przejmujemy jej
-        const dupAny = listing.fullDesc ? findDuplicate(listing) : null;
-        const dup = dupAny?.sure && listing.reprice && dupAny.e.kv !== priceRevOf(isRoad(listing)) ? null : dupAny;
+        const dup = listing.fullDesc ? findDuplicate(listing) : null;
         delete listing._maybeDup;
         if (dup && !dup.sure) {
           listing._maybeDup = `możliwy duplikat ogłoszenia ${dup.key} (${dup.why})`;
@@ -6542,14 +6546,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         listing._otherAccount = other ? `${other.same ? "ten sam" : "podobny"} tytuł i ta sama miejscowość z innego konta: https://www.kleinanzeigen.de/s-anzeige/${other.key}${other.price ? ` (${other.price}€${other.sent ? ", też okazja" : ""})` : ""} — możliwe oszustwo, sprawdź sprzedawcę` : null;
         if (other) addLog(`👥 ${other.same ? "Ten sam" : "Podobny"} tytuł i ta sama miejscowość z innego konta (ogłoszenie ${other.key}) — dopisuję ostrzeżenie: ${listing.title}`, "info");
 
-        cb.analyses++;
-        cb.attempted.add(listing.listingId);
         // v5.14: wznowienie od weryfikacji, gdy pierwsza analiza jest zapisana, a opis / zdjęcia / cena się nie zmieniły
         const cKey = contentKey(listing);
+        // v6.66: ktoś przed chwilą sprawdził to ogłoszenie na Discordzie → ta sama ocena, bez drugiej płatnej analizy
+        const ready = askedRef.current.get(listing.listingId);
+        askedRef.current.delete(listing.listingId);
+        const asked = ready && ready.key === cKey && Date.now() - ready.at < DETAILS_MAX_AGE_MS ? { ...ready.analysis } : null;
+        if (asked) addLog(`♻️ Ocena z „Sprawdź rower” sprzed ${fmtDuration(Date.now() - ready.at)} — bez drugiej analizy: ${listing.title}`, "info");
+        else cb.analyses++;
+        cb.attempted.add(listing.listingId);
         const resume = job.firstResult && job.firstResultKey === cKey ? job.firstResult : null;
         if (job.firstResult && !resume) { delete job.firstResult; delete job.firstResultKey; }
         setAiStatus({ phase: "ai", title: listing.title }, slot);
-        const analysis = await analyzeWithGemini(listing, groqType, resume);
+        const analysis = asked || await analyzeWithGemini(listing, groqType, resume);
         touchActivity();
         // v6.3: w trakcie analizy pętla zbierania zmieniła ofertę (nowy tytuł → ocena od początku) albo usunęła ją z kolejki
         if (!analysis?._aborted && (pendingRef.current.get(listing.listingId) !== job || job.stage !== "analyze" || (job.rev || 0) !== revAtStart)) {
@@ -6597,7 +6606,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           continue;
         }
         // v6.66: udana analiza zaczęta przed awarią drugiej nie znaczy, że AI „działa znowu”
-        if (!cb.halted && Date.now() >= aiPauseUntilRef.current) {
+        if (!halted() && Date.now() >= aiPauseUntilRef.current) {
           aiFailStreakRef.current = 0; aiStalledRef.current = false;
           resolveStatus("ai_down", "ai_fatal", "budget"); // v6.44
         }
@@ -7496,8 +7505,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       return;
     }
     // Brak oceny w pamięci — nowa analiza AI (tylko gdy AI może teraz pracować)
-    const aiBusy = Date.now() < detailBlockedUntilRef.current ? "przerwa po blokadzie Kleinanzeigen"
+    const aiBusyWhy = () => Date.now() < detailBlockedUntilRef.current ? "przerwa po blokadzie Kleinanzeigen"
+      : cb.halted || cycleBudgetRef.current?.halted ? "AI wstrzymana: klucz albo saldo"
       : Date.now() < aiPauseUntilRef.current ? "przerwa AI" : getAiTier() === "stop" ? "budżet AI wyczerpany" : null;
+    const aiBusy = aiBusyWhy();
     if (aiBusy) { await complete({ error: `Skaner nie oceniał wcześniej tego roweru, a nowej oceny nie zrobi teraz (${aiBusy}). Spróbuj później.` }); return; }
     const before = hist?.notRated
       ? hist.notRated.overMax ? `wcześniej nieoceniany — cena ${hist.notRated.price ?? "?"} € była powyżej limitu zakupu` : "wcześniej widziany, ale nieoceniany (zapamiętany bez analizy, np. przy pierwszym skanie wyszukiwania)"
@@ -7517,15 +7528,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         price: details.price, desc: details.desc, fullDesc: details.desc, images: details.images,
         sellerId: details.sellerId, bike: "Sprawdzenie z Discorda", ...(road ? { profile: "road" } : {}),
       };
-      cb.analyses++;
       const type = groqClassifierKey ? await classifyWithGroq(listing) : "niepewne";
       if (!runningRef.current) return;
+      const late = aiBusyWhy(); // v6.66: drugi wykonawca mógł w tym czasie trafić na awarię albo brak środków
+      if (late) { await complete({ error: `Nie ocenię teraz tego roweru (${late}). Spróbuj później.` }); return; }
+      cb.analyses++;
       const analysis = await analyzeWithGemini(listing, type);
       if (!runningRef.current || analysis?._aborted) return;
       if (!analysis?.decyzja || analysis._budget || analysis._fatal) {
         await complete({ error: "Skaner nie mógł dokończyć oceny. Sprawdź budżet i dostępność modelu w skanerze." });
         return;
       }
+      askedRef.current.set(requested.id, { key: contentKey(listing), analysis, at: Date.now() }); // v6.66
+      if (askedRef.current.size > 20) askedRef.current.delete(askedRef.current.keys().next().value);
       const fresh = botEvaluation(listing, analysis);
       fresh.reason = `🆕 Nowa ocena (${before}): ${fresh.reason}`.slice(0, 1000);
       await complete({ evaluation: fresh });
