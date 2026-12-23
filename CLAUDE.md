@@ -6,9 +6,9 @@ Szczegółowa wiedza (HTML Kleinanzeigen, przebieg analizy, decyzje, historia we
 ## Zasady współpracy (ustalone z właścicielem — obowiązują zawsze)
 - Rozmawiamy **po polsku**.
 - **Najpierw ustalamy plan, zakres i rozwiązanie. Kod dopiero na wyraźne polecenie** („rób”, „koduj”, „wdrażaj”). Nie zaczynaj zmian z własnej inicjatywy.
-- Zmiany zawsze na **osobnej gałęzi + pull request**. Nigdy nie wysyłaj prosto na `main` — właściciel sam klika „Merge”; od v6.39 serwer na laptopie sam pobiera nową wersję z `main` (do 10 min), wcześniej wdrażał ją Vercel.
+- Zmiany zawsze na **osobnej gałęzi + pull request**. Nigdy nie wysyłaj prosto na `main`. **Od 23.12.2026 Claude sam scala swoje PR-y** (decyzja właściciela: „sam scalaj i sam odświeżaj”), ale tylko gdy przeszły wszystkie testy, a zakres był wcześniej ustalony; po scaleniu pisze, co weszło. Cudzych i starych PR-ów (np. #31, #48) nie rusza. Od v6.39 serwer na laptopie sam pobiera nową wersję z `main` (do 10 min), wcześniej wdrażał ją Vercel.
 - Przed PR: podbij `APP_VERSION` w `public/index.html`, uruchom testy (`node tests/run-all.mjs`), dopisz testy na nowe zachowanie.
-- Po scaleniu właściciel odświeża kartę skanera (autostart wznowi skanowanie, jeśli działał).
+- Po scaleniu Claude sam odświeża kartę skanera (decyzja z 23.12.2026) i sprawdza wersję oraz log. Autostart wznawia skanowanie, jeśli działało. Bez dostępu do Chrome właściciela prosi go o odświeżenie.
 - Gdy coś jest niepewne (np. HTML Kleinanzeigen) — sprawdź na żywo (Chrome / proxy `/api/scrape`), nie zgaduj.
 
 ## Pliki
@@ -22,7 +22,7 @@ Szczegółowa wiedza (HTML Kleinanzeigen, przebieg analizy, decyzje, historia we
 - `tests/` — testy (Playwright + atrapy Kleinanzeigen/AI/Discorda). `node tests/run-all.mjs` albo pojedynczy plik: `node tests/run-all.mjs tests512.mjs`. Na nowym komputerze: `cd tests && npm run setup` (esbuild + playwright + Chromium), potem `npm test`.
 
 ## Stan w przeglądarce (localStorage — osobny dla każdej przeglądarki i adresu!)
-`ddf_cfg` (ustawienia, klucze API, webhooki; od v6.16 `roadEnabled`, `roadMaxBuyPrice`, `selectedRoad`, `roadFilterKeywords`, `roadWebhook`; od v6.20 `freemodelKey`; od v6.24 `apiduckKey`; od v6.29 `cheapdevKey`; od v6.32 `relayModels`, `relayOrder`; od v6.54 `plnRate` — kurs zł na Discordzie; od v6.55 znaczniki jednorazowych zmian `filterV655`, od v6.57 `verV657`, od v6.60 `verV660`; od v6.61 `buyer` — sposób płatności sprzedawcy, miejscowość dostawy i podpis, wysyłane też do bota), `ddf_seen` (widziane ogłoszenia po numerze, z `lastSeenAt`; od v6.1 `watchSale`/`watchT` — wycena do obserwacji spadku ceny; od v6.4 `rej` — powód odrzucenia, `lastNightAt`; od v6.16 `pf: "r"` — wpis z toru szos / graveli), `ddf_pending` (kolejka analiz),
+`ddf_cfg` (ustawienia, klucze API, webhooki; od v6.16 `roadEnabled`, `roadMaxBuyPrice`, `selectedRoad`, `roadFilterKeywords`, `roadWebhook`; od v6.20 `freemodelKey`; od v6.24 `apiduckKey`; od v6.29 `cheapdevKey`; od v6.32 `relayModels`, `relayOrder`; od v6.54 `plnRate` — kurs zł na Discordzie; od v6.55 znaczniki jednorazowych zmian `filterV655`, od v6.57 `verV657`, od v6.60 `verV660`; od v6.61 `buyer` — sposób płatności sprzedawcy, miejscowość dostawy i podpis, wysyłane też do bota; od v6.63 `repairs` — zmienione kwoty napraw i własne naprawy), `ddf_seen` (widziane ogłoszenia po numerze, z `lastSeenAt`; od v6.1 `watchSale`/`watchT` — wycena do obserwacji spadku ceny; od v6.4 `rej` — powód odrzucenia, `lastNightAt`; od v6.16 `pf: "r"` — wpis z toru szos / graveli), `ddf_pending` (kolejka analiz),
 `ddf_outbox` (niewysłane powiadomienia), `ddf_scan_state` (stan wyszukiwań, `urlVersion`), `ddf_price_knowledge` (notatki cenowe z czatu),
 `ddf_events` (dziennik zdarzeń), `ddf_autorun` (autostart po odświeżeniu), `ddf_ai_spend` (licznik kosztów, od v5.14 z `byStage`), `ddf_chat`,
 `ddf_results` (ostatnie 200 wyników, v5.14), `ddf_dupes` (v6.1, zastąpił `ddf_alert_keys`; od v6.2 rekord roweru: tytuł+cena, sprzedawca, odciski opisu i zdjęć, powiązane numery, wycena do obserwacji, stan alertu pending/sent/lost; od v6.55 miejscowość `loc`, max 3000 rekordów / 3 dni). `ddf_backup` (v6.55: kiedy była ostatnia codzienna kopia pamięci na laptopie).
@@ -33,7 +33,7 @@ Wersja testowa (preview) Vercela ma inny adres → pustą pamięć i ustawienia;
 - GitHub: `barteksz138-prog/bikefinder-69` (publiczne — kluczy w kodzie NIE ma i nie może być; są tylko w localStorage).
 - **Od v6.39 skaner działa na laptopie** (`http://localhost:8069`, folder `C:\bikefinder`) — Vercel Hobby wstrzymany do 14.01.2027 (limit Fluid Active CPU). Log serwera: z karty skanera `fetch("/api/log?lines=300")`.
 - Vercel: projekt `bikefinder-69` (`prj_CM1XcEu7jPRVx9cNXFfGP6gQUnLw`, team `team_y4GQdmO9qWb1J0W9TswfmIV2`), produkcja https://bikefinder-69.vercel.app, plan Hobby: logi funkcji tylko 1 h, błędy (get_runtime_errors) 7 dni.
-- Skaner działa w karcie **Chrome** właściciela, w grupie kart Claude (Claude in Chrome). Wolno czytać log/konsolę; niczego nie klikaj bez zgody. Uwaga: zamknięcie ostatniej karty w grupie usuwa grupę.
+- Skaner działa w karcie **Chrome** właściciela, w grupie kart Claude (Claude in Chrome). Wolno czytać log/konsolę i odświeżyć kartę po scaleniu nowej wersji; niczego innego nie klikaj bez zgody. Uwaga: zamknięcie ostatniej karty w grupie usuwa grupę.
 - Czytanie danych z karty skanera: `javascript_tool` + `console.log` w kawałkach po 3000 znaków + `read_console_messages` (duże wyniki są obcinane).
 
 ## Ustawienia właściciela (11.2026)

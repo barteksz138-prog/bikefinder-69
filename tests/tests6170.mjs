@@ -9,30 +9,31 @@ const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const blk = src.match(/  const NEGOTIATION_BAD = [\s\S]*?\n  const sendNearToDiscord/);
 assert.ok(blk, "blok wiadomości do sprzedawcy w index.html");
 // v6.61: zdanie o odbiorze i płatności oraz podpis biorą się z ustawień (ddf_cfg.buyer)
-const pay = src.match(/const SELLER_PAY = [\s\S]*?\n(?=const SELLER_MESSAGE_FIELD)/);
-assert.ok(pay, "blok sposobów płatności w index.html");
-const make = (b) => new Function("b", `${pay[0]}\nconst buyer = cleanBuyer(b);\n${blk[0].replace(/\n  const sendNearToDiscord$/, "")}\nreturn { negotiationReasons, sellerMessage, deal: dealMessage(buyer), kinds: Object.keys(SELLER_PAY) };`)(b);
+// v6.63: teksty i pytanie o rower w bloku SELLER, powody z listy napraw w bloku REPAIRS
+const pay = [src.match(/\/\/ ==REPAIRS_START==[\s\S]*?\/\/ ==REPAIRS_END==/)?.[0], src.match(/\/\/ ==SELLER_START==[\s\S]*?\/\/ ==SELLER_END==/)?.[0]].filter(Boolean);
+assert.equal(pay.length, 2, "blok napraw i blok wiadomości w index.html");
+const make = (b) => new Function("b", `${pay.join("\n")}\nconst buyer = cleanBuyer(b);\n${blk[0].replace(/\n  const sendNearToDiscord$/, "")}\nreturn { negotiationReasons, sellerMessage: (near, args, naprawy) => sellerMessage(near, { argumenty_negocjacji: args, naprawy }), deal: dealMessage(buyer), kinds: Object.keys(SELLER_PAY) };`)(b);
 const M = make({});
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 400)}`); } }
 
 await test("bez powodów → krótkie pytanie o cenę; odbiór i płatność z ustawień (domyślnie przelew, gdy kierowca jest u sprzedawcy)", async () => {
   const msg = M.sellerMessage({ offer: 1070 }, null);
-  assert.equal(msg, "Hallo,\nist das Fahrrad noch zu haben? Ich hätte Interesse.\nWären 1070 € für Sie in Ordnung?\nIch wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen. Sobald er bei Ihnen ist, überweise ich den Betrag per Echtzeitüberweisung, und erst dann geben Sie das Rad heraus.\nViele Grüße");
-  assert.ok(make({ pay: "self", name: " Jan " }).sellerMessage({ offer: 1070 }, null).endsWith("Ich könnte es selbst abholen und bar bezahlen.\nViele Grüße\nJan"));
+  assert.equal(msg, "Hallo,\nist das Rad noch zu haben? Ich hätte Interesse.\nDa für mich noch der Transport nach Polen dazukommt, könnte ich Ihnen 1070 € anbieten.\nEin Fahrer würde das Rad für mich abholen. Ich zahle bei der Abholung per Echtzeitüberweisung, und er nimmt es erst mit, wenn das Geld auf Ihrem Konto ist.\nWäre das für Sie in Ordnung?\nViele Grüße");
+  assert.ok(make({ pay: "self", name: " Jan " }).sellerMessage({ offer: 1070 }, null).endsWith("Wären 1070 € für Sie in Ordnung?\nIch würde es selbst abholen und bar bezahlen.\nViele Grüße\nJan"));
 });
 
 await test("v6.61: każdy sposób płatności mówi sprzedawcy, kiedy dostanie pieniądze — w okazji i „na granicy”; mieści się w polu Discorda", async () => {
   assert.deepEqual(M.kinds, ["instant", "prepay", "cash", "self"]);
   for (const k of M.kinds) {
     const m = make({ pay: k, name: "x".repeat(200) }), near = m.sellerMessage({ offer: 1390 }, "Absenkbare Sattelstütze ist leider komplett defekt, geht nicht; Hintere Bremsscheibe und Bremsbeläge müssen bald neu");
-    for (const t of [m.deal, near]) { assert.ok(/überweis|bar/.test(t), `${k}: ${t}`); assert.ok(t.length < 1000, `${k}: ${t.length} znaków`); if (k !== "self") assert.ok(/Ich wohne in Polen/.test(t) && /Fahrer/.test(t), k); }
+    for (const t of [m.deal, near]) { assert.ok(/überweis|bar/.test(t), `${k}: ${t}`); assert.ok(t.length < 1000, `${k}: ${t.length} znaków`); if (k !== "self") assert.ok(/(?:in|nach) Polen/.test(t) && /Fahrer/.test(t), k); assert.ok(!/angegebenen Preis|keine Kosten|vorstrecken/.test(t), "bez zwrotów jak z oszustwa"); }
   }
 });
 
 await test("powody → jedno naturalne zdanie, najwyżej 2 rzeczy", async () => {
   const msg = M.sellerMessage({ offer: 390 }, "Absenkbare Sattelstütze defekt; Kette rostig; viele Kratzer und Gebrauchsspuren; vergleichbare Stereo 120 werden günstiger angeboten.");
-  assert.ok(msg.includes("Es ist allerdings noch etwas zu machen (Absenkbare Sattelstütze defekt, Kette rostig), daher würde ich Ihnen 390 € anbieten."), msg);
+  assert.ok(msg.includes("Es ist allerdings noch etwas zu machen (Absenkbare Sattelstütze defekt, Kette rostig), und der Transport nach Polen kommt noch dazu. Deshalb könnte ich Ihnen 390 € anbieten."), msg);
   assert.ok(!msg.includes("Preisvorschlag") && !msg.includes("vergleichbar") && !msg.includes("Kratzer"), msg);
 });
 
@@ -42,7 +43,7 @@ await test("filtr: rocznik, porównania z rynkiem, ceny, cytaty o cenie i nazwy 
   assert.deepEqual(M.negotiationReasons("- Bremsbeläge fällig.\nKette verschlissen;"), ["Bremsbeläge fällig", "Kette verschlissen"]);
   assert.deepEqual(M.negotiationReasons(null), []);
   // nic sensownego nie zostało → wiadomość bez nawiasu
-  assert.ok(M.sellerMessage({ offer: 550 }, "Baujahr 2017; vergleichbare Räder günstiger").includes("Wären 550 € für Sie in Ordnung?"));
+  assert.ok(M.sellerMessage({ offer: 550 }, "Baujahr 2017; vergleichbare Räder günstiger").includes("dazukommt, könnte ich Ihnen 550 € anbieten."));
 });
 
 await test("polecenia AI: nowe zasady argumentów, bez dawnego przykładu z rocznikiem i porównaniem", async () => {

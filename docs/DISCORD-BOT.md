@@ -47,9 +47,11 @@ Pod każdą okazją i ofertą „na granicy” (także szosą) są dwa rzędy pr
 - **Kto może klikać:** osoby z uprawnieniem **Zarządzanie serwerem** oraz osoby dodane komendą `/ustaw osoba kto:@ktoś` (cofnięcie: `moze:False`). Roweru, który prowadzi ktoś inny, nie da się przejąć, chyba że ma się Zarządzanie serwerem.
 - **👀 Ogłoszenie:** bot zagląda do ogłoszenia po 15 minutach, 1, 6 i 24 godzinach i dopisuje, czy wisi, jest zarezerwowane albo usunięte oraz czy zmieniła się cena. Rower, który ktoś prowadzi, sprawdza potem co 12 godzin przez tydzień.
 - **⏰ Przypomnienie:** doba po „Napisałem” bez „Odpisał” daje jedno przypomnienie z gotowym ponowieniem po niemiecku. W nocy (22–8) i przy usuniętym ogłoszeniu nie przychodzi.
-- **✉️ Wiadomość do sprzedawcy** jest gotowa do skopiowania w każdej okazji. Sposób płatności, miejscowość dostawy i podpis ustawia się w skanerze: **Ustawienia → Discord → Wiadomości do sprzedawcy i transport**. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro.
+- **✉️ Wiadomość do sprzedawcy** jest gotowa do skopiowania w każdej okazji. Od v6.63 zaczyna się od pytania o rzecz, której nie ma w opisie (np. kiedy był serwis widelca), więc kolejne wiadomości różnią się od siebie. Sposób płatności, miejscowość dostawy i podpis ustawia się w skanerze: **Ustawienia → Discord → Wiadomości do sprzedawcy i transport**. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro.
 
 - **🤝 Do negocjacji (v6.62):** oferta „na granicy”, której nikt nie wziął i która dalej wisi, wraca po 3, 7 i 14 dniach z trochę wyższą kwotą w gotowej wiadomości, najwyżej do „opłaca się do”. Najwyżej 5 dziennie, między 8:00 a 20:00. Wyłącznik jest w tych samych ustawieniach co sposób płatności.
+
+- **🔧 Do naprawy (v6.63):** usterki z ogłoszenia, cena części z tabeli i czas pracy. Zysk w alercie jest już po odjęciu części. Kwoty zmieniasz w skanerze: **Ustawienia → Zysk i budżet → Koszty napraw**.
 
 Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc także przy zamkniętej karcie skanera.
 
@@ -61,7 +63,7 @@ Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc 
 - **`/transport skad:74906 Bad Rappenau`** (opcjonalnie `dokad:`) działa dla dowolnego roweru, także spoza skanera.
 - **`/przewoznicy`** pokazuje całą listę.
 
-Lista startowa to 9 firm z danymi z ich stron internetowych (23.12.2026). Cenę i termin zawsze potwierdza przewoźnik. Facebook nie pozwala czytać grup automatem, dlatego tam szuka człowiek, a bot daje gotowe wyszukiwanie i post.
+Lista startowa to 21 firm z danymi z ich stron internetowych (23.12.2026). Cenę i termin zawsze potwierdza przewoźnik. Facebook nie pozwala czytać grup automatem, dlatego tam szuka człowiek, a bot daje gotowe wyszukiwanie i post.
 
 Dane zostają na laptopie: `C:\bikefinder\data\okazje.json` i `data\przewoznicy.json`.
 

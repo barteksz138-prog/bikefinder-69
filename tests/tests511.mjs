@@ -111,7 +111,7 @@ await test("Na granicy: 900 € / sprzedaż 1100 € → propozycja 750 € (v5.
     assert.ok(f("Proponuj").startsWith("**750€** (≈ 3225 zł)"));
     const msg = f("Wiadomość");
     // v6.17: rocznik odpada, zostaje konkret do zrobienia — w naturalnym zdaniu
-    assert.ok(msg.includes("(Kette bald fällig), daher würde ich Ihnen 750 € anbieten.") && !msg.includes("Baujahr") && !msg.includes("Preisvorschlag"), msg);
+    assert.ok(msg.includes("(Kette bald fällig), und der Transport nach Polen kommt noch dazu. Deshalb könnte ich Ihnen 750 € anbieten.") && !msg.includes("Baujahr") && !msg.includes("Preisvorschlag"), msg);
     assert.ok(!app.st.discord.some(d => d.payload.embeds?.[0]?.title?.startsWith("🚲")), "bez alertu okazji");
   });
 });
