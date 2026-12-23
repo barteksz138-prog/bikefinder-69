@@ -56,7 +56,9 @@ await test("Zaległa okazja (> 30 min) — ogłoszenie z napisem „Gelöscht”
 });
 
 // ── 2. Nocne sprawdzanie cen ──
+const KB_VERSION = src.match(/"version": "([^"]+)"/)[1]; // v6.66: wyceny z obecnego cennika — ze starego szłyby w nocy do oceny od nowa
 const night = async ({ seen, detail, cfg = {} }, check) => {
+  for (const e of seen) if (e.watchSale != null) e.kv = KB_VERSION;
   const app = await openApp({ cfg: { nightCheckHour: new Date().getHours(), nightOverMaxCap: 1400, profitTiers: [60, 40, 30, 20], ...cfg }, ls: { ddf_seen: seen },
     world: { search: () => [A], detail: detail || ((id) => ({ desc: GOOD, price: seen.find(e => e.id === id)?.price })), ai: (b) => b.action ? {} : NO() } });
   try { await app.start(); await app.waitLog(/Nocne sprawdzanie cen zakończone/, 30000); await check(app); } finally { await close(app); }

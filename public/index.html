@@ -1436,6 +1436,12 @@ const NEAR_DEAL_OFFER_SHARE = 0.88;               // propozycja dla sprzedawcy: 
 const SEARCH_URL_VERSION = 4;                     // v6.3: zakres cen (preis:min:max) w linkach wyszukiwań modeli/marek; v6.4: „tylko oferty” + górna cena w linkach kategorii
 const KA_MIN_GAP_MS = 4000;                       // v6.3: min. odstęp między DOWOLNYMI zapytaniami do Kleinanzeigen (+ losowo do 2 s) — wyszukiwania i strony ogłoszeń idą równolegle
 const JOB_AGING_MS = 15 * 60 * 1000;
+// v6.66 (plan rozbudowy, etap 3): dwie analizy naraz — gdy jedna czeka na model (weryfikacja trwa 1–3 min), druga dalej ocenia rowery.
+// Strony ogłoszeń dalej idą po jednej (kaSlot). Dostawcy nie podają, czy przyjmują dwa zapytania naraz — po odmowie (HTTP 429)
+// skaner sam wraca na godzinę do jednej analizy, a odrzucone zapytanie czeka na swoją kolej u tego samego dostawcy.
+const AI_WORKERS = 2;
+const PARALLEL_OFF_MS = 60 * 60 * 1000;
+const RELAY_BUSY_RE = /HTTP 429|too many (?:concurrent |parallel )?requests|(?:concurren|parallel)\w* (?:request|limit|call|connection)|одновременн|слишком много запросов/i;
 const EMPTY_SUSPICIOUS_MIN_CARDS = 5;
 const NIGHT_BATCH = 60;                           // v6.4: nocne sprawdzanie cen — tyle stron ogłoszeń na cykl (ok. 5 min przy odstępie 4–6 s)
 const NIGHT_DISCOVER_BATCH = 10;                  // v6.15: nocne szukanie „za drogich” — tyle wyszukiwań powyżej limitu zakupu na cykl
@@ -1446,6 +1452,12 @@ const NIGHT_SKIP_SEEN_MS = 12 * 60 * 60 * 1000;   // v6.4: widziane w wynikach w
 // (próg zysku z wyceny albo limit zakupu), i ile czasu minęło od ostatniego sprawdzenia: im mniejsza obniżka wystarczy, tym częściej; reszta
 // czeka coraz dłużej, więc też dostaje swoją kolej. Gdy cena musiałaby spaść o ponad 40%, ogłoszenia nie otwieramy.
 const NIGHT_EVERY = [[0.10, 1], [0.20, 2], [0.30, 3], [0.40, 5]]; // [potrzebny spadek najwyżej, rytm w nocach]
+// v6.66 (plan rozbudowy, etap 3): wycena zapamiętana przy ogłoszeniu (watchSale) pochodzi z cennika z dnia analizy. Po zmianie cennika
+// (KB.version albo KB_ROAD.version) skaner w nocy ocenia od nowa te ogłoszenia, którym do progu zysku brakuje najwyżej 15% ceny — od
+// najbliższych okazji, po NIGHT_REPRICE_MAX na noc, każde raz na cennik. Resztę zmieniłby dopiero dużo wyższy cennik, więc nie płacimy za nie.
+const NIGHT_REPRICE_MAX = 40;
+const NIGHT_REPRICE_MAX_DROP = 0.15;
+const priceRevOf = (road) => road ? KB_ROAD.version : KB.version;
 const nightRhythmOf = (drop) => { const s = NIGHT_EVERY.find(([d]) => drop <= d + 1e-9); return s ? s[1] : null; };
 const SEEN_HARD_REJ = new Set(["stary", "inny", "slowa", "czesc", "ebike", "sklep", "dirt_stary", "dirt_stary_rok"]); // v6.4: odrzucone na stałe — obniżka nic nie zmienia             // v6.3: pusta lista tam, gdzie ostatnio było ≥ 5 ogłoszeń = podejrzana (powtórka na końcu cyklu)              // v6.3: oferta czekająca dłużej w kolejce wyprzedza nowsze (najstarsze najpierw)
 // v6.40: TRYB PRÓBNY „listy kategorii” — co cykl 1 strona najnowszych ogłoszeń z kategorii Mountainbike (i szos: Rennrad + Cross,
@@ -2294,6 +2306,7 @@ const slimListing = (l) => ({
   location: l.location || "", bike: l.bike || "", postedAt: l.postedAt ?? null,
   prevPrice: l.prevPrice ?? null, photo: l.photo || (Array.isArray(l.images) ? l.images[0] : null) || null,
   ...(l.profile ? { profile: l.profile } : {}), // v6.16: tor szos / graveli
+  ...(l.reprice ? { reprice: true } : {}), // v6.66: stare ogłoszenie, ocenione od nowa po zmianie cennika
   cardTitle: l.cardTitle ?? null, // v6.11: bez tego po odświeżeniu oferta ze zmienionym tytułem przechodziła etap 1 drugi raz
 });
 
@@ -2316,7 +2329,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.65 (2026-12-23)";
+const APP_VERSION = "v6.66 (2026-12-23)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2406,13 +2419,13 @@ function ScanStatus({ statusRef, activityRef, aiRef }) {
     const left = Math.round((st.until - now) / 1000);
     main = left >= 0 ? `przerwa — ${st.fast ? "następny przegląd list" : "następny cykl"} za ${left} s` : `przerwa przedłuża się o ${-left} s`;
   }
-  const ai = aiRef?.current; // v6.3: wykonawca AI pracuje równolegle z wyszukiwaniami
-  const aiTxt = ai?.phase === "ai" ? `Analiza AI: ${ai.title}` : ai?.phase === "detail" ? `Strona ogłoszenia: ${ai.title}` : null;
+  // v6.3: wykonawca AI pracuje równolegle z wyszukiwaniami; v6.66: po jednej linii na każdą trwającą analizę
+  const aiTxts = (aiRef?.current || []).map(ai => ai?.phase === "ai" ? `Analiza AI: ${ai.title}` : ai?.phase === "detail" ? `Strona ogłoszenia: ${ai.title}` : null).filter(Boolean);
   const late = (st.phase === "pause" && now - st.until > 20000) || (ago != null && ago > 180);
   return (
     <div style={{ fontSize: 10, color: "#64748b", maxWidth: 280, textAlign: "left", lineHeight: 1.4 }}>
       <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={main} data-testid="scan-status">{main}</div>
-      {aiTxt && <div style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={aiTxt} data-testid="ai-status">{aiTxt}</div>}
+      {aiTxts.map((t, i) => <div key={i} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={t} data-testid="ai-status">{t}</div>)}
       {ago != null && <div>ostatnia aktywność {ago} s temu</div>}
       {late && <div style={{ color: "#f59e0b" }}>⚠️ opóźnienie — Chrome może spowalniać kartę w tle (Ustawienia → Wydajność → zawsze aktywna)</div>}
     </div>
@@ -2668,6 +2681,11 @@ function App() {
   const runStage2Ref = useRef(null);  // v6.4 (B1): jak runCycleRef — wykonawca AI woła najnowszą wersję runStage2  // zawsze NAJNOWSZA wersja runOneCycle — zmiana ustawień działa od następnego cyklu
   const sessionAbortRef = useRef(null); // przerywa trwające zapytania (AI, Kleinanzeigen) po kliknięciu STOP
   const groqKeyIndexRef = useRef(0); // wskaźnik round-robin do rotacji kluczy Groq między wywołaniami
+  const relayFailGenRef = useRef({}); // v6.66: { "CheapDev|model": n } — ile porażek policzono; zapytanie wysłane przed ostatnią policzoną to ta sama awaria
+  const aiGateRef = useRef({ live: new Set(), waiting: [] }); // v6.66: trwające zapytania analiz i weryfikacji oraz te, które czekają na swoją kolej
+  const parallelOffUntilRef = useRef(0); // v6.66: do kiedy jedna analiza naraz (dostawca odmówił dwóch)
+  const askedRef = useRef(new Map()); // v6.66: świeże oceny z „Sprawdź rower” (numer → { key, analysis, at }) — kolejka bierze je zamiast płacić drugi raz
+  const busyJobsRef = useRef(new Map()); // v6.66: numer ogłoszenia → { listing, rating }: kto jest teraz obsługiwany (rating = analiza już ruszyła)
   const relayTimeoutStreakRef = useRef({}); // v6.55: { "CheapDev|model": n } — ile zapytań z rzędu nie dostało odpowiedzi w czasie
   const relayEmptyStreakRef = useRef({}); // v6.51: { CheapDev: n } — ile ofert z rzędu wyczerpało ponowienia po pustej odpowiedzi
   const relayPauseUntilRef = useRef({}); // v6.25/v6.26: { Freemodel: ms, ApiDuck: ms } — do kiedy pomijać pośrednika po awarii (FREEMODEL_PAUSE_MS)
@@ -2691,8 +2709,8 @@ function App() {
   const scanStatusRef = useRef({ phase: "idle" }); // v6.1: co skaner robi teraz (linia stanu w nagłówku)
   const lastActivityRef = useRef(0);               // v6.1: ostatnie zapytanie / odpowiedź (Kleinanzeigen, AI)
   const setScanStatus = (st) => { scanStatusRef.current = st; lastActivityRef.current = Date.now(); };
-  const aiStatusRef = useRef(null); // v6.3: osobna linia — co robi wykonawca AI (działa równolegle z wyszukiwaniami)
-  const setAiStatus = (st) => { aiStatusRef.current = st; if (st) lastActivityRef.current = Date.now(); };
+  const aiStatusRef = useRef([]); // v6.3: osobna linia — co robi wykonawca AI (działa równolegle z wyszukiwaniami); v6.66: po jednej na wykonawcę
+  const setAiStatus = (st, slot = 0) => { aiStatusRef.current[slot] = st; if (st) lastActivityRef.current = Date.now(); };
   const touchActivity = () => { lastActivityRef.current = Date.now(); };
   const aiPauseUntilRef = useRef(0);        // v5.14: do kiedy nie próbujemy analiz AI po serii błędów
 
@@ -2718,7 +2736,7 @@ function App() {
           ? { price: null, lowest: null, notifiedAt: null, type: null }
           : { price: item.price ?? null, lowest: item.lowest ?? null, notifiedAt: item.notifiedAt ?? null, type: item.type ?? null,
               overMax: item.overMax === true, noPrice: item.noPrice === true, nearMax: Number.isFinite(item.nearMax) ? item.nearMax : null,
-              watchSale: Number.isFinite(item.watchSale) ? item.watchSale : null, watchT: Number.isFinite(item.watchT) ? item.watchT : null,
+              watchSale: Number.isFinite(item.watchSale) ? item.watchSale : null, watchT: Number.isFinite(item.watchT) ? item.watchT : null, kv: typeof item.kv === "string" ? item.kv : null,
               rej: typeof item.rej === "string" ? item.rej : null, lastNightAt: Number.isFinite(item.lastNightAt) ? item.lastNightAt : null,
               ...(item.pf === "r" ? { pf: "r" } : {}) }; // v6.16: wpis z toru szos / graveli
         e.lastSeenAt = Number.isFinite(item?.lastSeenAt) ? item.lastSeenAt : now;
@@ -2773,6 +2791,9 @@ function App() {
   // v6.48: szybki tor (listy kategorii co 2,5 min + pełne przejście co godzinę); cfg.fastLane === false — dawny cykl (testy)
   const [fastLane, setFastLane] = useState(cfg.fastLane !== false);
   const [unknownNet, setUnknownNet] = useState(cfg.unknownNet !== false); // v6.49: druga sieć (tylko z szybkim torem)
+  const [aiParallel, setAiParallel] = useState(cfg.aiParallel !== false); // v6.66: dwie analizy naraz
+  const aiParallelRef = useRef(true);
+  aiParallelRef.current = aiParallel; // wykonawcy działają cały czas — przełącznik ma zadziałać od razu, nie po ponownym Starcie
   const fastLaneRef = useRef(null);
   if (fastLaneRef.current === null) {
     let fl = null;
@@ -2905,7 +2926,7 @@ function App() {
       }
       const arr = [...m.entries()].map(([id, d]) => {
         const o = { id };
-        for (const k of ["price", "lowest", "notifiedAt", "type", "lastSeenAt", "nearMax", "watchSale", "watchT", "rej", "lastNightAt", "pf"]) if (d[k] != null) o[k] = d[k];
+        for (const k of ["price", "lowest", "notifiedAt", "type", "lastSeenAt", "nearMax", "watchSale", "watchT", "kv", "rej", "lastNightAt", "pf"]) if (d[k] != null) o[k] = d[k];
         if (d.overMax) o.overMax = true;
         if (d.noPrice) o.noPrice = true;
         return o;
@@ -2958,7 +2979,7 @@ function App() {
     saveSettings(true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, verV657: true, verV660: true, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, repairs, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, verV657: true, verV660: true, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, repairs, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, aiParallel, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch (e) { addLog(`❌ Ustawień nie udało się zapisać (${e?.name || "błąd"}): pamięć przeglądarki jest pełna albo zablokowana. Po odświeżeniu wrócą poprzednie.`, "error"); return; } // v6.63: wcześniej błąd ginął
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2968,7 +2989,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [fastLane, unknownNet, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, repairs, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [fastLane, unknownNet, aiParallel, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, repairs, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -3030,18 +3051,36 @@ function App() {
   const noAiRouteMsg = (model, role = "an") => `Żaden dostawca (ApiDuck / CheapDev / Anthropic / Freemodel) nie ma wpisanego klucza i wybranego modelu ${role === "ver" ? "weryfikacji" : "analizy"} — Ustawienia → Dostawcy AI`;
   // Zapytanie po kolei przez drogi z aiRoutes. STOP (przerwanie sesji) przerywa od razu, bez zapasu.
   // Zwraca { data, usedModel, viaLabel } — usedModel różni się od model, gdy odpowiedział zapas (Haiku za GPT).
+  // v6.66: bramka zapytań analiz i weryfikacji (opts.session). Zwykle przepuszcza od razu; po odmowie dostawcy (parallelOffUntilRef) wypuszcza
+  // po jednym, w kolejności zgłoszeń. „overlapped” zapamiętuje, że obok szło drugie zapytanie do tego samego dostawcy — odpowiedź z odmową
+  // może przyjść już po końcu tamtego. Czat i tłumacz omijają bramkę, bo ktoś na nie czeka.
+  const enterAi = (me) => {
+    const g = aiGateRef.current;
+    const start = () => { for (const o of g.live) if (o.via === me.via) { o.overlapped = true; me.overlapped = true; } g.live.add(me); };
+    if (Date.now() >= parallelOffUntilRef.current || (g.live.size === 0 && g.waiting.length === 0)) { start(); return null; }
+    return new Promise((res) => g.waiting.push(() => { start(); res(); }));
+  };
+  const leaveAi = (me) => {
+    const g = aiGateRef.current;
+    g.live.delete(me);
+    while (g.waiting.length && (g.live.size === 0 || Date.now() >= parallelOffUntilRef.current)) g.waiting.shift()();
+  };
+  // v6.66: przerwę dostawcy można tylko wydłużyć — zwykły błąd drugiego zapytania skracał godzinę po braku salda do 10 min
+  const pauseRelay = (key, ms) => { relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: Math.max(relayPauseUntilRef.current[key] || 0, Date.now() + ms) }; };
   const callAiRoutes = async (model, body, opts = {}) => {
     const role = opts.role || "an";
     const routes = aiRoutes(model, role);
     if (routes.length === 0) throw new Error(noAiRouteMsg(model, role));
     let lastErr = null, lastThrown = null;
     const emptyRetried = new Map(); // v6.50: ponowienia po pustej odpowiedzi na każdą drogę; v6.51: do 3, z przerwą
+    const beganGen = new Map(), busyRetried = new Set(); // v6.66: numer awarii przy pierwszej próbie na każdej drodze; ponowienie po odmowie dwóch naraz
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i], next = routes[i + 1];
       // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
       const usedModel = r.model || model;
       const emptyKey = `${r.via}|${usedModel}`; // v6.51: puste odpowiedzi liczone dla pary dostawca + model (np. DeepSeek pusty, Sol działa)
-      if (r.via && next && Date.now() < Math.max(relayPauseUntilRef.current[r.via] || 0, relayPauseUntilRef.current[emptyKey] || 0)) continue;
+      const paused = () => r.via && next && Date.now() < Math.max(relayPauseUntilRef.current[r.via] || 0, relayPauseUntilRef.current[emptyKey] || 0);
+      if (paused()) continue;
       // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
       const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
         ? { ...opts, timeoutMs: /^deepseek-/i.test(usedModel) ? testOverride("apiduckTimeoutMs", APIDUCK_TIMEOUT_MS) : testOverride("apiduckRelayTimeoutMs", APIDUCK_RELAY_TIMEOUT_MS) }
@@ -3054,7 +3093,13 @@ function App() {
       const xhigh = r.xhigh && gc.claudeEffort === "high";
       if (xhigh) gc = { ...gc, claudeEffort: "xhigh", maxOutputTokens: XHIGH_MAX_TOKENS };
       let data = null, err = null, thrown = null, timedOut = false;
+      const me = { via: r.via, overlapped: false };
+      if (opts.session) {
+        await enterAi(me);
+        if (paused()) { leaveAi(me); continue; } // v6.66: gdy czekało na swoją kolej, ten dostawca dostał przerwę
+      }
       const t0 = Date.now(); // v6.60: czas odpowiedzi do logu
+      if (!beganGen.has(i)) beganGen.set(i, relayFailGenRef.current[emptyKey] || 0);
       try {
         data = await callProxy({ ...body, model: usedModel, ...r.body, generationConfig: gc }, { session: routeOpts.session, ...(routeOpts.timeoutMs != null ? { timeoutMs: routeOpts.timeoutMs } : {}) });
         if (data?.error) err = data.error?.message || JSON.stringify(data.error);
@@ -3067,13 +3112,24 @@ function App() {
             : `signal timed out po ${Math.round((routeOpts.timeoutMs || AI_FETCH_TIMEOUT_MS) / 1000)} s`)
           : (e?.message || String(e));
         thrown = e;
-      }
+      } finally { if (opts.session) leaveAi(me); }
       if (!err) {
         if (r.via && relayEmptyStreakRef.current[emptyKey]) relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
         if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : xhigh ? " (extra high)" : "", ms: Date.now() - t0 };
       }
       lastErr = err; lastThrown = thrown;
+      // v6.66: odmowa, gdy trwa drugie zapytanie → to samo zapytanie jeszcze raz u tego samego dostawcy (raz), gdy tamto się skończy
+      if (me.overlapped && !timedOut && !busyRetried.has(i) && RELAY_BUSY_RE.test(String(err)) && !RELAY_NO_BALANCE_RE.test(String(err))) {
+        busyRetried.add(i);
+        if (Date.now() >= parallelOffUntilRef.current) addLog(`⏸ ${r.via || "Klucz Anthropic"}: odmowa przy dwóch zapytaniach naraz (${String(err).slice(0, 120)}) — przez ${Math.round(PARALLEL_OFF_MS / 60000)} min analizuję po jednej ofercie, to zapytanie poczeka na swoją kolej`, "error");
+        parallelOffUntilRef.current = Date.now() + PARALLEL_OFF_MS;
+        beganGen.delete(i); // ponowienie idzie samo, więc jego ewentualna porażka to już osobne zdarzenie
+        i--; continue;
+      }
+      // v6.66: porażka zapytania wysłanego, zanim policzono poprzednią, to ta sama awaria (dwa zapytania naraz), a nie druga z rzędu
+      const sameOutage = beganGen.get(i) < (relayFailGenRef.current[emptyKey] || 0);
+      const countFailure = () => { relayFailGenRef.current = { ...relayFailGenRef.current, [emptyKey]: (relayFailGenRef.current[emptyKey] || 0) + 1 }; };
       // v6.50 / v6.51: pusta odpowiedź (pośrednik nie liczy za nią opłaty) — do 3 ponowień u tego samego dostawcy, z przerwą 3 / 8 / 15 s
       const isEmpty = !timedOut && RELAY_EMPTY_RE.test(String(err));
       if (isEmpty) {
@@ -3086,12 +3142,13 @@ function App() {
           i--; continue;
         }
         // ponowienia wyczerpane: przerwa dla dostawcy dopiero, gdy to samo spotka kolejną ofertę z rzędu
-        if (r.via) {
+        if (r.via && !sameOutage) {
+          countFailure();
           const streak = (relayEmptyStreakRef.current[emptyKey] || 0) + 1;
           relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: streak };
           if (streak >= RELAY_EMPTY_PAUSE_AFTER) {
             const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
-            relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [emptyKey]: Date.now() + pauseMs }; // tylko ten model u tego dostawcy
+            pauseRelay(emptyKey, pauseMs); // tylko ten model u tego dostawcy
             relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
             if (next) addLog(`⏸ ${r.via}: ${streak} oferty z rzędu bez odpowiedzi modelu ${usedModel} (po ${RELAY_EMPTY_RETRY_DELAYS_MS.length + 1} próbach każda) — przez ${Math.round(pauseMs / 60000)} min ten model idzie od razu do zapasu`, "error");
           }
@@ -3101,18 +3158,21 @@ function App() {
       if (r.via && RELAY_NO_BALANCE_RE.test(String(err))) {
         const pauseMs = testOverride("noBalancePauseMs", RELAY_NO_BALANCE_PAUSE_MS);
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
-        relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [r.via]: Date.now() + pauseMs };
+        pauseRelay(r.via, pauseMs);
         if (!wasPaused && next) addLog(`💸 ${r.via}: brak salda — pomijam do ${new Date(Date.now() + pauseMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} (po doładowaniu wróci sam)`, "error");
       } else if (r.via && timedOut && opts.gentle) {
         // v6.64: tłumacz rozmowy ma krótszy limit czasu niż analiza — jego spóźnienie nie wstrzymuje modelu dla ocen rowerów
+      } else if (r.via && timedOut && r.via !== "ApiDuck" && sameOutage) {
+        // v6.66: oba zapytania utknęły w tym samym czasie — policzone raz
       } else if (r.via && timedOut && r.via !== "ApiDuck") {
+        countFailure();
         // v6.55: przekroczony czas — przerwa tylko dla tego modelu u tego dostawcy i dopiero po drugim razie z rzędu (inne modele działają dalej)
         const streak = (relayTimeoutStreakRef.current[emptyKey] || 0) + 1;
         const pauseNow = streak >= RELAY_TIMEOUT_PAUSE_AFTER;
         relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: pauseNow ? 0 : streak };
         if (pauseNow) {
           const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
-          relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [emptyKey]: Date.now() + pauseMs };
+          pauseRelay(emptyKey, pauseMs);
           if (next) addLog(`⏸ ${r.via}: model ${usedModel} ${streak} razy z rzędu nie odpowiedział w czasie — przez ${Math.round(pauseMs / 60000)} min ten model idzie od razu do zapasu (inne modele przez ${r.via} działają dalej)`, "error");
         }
       } else
@@ -3122,7 +3182,7 @@ function App() {
         // v6.60: następny krok to ten sam dostawca z innym modelem (Sol za Qwenem) → przerwa tylko dla tego modelu; cały dostawca dopiero, gdy zawiedzie i zapas
         const sameVia = next?.via === r.via, pauseKey = sameVia ? emptyKey : r.via;
         const wasPaused = Date.now() < (relayPauseUntilRef.current[pauseKey] || 0);
-        relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [pauseKey]: Date.now() + pauseMs };
+        pauseRelay(pauseKey, pauseMs);
         if (!wasPaused && sameVia) addLog(`⏸ ${r.via}: model ${usedModel} ma awarię — przez ${Math.round(pauseMs / 60000)} min weryfikuje od razu ${next.model}`, "error");
         else if (!wasPaused && next) addLog(`⏸ ${r.via} ${timedOut ? "nie odpowiada w czasie" : "ma awarię"} — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na ${r.via})`, "error");
       }
@@ -3988,6 +4048,8 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       return { ok: false, reason: "link spoza Kleinanzeigen" };
     }
     await kaSlot(); // v6.3: wspólny odstęp z wyszukiwaniami
+    // v6.66: blokada przyszła, gdy to zapytanie czekało na swój termin (drugi wykonawca, noc) — nie dokładamy kolejnego
+    if (Date.now() < detailBlockedUntilRef.current) return { ok: false, paused: true, reason: "przerwa po blokadzie Kleinanzeigen" };
     let resp, html;
     try {
       resp = await fetch(`/api/scrape?url=${encodeURIComponent(listing.href)}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
@@ -5433,6 +5495,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         ...(listing.prevPrice != null && listing.price != null && listing.prevPrice > listing.price
           ? [{ name: "📉 Obniżka", value: `${listing.prevPrice}€ → **${listing.price}€** (−${Math.round((1 - listing.price / listing.prevPrice) * 100)}%)`, inline: true }] : []),
         ...(fmtAgo(listing.postedAt) ? [{ name: "🕒 Dodano", value: fmtAgo(listing.postedAt), inline: true }] : []),
+        ...(listing.reprice ? [{ name: "🧮 Starsze ogłoszenie", value: "ocenione od nowa po zmianie cennika", inline: true }] : []), // v6.66
         ...(listing.location ? [{ name: "📍 Lokalizacja", value: listing.location, inline: true }] : []),
         { name: SELLER_MESSAGE_FIELD,   value: ("```\n" + dealMessage(buyer, analysis.pytanie) + "\n```").slice(0, 1024) }, // v6.61
         { name: "🔎 Wyszukiwanie",      value: listing.bike, inline: true },
@@ -5573,6 +5636,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         ...crackField(a),
         ...repairField(withoutMotor(a)),
         ...(fmtAgo(listing.postedAt) ? [{ name: "🕒 Dodano", value: fmtAgo(listing.postedAt), inline: true }] : []),
+        ...(listing.reprice ? [{ name: "🧮 Starsze ogłoszenie", value: "ocenione od nowa po zmianie cennika", inline: true }] : []), // v6.66
         ...(listing.location ? [{ name: "📍 Lokalizacja", value: listing.location, inline: true }] : []),
         { name: SELLER_MESSAGE_FIELD, value: ("```\n" + msg + "\n```").slice(0, 1024) },
         { name: "📝 Ocena AI", value: String(a._summary || a.krotki_opis || "–").slice(0, 1024) },
@@ -5664,7 +5728,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     let maybe = null;
     for (const [key, e] of Object.entries(map)) {
       const id = String(l.listingId);
-      if (key === id || (e.ids || []).includes(id)) continue;
+      if (key === id) continue;
+      // v6.66: przeliczenie po zmianie cennika — liczą się tylko oceny z obecnego cennika, za to także pod drugim numerem tego samego roweru
+      // (stara ocena nic nie mówi, a nowa jest już zrobiona i nie trzeba za nią płacić ani wysyłać drugiego alertu)
+      if (l.reprice ? e.kv !== priceRevOf(isRoad(l)) : (e.ids || []).includes(id)) continue;
       if (l.sellerId && e.seller && e.seller !== l.sellerId) continue; // różni sprzedawcy — różne rowery
       const sameSeller = !!(l.sellerId && e.seller === l.sellerId);
       if (e.tp !== tp) {
@@ -5724,7 +5791,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       tp: titlePriceKey(l), seller: l.sellerId || null, loc: locKey(l.location), dk: descKey(l.fullDesc), ik: imgKey(l.images), t: Date.now(), kind,
       typ: a?.typ_roweru || "?", dec: a?.decyzja || "nie", opis: String(a?._summary || a?.krotki_opis || "").slice(0, 300),
       ...(a?._decisionModel ? { m: String(a._decisionModel).slice(0, 80) } : {}), // v6.42: model, który zdecydował („Sprawdź rower”)
-      ids: old?.ids || [], href: l.href || null, watchSale: w?.watchSale ?? null, watchT: w?.watchT ?? null,
+      ids: old?.ids || [], href: l.href || null, watchSale: w?.watchSale ?? null, watchT: w?.watchT ?? null, kv: priceRevOf(isRoad(l)), // v6.66: z jakiego cennika jest ta ocena
       alert: kind === "deal" ? "pending" : null, // v6.2: stan alertu okazji — oczekuje / wysłany / utracony
     };
     saveDupes(map);
@@ -5746,7 +5813,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     e.href = l.href || e.href; e.t = Date.now();
     saveDupes(map);
     const seenE = seenIdsRef.current.get(l.listingId);
-    if (seenE && e.watchSale != null) { seenE.watchSale = e.watchSale; seenE.watchT = e.watchT; persistSeenMap(); }
+    if (seenE && e.watchSale != null) { seenE.watchSale = e.watchSale; seenE.watchT = e.watchT; seenE.kv = e.kv ?? null; persistSeenMap(); }
   };
 
   // ── Wspólne pomocnicze dla pętli ───────────────────────────────────────
@@ -6073,6 +6140,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             : listing._hitNearMax != null
             ? `📉 Cena spadła do kwoty „opłaca się do” (${listing._hitNearMax}€): ${listing.title} → ${listing.price}€ — analizuję ponownie`
             : `📉 Spadek ceny: ${listing.title} → ${listing.price}€`, "info");
+        } else if (job.source === "reprice") {
+          addLog(`🧮 Nowy cennik — oceniam od nowa: ${listing.title} (${listing.price}€)`, "info");
         } else if (job.source === "price_added") {
           addLog(`💶 W ogłoszeniu pojawiła się cena: ${listing.title} → ${listing.price}€ — sprawdzam`, "info");
         }
@@ -6209,7 +6278,22 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     for (const [id, j] of pendingRef.current) if (isRoad(j.listing)) { pendingRef.current.delete(id); n++; }
     if (n > 0) { persistPending(); addLog(`🚴 Szosy i gravele wyłączone — usunięto z kolejki ${n} ofert z tego toru`, "info"); }
   };
-  const runStage2 = async (cb, { final = false, worker = false } = {}) => {
+  // v6.66: dwie analizy naraz — ten sam albo bardzo podobny rower nie może być oceniany równolegle. Wynik pierwszego ogłoszenia trafia do
+  // pamięci dopiero po analizie, więc drugie nie wiedziałoby, że jest duplikatem (dwa alerty) albo że ten sam tytuł wisi z innego konta.
+  // Zwraca ofertę, na której wynik trzeba poczekać. Porównanie szersze niż findDuplicate — pomyłka kosztuje tylko kilka minut czekania.
+  const sameBikeInProgress = (l) => {
+    const nt = normTitle(l.title), loc = locKey(l.location), dk = descKey(l.fullDesc), ik = imgKey(l.images);
+    for (const [id, b] of busyJobsRef.current) {
+      if (id === l.listingId || !b.rating) continue; // tylko analizy, które już ruszyły — inaczej dwie podobne oferty mogłyby ustępować sobie w kółko
+      const o = b.listing;
+      const ot = normTitle(o.title);
+      if ((l.sellerId && o.sellerId === l.sellerId) || ot === nt || (loc && locKey(o.location) === loc && titlesSimilar(nt, ot))
+        || (dk && descKey(o.fullDesc) === dk) || (ik && imgKey(o.images) === ik)) return o;
+    }
+    return null;
+  };
+  const parallelOn = () => aiParallelRef.current && Date.now() >= parallelOffUntilRef.current; // przełącznik i przerwa po odmowie dostawcy
+  const runStage2 = async (cb, { final = false, worker = false, slot = 0 } = {}) => {
     purgeRoadJobsIfOff(); // v6.16
     if (cb.halted) return; // brak środków / zły klucz / budżet — w tym cyklu już nie próbujemy
     if (!cb.attempted) cb.attempted = new Set();
@@ -6219,8 +6303,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       return;
     }
     const nowTs = Date.now();
+    const busy = busyJobsRef.current; // v6.66: oferty, które ocenia teraz drugi wykonawca
     const candidates = [...pendingRef.current.values()]
-      .filter(j => j.stage === "analyze")
+      .filter(j => j.stage === "analyze" && !busy.has(j.listing.listingId))
       // v5.14: jedna próba na ofertę na cykl (stage 2 jest wołany po każdym wyszukiwaniu) i odstęp po nieudanej próbie
       .filter(j => !cb.attempted.has(j.listing.listingId) && !(j.nextAttemptAt > nowTs))
       // v6.3: oferty czekające dłużej niż JOB_AGING_MS idą pierwsze (najstarsze najpierw) — przy stałym napływie nowych
@@ -6239,18 +6324,30 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       addLog(`⚖️ ${candidates.length} ofert czeka na analizę AI, w tym cyklu zostało ${Math.max(0, capAi - cb.analyses)} z ${capAi} — reszta poczeka na następny cykl (najpierw pewne typy i najnowsze)`, "info");
     }
     let deferred = 0;
+    let mine = null; // v6.66: oferta zajęta przez tego wykonawcę — zwalniana przy następnej i na końcu
+    const release = () => { if (mine != null) { busy.delete(mine); mine = null; } };
+    // v6.66: tymczasem drugi wykonawca trafił na brak środków albo serię błędów, albo ten (drugi) ma już nie pracować
+    const halted = () => cb.halted || cycleBudgetRef.current?.halted === true; // także w cyklu, który zaczął się w międzyczasie
+    const stopNow = () => halted() || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
     try {
       for (const job of candidates) {
-        if (!runningRef.current) return;
+        release();
+        if (!runningRef.current || stopNow()) return;
+        if (worker && cycleBudgetRef.current !== cb) return; // v6.66: zaczął się nowy cykl — następne oferty na jego liczniku
         // v6.3: wykonawca AI — gdy w kolejce pojawiła się nowa oferta, przerywamy i układamy kolejność od nowa
-        if (worker && [...pendingRef.current.values()].some(j => j.stage === "analyze" && !candIds.has(j.listing.listingId)
+        if (worker && [...pendingRef.current.values()].some(j => j.stage === "analyze" && !candIds.has(j.listing.listingId) && !busy.has(j.listing.listingId)
           && !cb.attempted.has(j.listing.listingId) && !(j.nextAttemptAt > Date.now()))) return;
         const revAtStart = job.rev || 0;
-        if (!pendingRef.current.has(job.listing.listingId)) continue;
+        const jobId = job.listing.listingId;
+        // v6.66: lista kandydatów powstała wcześniej — tymczasem drugi wykonawca mógł wziąć, ocenić albo odłożyć tę ofertę
+        if (pendingRef.current.get(jobId) !== job || job.stage !== "analyze" || busy.has(jobId) || cb.attempted.has(jobId) || job.nextAttemptAt > Date.now()) continue;
         const listing = job.listing;
         let groqType = job.groqType || "niepewne";
 
         if (cb.analyses >= capAi) { deferred++; continue; }
+        busy.set(jobId, { listing, rating: false }); mine = jobId;
+        // v6.66: oferta usunięta z kolejki albo zmieniona, gdy czekaliśmy na stronę lub Groqa → bez płatnej analizy
+        const changed = () => pendingRef.current.get(jobId) !== job || job.stage !== "analyze" || (job.rev || 0) !== revAtStart;
 
         // ── Pełny opis i zdjęcia ze strony ogłoszenia (bez nich oferta czeka, zamiast być ocenianą z fragmentu) ──
         // Opis pobrany dawno (oferta długo czekała w kolejce) — pobierz jeszcze raz: cena i dostępność mogły się zmienić
@@ -6269,15 +6366,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (!listing.fullDesc && !detailsPaused) {
           if (cb.detailFetches >= MAX_DETAIL_FETCHES_PER_CYCLE) { deferred++; continue; }
           cb.attempted.add(listing.listingId); // v5.14: nieudane pobranie strony nie powtarza się w tym samym cyklu
-          const wait = DETAIL_FETCH_DELAY_MS + Math.random() * 2000 - (Date.now() - cb.lastDetailFetchAt);
-          if (wait > 0) await sleep(wait);
-          if (!runningRef.current) return;
-          cb.lastDetailFetchAt = Date.now();
+          // v6.66: termin zajmowany z góry — drugi wykonawca liczy odstęp od niego, więc strony ogłoszeń nie idą parami
+          const fetchAt = Math.max(Date.now(), cb.lastDetailFetchAt + DETAIL_FETCH_DELAY_MS + Math.random() * 2000);
+          cb.lastDetailFetchAt = fetchAt;
           cb.detailFetches++;
-          setAiStatus({ phase: "detail", title: listing.title });
+          if (fetchAt > Date.now()) await sleep(fetchAt - Date.now());
+          if (!runningRef.current) return;
+          if (changed()) continue;
+          if (Date.now() < detailBlockedUntilRef.current) { cb.detailFetches--; cb.attempted.delete(jobId); waitForDetails(); deferred++; continue; } // v6.66: blokada przyszła, gdy czekaliśmy na termin
+          setAiStatus({ phase: "detail", title: listing.title }, slot);
           const det = await fetchListingDetails(listing);
           touchActivity();
           if (!runningRef.current) return;
+          if (changed()) { if (det.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS); continue; } // v6.66
           if (det.ok) {
             listing.fullDesc = det.desc;
             listing.fullDescTruncated = det.truncated === true;
@@ -6381,6 +6482,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (groqType === "niepewne" && listing.fullDesc && groqClassifierKey && !job.recheckedFull && !job.knownModel) {
           const typ2 = await classifyWithGroq(listing);
           if (!runningRef.current) return;
+          if (changed()) continue; // v6.66
           job.recheckedFull = true;
           if (typ2 === "inny" || typ2 === "stary" || (typ2 === "elektryk_gorski" && excludeElektryk)) {
             addLog(`🚫 Groq (pełny opis): typ "${typ2}" — odrzucono bez analizy AI: ${listing.title}`, "info");
@@ -6393,6 +6495,18 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             updateSeenType(listing.listingId, typ2);
           }
         }
+
+        // ── v6.66: podobne ogłoszenie jest właśnie w analizie → najpierw jego wynik (duplikat, drugie konto), ta oferta czeka w kolejce ──
+        const twin = sameBikeInProgress(listing);
+        if (twin) {
+          cb.attempted.delete(listing.listingId); // wraca, gdy tylko tamta się skończy
+          if (!job.twinLogged) { job.twinLogged = true; addLog(`⏳ Podobne ogłoszenie jest właśnie w analizie (${twin.listingId}) — najpierw jego wynik: ${listing.title}`, "info"); }
+          deferred++;
+          continue;
+        }
+        if (cb.analyses >= capAi) { deferred++; continue; } // v6.66: ostatnią analizę cyklu zajął drugi wykonawca
+        if (stopNow()) { cb.attempted.delete(listing.listingId); return; }
+        busy.get(jobId).rating = true; // od tego miejsca do końca analizy podobne ogłoszenia czekają (stąd do zapytania nie ma żadnego czekania)
 
         // ── Duplikat (v6.1, v6.2): pewny → wynik pierwszego ogłoszenia, bez AI; możliwy → normalna analiza z ostrzeżeniem ──
         const dup = listing.fullDesc ? findDuplicate(listing) : null;
@@ -6432,14 +6546,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         listing._otherAccount = other ? `${other.same ? "ten sam" : "podobny"} tytuł i ta sama miejscowość z innego konta: https://www.kleinanzeigen.de/s-anzeige/${other.key}${other.price ? ` (${other.price}€${other.sent ? ", też okazja" : ""})` : ""} — możliwe oszustwo, sprawdź sprzedawcę` : null;
         if (other) addLog(`👥 ${other.same ? "Ten sam" : "Podobny"} tytuł i ta sama miejscowość z innego konta (ogłoszenie ${other.key}) — dopisuję ostrzeżenie: ${listing.title}`, "info");
 
-        cb.analyses++;
-        cb.attempted.add(listing.listingId);
         // v5.14: wznowienie od weryfikacji, gdy pierwsza analiza jest zapisana, a opis / zdjęcia / cena się nie zmieniły
         const cKey = contentKey(listing);
+        // v6.66: ktoś przed chwilą sprawdził to ogłoszenie na Discordzie → ta sama ocena, bez drugiej płatnej analizy
+        const ready = askedRef.current.get(listing.listingId);
+        askedRef.current.delete(listing.listingId);
+        const asked = ready && ready.key === cKey && Date.now() - ready.at < DETAILS_MAX_AGE_MS ? { ...ready.analysis } : null;
+        if (asked) addLog(`♻️ Ocena z „Sprawdź rower” sprzed ${fmtDuration(Date.now() - ready.at)} — bez drugiej analizy: ${listing.title}`, "info");
+        else cb.analyses++;
+        cb.attempted.add(listing.listingId);
         const resume = job.firstResult && job.firstResultKey === cKey ? job.firstResult : null;
         if (job.firstResult && !resume) { delete job.firstResult; delete job.firstResultKey; }
-        setAiStatus({ phase: "ai", title: listing.title });
-        const analysis = await analyzeWithGemini(listing, groqType, resume);
+        setAiStatus({ phase: "ai", title: listing.title }, slot);
+        const analysis = asked || await analyzeWithGemini(listing, groqType, resume);
         touchActivity();
         // v6.3: w trakcie analizy pętla zbierania zmieniła ofertę (nowy tytuł → ocena od początku) albo usunęła ją z kolejki
         if (!analysis?._aborted && (pendingRef.current.get(listing.listingId) !== job || job.stage !== "analyze" || (job.rev || 0) !== revAtStart)) {
@@ -6475,7 +6594,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           }
           if (job.attempts >= MAX_ANALYSIS_ATTEMPTS) {
             removeJob(listing.listingId);
-            addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: `analiza AI nie powiodła się ${job.attempts}× — sprawdź ręcznie` });
+            if (!listing.reprice) addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: `analiza AI nie powiodła się ${job.attempts}× — sprawdź ręcznie` });
             addLog(`⚠️ Analiza nie powiodła się ${job.attempts}× — przenoszę do niepewnych: ${listing.title}`, "error");
             pushResult(listing, { typ_roweru: "?", decyzja: "niepewne", oplaca_sie: false, krotki_opis: `Analiza AI nie powiodła się ${job.attempts}× — do ręcznego sprawdzenia` }, "error");
             await flushOutbox({ deals: false }); // v6.48: niepewne od razu, nie na końcu cyklu
@@ -6486,8 +6605,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           if (Date.now() < aiPauseUntilRef.current) return;
           continue;
         }
-        aiFailStreakRef.current = 0; aiStalledRef.current = false;
-        resolveStatus("ai_down", "ai_fatal", "budget"); // v6.44
+        // v6.66: udana analiza zaczęta przed awarią drugiej nie znaczy, że AI „działa znowu”
+        if (!halted() && Date.now() >= aiPauseUntilRef.current) {
+          aiFailStreakRef.current = 0; aiStalledRef.current = false;
+          resolveStatus("ai_down", "ai_fatal", "budget"); // v6.44
+        }
 
         // Analiza zakończona — oferta schodzi z kolejki; okazje i niepewne idą do listy "do wysłania"
         removeJob(listing.listingId);
@@ -6509,7 +6631,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           await flushOutbox({ uncertain: false });
         } else if (analysis.decyzja === "niepewne") {
           addLog(`❓ Niepewne [${analysis.typ_roweru}] — ${listing.title} | zakup: ${analysis.cena_zakupu_eur ?? "?"}€ — ${analysis.krotki_opis || "za mało informacji"}`, "info");
-          addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: analysis.krotki_opis || "za mało informacji", analysis: dealSnapshot(analysis) });
+          // v6.66: stare ogłoszenie ocenione od nowa → powiadomienie tylko, gdy zysk z liczb spełnia próg (już raz było odrzucone za cenę)
+          const pays = analysis.cena_zakupu_eur > 0 && analysis.przewidywany_zysk != null && (analysis.przewidywany_zysk / analysis.cena_zakupu_eur) * 100 >= minProfitFor(analysis.cena_zakupu_eur);
+          if (!listing.reprice || pays) addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: analysis.krotki_opis || "za mało informacji", analysis: dealSnapshot(analysis) });
           pushResult(listing, analysis, "skip");
           await flushOutbox({ deals: false }); // v6.48: powiadomienie zaraz po analizie (wcześniej lista niepewnych szła na końcu cyklu)
         } else {
@@ -6535,10 +6659,14 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             const w = watchOf(analysis, listing.price);
             seenE.watchSale = w?.watchSale ?? null;
             seenE.watchT = w?.watchT ?? null;
+            seenE.kv = w ? priceRevOf(isRoad(listing)) : null; // v6.66: z jakiego cennika jest ta wycena
             seenE.nearMax = null;
             persistSeenMap();
           }
-          const near = analysis._nearSkip ? null : nearDealOf(analysis); // v6.13: „na granicy” z wyniku Haiku; bez pełnego opisu nie wysyłamy
+          const nearAny = analysis._nearSkip ? null : nearDealOf(analysis);
+          // v6.66: stare ogłoszenie ocenione od nowa po zmianie cennika było „na granicy” już wcześniej — bez drugiego powiadomienia
+          // (chyba że opłaca się po samym serwisie silnika, bo tego skaner dawniej nie liczył)
+          const near = listing.reprice && nearAny && !nearAny.fault ? null : nearAny; // v6.13: „na granicy” z wyniku Haiku; bez pełnego opisu nie wysyłamy
           if (analysis.bez_wartosci === true && analysis.decyzja === "nie") addLog(`🚫 Bez „na granicy”: ${String(analysis.bez_wartosci_powod || "rower bez wartości").slice(0, 80)} — ${listing.title}`, "info");
           if (near) {
             analysis.krotki_opis = `${analysis.krotki_opis || ""} ${near.fault ? `🎲 Usterka do wyjaśnienia: gdy wystarczy serwis silnika, ${profitTxt(near.serwis)}; z nowym silnikiem ${profitTxt(near.nowy)}.` : `🤏 Na granicy: opłaca się do ${near.maxPrice}€ — proponuj ${near.offer}€.`}`;
@@ -6550,10 +6678,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           }
           pushResult(listing, analysis, "skip");
         }
+        release();
+        setAiStatus(null, slot);
         await sleep(5000);
       }
     } finally {
-      setAiStatus(null);
+      release();
+      setAiStatus(null, slot);
       persistPending();
       if (final && deferred > 0) addLog(`⏳ ${deferred} ofert czeka w kolejce na następny cykl (limit ${maxGeminiPerCycle} analiz i ${MAX_DETAIL_FETCHES_PER_CYCLE} stron ogłoszeń na cykl)`, "info");
     }
@@ -6600,6 +6731,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     out.sort((a, b) => b.score - a.score || a.drop - b.drop);
     return { ids: out.map(x => x.id), far };
+  };
+  // v6.66: ogłoszenia z wyceną ze starego cennika, którym do progu zysku brakuje najmniej (także widziane dziś w wynikach)
+  const nightRepriceIds = () => {
+    const out = [];
+    for (const [id, e] of seenIdsRef.current) {
+      if (e.watchSale == null || e.kv === priceRevOf(e.pf === "r") || (e.rej && SEEN_HARD_REJ.has(e.rej)) || (e.pf === "r" && !roadEnabled)) continue;
+      if (e.overMax || !(e.price >= minListingPrice && e.price <= maxBuyOfEntry(e)) || pendingRef.current.has(id)) continue;
+      const drop = nightDropNeeded(e);
+      if (drop <= NIGHT_REPRICE_MAX_DROP) out.push({ id, drop });
+    }
+    return out.sort((a, b) => a.drop - b.drop).map(x => x.id);
   };
   const inferBikeLabel = (title) => {
     const t = ` ${String(title || "").toLowerCase().replace(/[^a-z0-9äöüß.]+/g, " ")} `;
@@ -6678,7 +6820,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     if (!st.queue) {
       const cand = nightCandidates(); // v6.55
-      st.queue = cand.ids.slice(0, nightCheckMax);
+      const old = nightRepriceIds(); // v6.66: na początku kolejki, żeby zmieściły się w oknie nocy
+      st.reprice = old.slice(0, NIGHT_REPRICE_MAX);
+      if (st.reprice.length) addLog(`🧮 Nowy cennik (${KB.version}): tej nocy oceniam od nowa ${st.reprice.length} zapamiętanych rowerów najbliższych okazji${old.length > st.reprice.length ? `, ${old.length - st.reprice.length} w kolejne noce` : ""}`, "info");
+      st.queue = [...new Set([...st.reprice, ...cand.ids])].slice(0, nightCheckMax);
       st.total = st.queue.length;
       persistNight();
       const rest = [cand.ids.length > st.queue.length ? `${cand.ids.length - st.queue.length} ponad limit nocy — w kolejne noce` : null,
@@ -6702,10 +6847,28 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         notifyStatus("detail_blocked", `⛔ Kleinanzeigen blokuje strony ogłoszeń (${det.reason || "403"}) podczas nocnego sprawdzania cen. Pobieranie stron wstrzymane na 30 min — oferty czekają w kolejce.`);
         break;
       }
+      if (det.paused) { st.queue.unshift(id); st.checked--; break; } // v6.66: blokadę zauważył w tym czasie wykonawca AI
       if (det.gone) { seenIdsRef.current.delete(id); st.gone++; continue; }
-      if (!det.ok || det.price == null) continue;
+      if (!det.ok || det.price == null) {
+        // v6.66: strona otwarta, ale bez ceny → próba na ten cennik zużyta, żeby takie ogłoszenia nie zajmowały co noc miejsca następnym
+        if ((det.ok || det.doc) && st.reprice?.includes(id)) e.kv = priceRevOf(e.pf === "r");
+        continue;
+      }
       e.lastNightAt = Date.now();
       const old = e.price;
+      // v6.66: wycena ze starego cennika → ocena od nowa przy tej samej cenie (przy obniżce też, bo i tak liczymy od nowa)
+      if (st.reprice?.includes(id) && e.watchSale != null && e.kv !== priceRevOf(e.pf === "r") && det.price >= minListingPrice && det.price <= maxBuyOfEntry(e)) {
+        const listing = {
+          listingId: id, title: det.title || `Ogłoszenie ${id}`, price: det.price, href, desc: String(det.desc || "").replace(/\s+/g, " ").slice(0, 300),
+          location: "", bike: e.pf === "r" ? "🚴 Nowy cennik" : inferBikeLabel(det.title), postedAt: null, ...(e.pf === "r" ? { profile: "road" } : {}),
+          ...(old != null && det.price < old ? { prevPrice: old } : {}), reprice: true,
+        };
+        if (old != null && det.price < old) st.drops++;
+        e.lowest = e.lowest == null ? det.price : Math.min(e.lowest, det.price);
+        e.price = det.price; e.notifiedAt = det.price; e.nearMax = null; e.watchSale = null; e.watchT = null; e.kv = null;
+        if (enqueueJob(listing, "reprice", e.type || null)) st.repriced = (st.repriced || 0) + 1;
+        continue;
+      }
       if (old != null && det.price < old) {
         st.drops++;
         const hitWatch = e.watchSale != null && meetsProfit(e.watchSale, e.watchT, det.price);
@@ -6734,8 +6897,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (n > 0) { persistSeenMap(); persistPending(); }
     if (st.queue.length === 0 && !st.finishedAt) {
       st.finishedAt = Date.now();
-      addLog(`🌙 Nocne sprawdzanie cen zakończone: sprawdzono ${st.checked}/${st.total} · obniżek ${st.drops} · do analizy ${st.queued} · usuniętych z Kleinanzeigen ${st.gone} (wypadły z pamięci)`, "success");
-      if (st.queued > 0) wakeAiWorker();
+      addLog(`🌙 Nocne sprawdzanie cen zakończone: sprawdzono ${st.checked}/${st.total} · obniżek ${st.drops} · do analizy ${st.queued}${st.repriced ? ` · ocenianych od nowa po zmianie cennika ${st.repriced}` : ""} · usuniętych z Kleinanzeigen ${st.gone} (wypadły z pamięci)`, "success");
+      if (st.queued > 0 || st.repriced) wakeAiWorker();
     }
     persistNight();
   };
@@ -7280,10 +7443,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // ── v6.3: wykonawca AI — osobny przebieg obok pętli zbierania ofert ──
   // Pętla zbierania pobiera listy wyników, etap 1 (filtry + Groq) i dopisuje oferty do kolejki; wykonawca bierze z kolejki
   // po jednej ofercie (strona ogłoszenia + analiza + weryfikacja + wysyłka). Długa analiza nie wstrzymuje wyszukiwań.
-  // Jeden wykonawca naraz; zapytania do Kleinanzeigen obu przebiegów idą przez wspólny odstęp (kaSlot). STOP kończy oba.
+  // Zapytania do Kleinanzeigen obu przebiegów idą przez wspólny odstęp (kaSlot). STOP kończy oba.
+  // v6.66: dwóch wykonawców (AI_WORKERS) nad tą samą kolejką; drugi pracuje tylko przy włączonym przełączniku i gdy dostawca nie odmówił.
   const cycleBudgetRef = useRef(null);
-  const aiWakeRef = useRef(null);
-  const wakeAiWorker = () => { const w = aiWakeRef.current; aiWakeRef.current = null; if (w) w(); };
+  const aiWakersRef = useRef(new Set());
+  const wakeAiWorker = () => { const all = [...aiWakersRef.current]; aiWakersRef.current.clear(); all.forEach(w => w()); };
   // v6.42: „Sprawdź rower” — najpierw pamięć skanera: dlaczego odrzucił / jak ocenił i jakim modelem (bez nowej analizy AI).
   // Źródła od najdokładniejszego: wyniki (ostatnie 400, pełny powód), rekord roweru po analizie AI (ddf_dupes: decyzja, opis,
   // model od v6.42, także pod innym numerem tego samego roweru), pamięć widzianych (kod powodu odrzucenia bez AI).
@@ -7326,6 +7490,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
     const { id, lease, listing: requested } = claim.job;
     const complete = (result) => callDiscordBridge("complete", { id, lease, ...result });
+    // v6.66: to ogłoszenie ocenia właśnie drugi wykonawca — czekamy na jego wynik (jest w pamięci od razu po ocenie) zamiast drugiej płatnej analizy
+    for (const since = Date.now(); busyJobsRef.current.has(requested.id) && Date.now() - since < 5 * 60 * 1000;) {
+      await sleep(1000);
+      if (!runningRef.current) return;
+    }
+    if (busyJobsRef.current.has(requested.id)) { await complete({ error: "Skaner właśnie ocenia to ogłoszenie i jeszcze nie skończył. Sprawdź jeszcze raz za kilka minut." }); return; }
     const hist = scannerHistoryOf(requested.id);
     if (hist && !hist.notRated) {
       const ev = botEvaluation({ ...hist.listing, href: requested.url, title: hist.listing.title || `Ogłoszenie ${requested.id}` }, hist.analysis);
@@ -7335,37 +7505,46 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       return;
     }
     // Brak oceny w pamięci — nowa analiza AI (tylko gdy AI może teraz pracować)
-    const aiBusy = Date.now() < detailBlockedUntilRef.current ? "przerwa po blokadzie Kleinanzeigen"
+    const aiBusyWhy = () => Date.now() < detailBlockedUntilRef.current ? "przerwa po blokadzie Kleinanzeigen"
+      : cb.halted || cycleBudgetRef.current?.halted ? "AI wstrzymana: klucz albo saldo"
       : Date.now() < aiPauseUntilRef.current ? "przerwa AI" : getAiTier() === "stop" ? "budżet AI wyczerpany" : null;
+    const aiBusy = aiBusyWhy();
     if (aiBusy) { await complete({ error: `Skaner nie oceniał wcześniej tego roweru, a nowej oceny nie zrobi teraz (${aiBusy}). Spróbuj później.` }); return; }
     const before = hist?.notRated
       ? hist.notRated.overMax ? `wcześniej nieoceniany — cena ${hist.notRated.price ?? "?"} € była powyżej limitu zakupu` : "wcześniej widziany, ale nieoceniany (zapamiętany bez analizy, np. przy pierwszym skanie wyszukiwania)"
       : "skaner nie widział wcześniej tego ogłoszenia";
-    const details = await fetchListingDetails({ href: requested.url });
-    if (!runningRef.current) return;
-    if (!details.ok) {
-      if (details.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
-      await complete({ error: "Nie udało się pobrać ogłoszenia: " + details.reason + "." });
-      return;
-    }
-    const road = /\b(rennrad|road bike|gravel|cyclocross)\b/i.test(details.title + " " + details.desc.slice(0, 300));
-    const listing = {
-      listingId: requested.id, title: details.title || "Ogłoszenie " + requested.id, href: requested.url,
-      price: details.price, desc: details.desc, fullDesc: details.desc, images: details.images,
-      sellerId: details.sellerId, bike: "Sprawdzenie z Discorda", ...(road ? { profile: "road" } : {}),
-    };
-    cb.analyses++;
-    const type = groqClassifierKey ? await classifyWithGroq(listing) : "niepewne";
-    if (!runningRef.current) return;
-    const analysis = await analyzeWithGemini(listing, type);
-    if (!runningRef.current || analysis?._aborted) return;
-    if (!analysis?.decyzja || analysis._budget || analysis._fatal) {
-      await complete({ error: "Skaner nie mógł dokończyć oceny. Sprawdź budżet i dostępność modelu w skanerze." });
-      return;
-    }
-    const fresh = botEvaluation(listing, analysis);
-    fresh.reason = `🆕 Nowa ocena (${before}): ${fresh.reason}`.slice(0, 1000);
-    await complete({ evaluation: fresh });
+    busyJobsRef.current.set(requested.id, { listing: { listingId: requested.id }, rating: false }); // v6.66: kolejka nie zacznie w tym czasie drugiej analizy
+    try {
+      const details = await fetchListingDetails({ href: requested.url });
+      if (!runningRef.current) return;
+      if (!details.ok) {
+        if (details.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
+        await complete({ error: "Nie udało się pobrać ogłoszenia: " + details.reason + "." });
+        return;
+      }
+      const road = /\b(rennrad|road bike|gravel|cyclocross)\b/i.test(details.title + " " + details.desc.slice(0, 300));
+      const listing = {
+        listingId: requested.id, title: details.title || "Ogłoszenie " + requested.id, href: requested.url,
+        price: details.price, desc: details.desc, fullDesc: details.desc, images: details.images,
+        sellerId: details.sellerId, bike: "Sprawdzenie z Discorda", ...(road ? { profile: "road" } : {}),
+      };
+      const type = groqClassifierKey ? await classifyWithGroq(listing) : "niepewne";
+      if (!runningRef.current) return;
+      const late = aiBusyWhy(); // v6.66: drugi wykonawca mógł w tym czasie trafić na awarię albo brak środków
+      if (late) { await complete({ error: `Nie ocenię teraz tego roweru (${late}). Spróbuj później.` }); return; }
+      cb.analyses++;
+      const analysis = await analyzeWithGemini(listing, type);
+      if (!runningRef.current || analysis?._aborted) return;
+      if (!analysis?.decyzja || analysis._budget || analysis._fatal) {
+        await complete({ error: "Skaner nie mógł dokończyć oceny. Sprawdź budżet i dostępność modelu w skanerze." });
+        return;
+      }
+      askedRef.current.set(requested.id, { key: contentKey(listing), analysis, at: Date.now() }); // v6.66
+      if (askedRef.current.size > 20) askedRef.current.delete(askedRef.current.keys().next().value);
+      const fresh = botEvaluation(listing, analysis);
+      fresh.reason = `🆕 Nowa ocena (${before}): ${fresh.reason}`.slice(0, 1000);
+      await complete({ evaluation: fresh });
+    } finally { busyJobsRef.current.delete(requested.id); }
   };
   // v6.64: tłumacz rozmowy ze sprzedawcą — osobna pętla: czeka na zlecenie z serwera, pyta AI (model analizy, krótkie myślenie) i oddaje wynik.
   // Działa też przy zatrzymanym skanowaniu i obok trwającej analizy; ci sami dostawcy i ten sam budżet.
@@ -7406,15 +7585,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     })();
     return () => stop.abort();
   }, [botMode]); // eslint-disable-line react-hooks/exhaustive-deps
-  const aiWorkerLoop = async () => {
+  const aiWorkerLoop = async (slot = 0) => {
     while (runningRef.current) {
       const cb = cycleBudgetRef.current;
-      if (cb) {
-        try { await discordWorkerRef.current?.(cb); await runStage2Ref.current(cb, { worker: true }); } // v6.4 (B1): nie wersja z chwili Startu
+      if (cb && (slot === 0 || parallelOn())) {
+        // v6.4 (B1): nie wersja z chwili Startu; v6.66: „Sprawdź rower” mogło potrwać — oferty z kolejki już na liczniku bieżącego cyklu
+        try { await discordWorkerRef.current?.(cb); await runStage2Ref.current(cycleBudgetRef.current || cb, { worker: true, slot }); }
         catch (e) { if (runningRef.current) addLog(`❌ Nieoczekiwany błąd analizy w tle: ${e?.message || e} — oferty zostają w kolejce`, "error"); }
       }
       if (!runningRef.current) break;
-      await new Promise(res => { aiWakeRef.current = res; setTimeout(res, 1000); });
+      await new Promise(res => { const w = () => { aiWakersRef.current.delete(w); res(); }; aiWakersRef.current.add(w); setTimeout(w, 1000); });
     }
   };
 
@@ -7521,7 +7701,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
     let n = 1;
     cycleBudgetRef.current = null;
-    const workerDone = aiWorkerLoop(); // v6.3: analizy AI w tle
+    busyJobsRef.current.clear();
+    const workerDone = Promise.allSettled(Array.from({ length: AI_WORKERS }, (_, slot) => aiWorkerLoop(slot))); // v6.3: analizy AI w tle; v6.66: dwie naraz
     try {
       while (runningRef.current) {
         // v6.48: szybki tor — pełne przejście wyszukiwań co godzinę (i na starcie, gdy ostatnie było dawniej), pomiędzy szybkie przeglądy
@@ -8523,6 +8704,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 </div>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Jeśli w kolejce czeka więcej ofert niż ten limit — najpierw idą rowery o PEWNEJ klasyfikacji (full/dirt/elektryk górski) i najnowsze, a reszta czeka w kolejce na następny cykl (nie przepada). Chroni przed nagłym skokiem kosztów, gdy pojawi się dużo nowych ogłoszeń.
+                </div>
+              </div>
+
+              <div className="fld">
+                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+                  <input type="checkbox" aria-label="Dwie analizy naraz" checked={aiParallel} onChange={e => setAiParallel(e.target.checked)}
+                    style={{ width: 18, height: 18, accentColor: "#f59e0b" }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>👥 Dwie analizy naraz</span>
+                </label>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Gdy jedna oferta czeka na odpowiedź AI (weryfikacja trwa zwykle 1–3 min), skaner ocenia już następną. Liczba analiz i koszt się nie zmieniają, a strony Kleinanzeigen dalej są pobierane po jednej. Podobne ogłoszenia (ten sam tytuł albo sprzedawca) idą po kolei, żeby duplikat nie przyszedł dwa razy. Gdy dostawca AI odmówi dwóch zapytań naraz, skaner sam wraca na godzinę do jednej analizy.
                 </div>
               </div>
 
