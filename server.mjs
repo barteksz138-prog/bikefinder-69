@@ -176,7 +176,25 @@ async function handleDeals(req, res, what) {
   const bot = await loadBot();
   if (!bot?.deals) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
   res.setHeader("Cache-Control", "no-store");
-  return res.status(200).json(what === "deals" ? { ok: true, deals: bot.deals.list() } : { ok: true, carriers: bot.carriers.list(), trips: bot.carriers.trips() });
+  return res.status(200).json(what === "deals" ? { ok: true, deals: bot.deals.list() } : what === "patterns" ? { ok: true, patterns: bot.patterns.list() } : { ok: true, carriers: bot.carriers.list(), trips: bot.carriers.trips() });
+}
+// v6.67: magazyn — odczyt i wpisanie rowerów z arkusza (tylko z karty skanera na tym komputerze)
+async function handleStock(req, res) {
+  if (!localOnly(req, res)) return;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  if (req.method !== "GET" && req.method !== "POST") return res.status(405).json({ ok: false });
+  let rows = null;
+  if (req.method === "POST") {
+    if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+    const body = await readJsonBody(req, res); if (!body) return;
+    rows = body.bikes; if (!Array.isArray(rows)) return res.status(400).json({ ok: false, error: "Brak listy rowerów" });
+  }
+  const bot = await loadBot();
+  if (!bot?.stock) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
+  res.setHeader("Cache-Control", "no-store");
+  if (bot.stock.error()) return res.status(503).json({ ok: false, error: bot.stock.error() });
+  if (!rows) return res.status(200).json({ ok: true, rate: bot.stock.rate(), bikes: bot.stock.list() });
+  const out = bot.stock.importBikes(rows); return res.status(out.ok ? 200 : 400).json(out);
 }
 async function handleBridge(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, status: 405, error: "Dozwolony tylko POST." });
@@ -303,6 +321,8 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/backup") return await handleBackup(req, res, url);
     if (url.pathname === "/api/okazje") return await handleDeals(req, res, "deals");
     if (url.pathname === "/api/przewoznicy") return await handleDeals(req, res, "carriers");
+    if (url.pathname === "/api/magazyn") return await handleStock(req, res); // v6.67
+    if (url.pathname === "/api/wzorce") return await handleDeals(req, res, "patterns"); // v6.67
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {

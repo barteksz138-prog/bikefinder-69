@@ -74,9 +74,10 @@ await test("v6.44: prompt dla Claude z panelu — przycisk w obu panelach, okno,
   await svc.bridge({ action: "config", setup: CFG });
   const env = { DISCORD_GUILD_ID: GUILD, DISCORD_FEEDBACK_CHANNEL_ID: FEED };
   const opts = { env, store: svc.store, defer: () => ({ type: 5 }), queueCheck: () => "queued" };
-  const ids = (r) => r.data.components[0].components.map(c => c.custom_id);
-  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), ["bike:check", "say:open:0", "near:all", "bike:prompt", "bike:download:0"], "v6.46: jeden panel; v6.64: tłumacz i odbiory");
-  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts)), ["bike:check", "say:open:0", "near:all", "bike:prompt", "bike:download:0"]);
+  const ids = (r) => r.data.components.map((row) => row.components.map(c => c.custom_id));
+  const PANEL = [["bike:check", "say:open:0", "near:all", "mag:list"], ["bike:prompt", "bike:download:0"]];
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), PANEL, "v6.46: jeden panel; v6.64: tłumacz i odbiory; v6.67: magazyn");
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts)), PANEL);
   const m = interactionResponse(inter(3, { custom_id: "bike:prompt" }), opts);
   assert.equal(m.type, 9); assert.equal(m.data.custom_id, "bike:prompt-save");
   await svc.handleInteraction(inter(5, { custom_id: "bike:prompt-save", components: [input("prompt", "Dodaj wyszukiwanie YT Decoy")] }, { member: { user: { id: "u7", username: "kolega" }, permissions: "0" } }));
