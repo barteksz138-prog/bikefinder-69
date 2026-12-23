@@ -41,7 +41,7 @@ Gdy bot jest włączony, webhooki nie są używane. Gdy go wyłączysz, skaner w
 
 ## Karta okazji (v6.61)
 
-Pod każdą okazją i ofertą „na granicy” (także szosą) są dwa rzędy przycisków.
+Pod każdą okazją i ofertą „na granicy” (także szosą) są rzędy przycisków.
 
 - **🙋 Biorę**, **✉️ Napisałem**, **💬 Odpisał**, **✅ Kupiłem**, **❌ Odpadło**: status i imię widać w tej samej wiadomości. Drugie kliknięcie „Biorę” zwalnia rower. „Kupiłem” pyta o cenę, „Odpadło” o powód.
 - **Kto może klikać:** osoby z uprawnieniem **Zarządzanie serwerem** oraz osoby dodane komendą `/ustaw osoba kto:@ktoś` (cofnięcie: `moze:False`). Roweru, który prowadzi ktoś inny, nie da się przejąć, chyba że ma się Zarządzanie serwerem.
@@ -54,6 +54,10 @@ Pod każdą okazją i ofertą „na granicy” (także szosą) są dwa rzędy pr
 - **🤝 Do negocjacji (v6.62):** oferta „na granicy”, której nikt nie wziął i która dalej wisi, wraca po 3, 7 i 14 dniach z trochę wyższą kwotą w gotowej wiadomości, najwyżej do „opłaca się do”. Najwyżej 5 dziennie, między 8:00 a 20:00. Wyłącznik jest w tych samych ustawieniach co sposób płatności.
 
 - **🔧 Do naprawy (v6.63):** usterki z ogłoszenia, cena części z tabeli i czas pracy. Zysk w alercie jest już po odjęciu części. Kwoty zmieniasz w skanerze: **Ustawienia → Zysk i budżet → Koszty napraw**.
+
+- **🔧 Usterki (v6.65):** przycisk jest pod rowerem, w którym coś jest do zrobienia. Pokazuje tylko Tobie możliwe przyczyny od najtańszej, z kosztem i sposobem rozpoznania na odległość. **📋 Pytanie do sprzedawcy** daje gotowy tekst po niemiecku.
+
+- **🎲 Usterka do wyjaśnienia (v6.65):** elektryk z niesprawnym silnikiem, który opłaca się, jeśli wystarczy serwis, a nie opłaca się z nowym silnikiem. Przychodzi na kanał „na granicy” z dwoma zyskami i ceną bezpieczną w obu przypadkach. Wiadomość do sprzedawcy to samo pytanie o silnik, bez proponowania ceny. Gdy rower opłaca się nawet z nowym silnikiem, przychodzi jako zwykła okazja z dopiskiem „(silnik nie działa)”.
 
 Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc także przy zamkniętej karcie skanera.
 
