@@ -193,7 +193,8 @@ await test("e-MTB: wskazany amortyzator ma pierwszeństwo przed luźną uwagą A
 });
 
 await test("Full bez silnika: pierwsza analiza nie widzi amortyzatora → rozstrzyga weryfikacja (tak → okazja, nie → odrzucony jako hardtail); bez „na granicy”", async () => {
-  const run = (verShock, check, first = {}) => twoPhase({ cards: [T(1)], cfg: RELAY, world: { ai: (b) => YES(isVer(b) ? { tylny_amortyzator: verShock } : { tylny_amortyzator: GDZIE_NIE, ...first }) } }, check);
+  const E = { id: "6000000051", title: "Specialized Epic Torque Test", price: 900 }; // Epic ma też wersję hardtail
+  const run = (verShock, check, first = {}) => twoPhase({ cards: [E], cfg: RELAY, world: { ai: (b) => YES(isVer(b) ? { tylny_amortyzator: verShock } : { tylny_amortyzator: GDZIE_NIE, ...first }) } }, check);
   await run(GDZIE_TAK, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
     const v = promptOf(genReqs(app.st).find(isVer));
@@ -202,18 +203,41 @@ await test("Full bez silnika: pierwsza analiza nie widzi amortyzatora → rozstr
     await app.waitLog(/ℹ️ DeepSeek nie widzi tylnego amortyzatora .* — możliwy hardtail, rozstrzygnie weryfikacja/);
   });
   await run(GDZIE_NIE, async (app) => {
-    const r = await resOf(app, T(1).id);
+    const r = await resOf(app, E.id);
     assert.equal(r.decyzja, "nie"); assert.equal(r.typ_roweru, "inny");
     assert.match(r.krotki_opis, /^Hardtail, a nie full — na zdjęciach nie ma tylnego amortyzatora \(zdj\. 1: rurki przyspawane do rury podsiodłowej\) — odrzucone\./);
-    assert.equal(app.st.discord.filter(d => JSON.stringify(d.payload).includes(T(1).title)).length, 0);
+    assert.equal(app.st.discord.filter(d => JSON.stringify(d.payload).includes(E.title)).length, 0);
   });
   // zysk tuż pod progiem → bez hardtaila poszłoby „na granicy”
   const NEAR = { decyzja: "nie", szacowana_sprzedaz_eur: 1230, przewidywany_zysk: 260 };
   for (const [shock, n] of [[GDZIE_NIE, 0], [GDZIE_TAK, 1]]) await run(GDZIE_TAK, async (app) => {
-    const r = await resOf(app, T(1).id);
+    const r = await resOf(app, E.id);
     assert.equal(r.decyzja, "nie");
-    await app.waitUntil(() => app.st.discord.filter(d => /NA GRANICY/i.test(JSON.stringify(d.payload)) && JSON.stringify(d.payload).includes(T(1).title)).length === n, 8000, `na granicy: ${n}`);
+    await app.waitUntil(() => app.st.discord.filter(d => /NA GRANICY/i.test(JSON.stringify(d.payload)) && JSON.stringify(d.payload).includes(E.title)).length === n, 8000, `na granicy: ${n}`);
   }, { ...NEAR, tylny_amortyzator: shock });
+});
+
+await test("Pewny full (model tylko z pełnym zawieszeniem albo „Fully” w tekście): „nie” na zdjęciach nie odrzuca okazji, tylko dopisuje ostrzeżenie; e-MTB też", async () => {
+  const WARN = /na zdjęciach nie widać tylnego amortyzatora — sprawdź, czy jest w komplecie/;
+  const warnOf = (app) => Object.fromEntries(deals(app.st)[0].payload.embeds[0].fields.map(x => [x.name, x.value]))["⚠️ Do sprawdzenia"] || "";
+  const run = async (card, desc, ai, check) => twoPhase({ cards: [card], cfg: RELAY, world: { detail: () => ({ desc, images: 3 }), ai } }, async (app) => { await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja"); await check(app); });
+  await run(T(1), GOOD, () => YES({ tylny_amortyzator: GDZIE_NIE }), async (app) => {
+    assert.match(warnOf(app), WARN);
+    const v = promptOf(genReqs(app.st).find(isVer));
+    assert.ok(v.includes("Ten rower jest fullem (wynika to z modelu albo z opisu), więc gdy zdjęcie pokazuje puste miejsce po amortyzatorze, to brak części"));
+    assert.ok(!v.includes("Nie ma go → to hardtail"));
+  });
+  await run({ id: "6000000052", title: "Specialized Epic Torque Test", price: 900 }, GOOD + " Fully mit 120 mm.", () => YES({ tylny_amortyzator: GDZIE_NIE }), async (app) => assert.match(warnOf(app), WARN));
+  // e-MTB: Trek Rail jest tylko fullem — nawet „hardtail”: true od AI nie ucina wyceny
+  await run({ id: "6000000053", title: "Trek Rail 5 Torque Test", price: 700 }, EB, () => eb({ tylny_amortyzator: GDZIE_NIE, hardtail: true }), async (app) => {
+    const r = await resOf(app, "6000000053");
+    assert.equal(r.hardtail, false); assert.equal(r.szacowana_sprzedaz_eur, 1290); assert.match(warnOf(app), WARN);
+    await app.waitLog(/ℹ️ e-MTB: Qwen zaznaczył hardtaila, ale ten model jest tylko fullem — pomijam/);
+  });
+  // „Fully” o innym rowerze niczego nie dowodzi: Levo z „Umstieg auf ein Fully” dalej może być hardtailem
+  await twoPhase({ cards: [LEVO], cfg: RELAY, world: { detail: () => ({ desc: EB + " Verkauf wegen Umstieg auf ein Fully.", images: 3 }), ai: (b) => eb({ tylny_amortyzator: isVer(b) ? GDZIE_NIE : GDZIE_TAK }) } }, async (app) => {
+    const r = await resOf(app, LEVO.id); assert.equal(r.hardtail, true); assert.equal(r.decyzja, "nie");
+  });
 });
 
 await test("Scott Genius (amortyzator schowany w ramie): „nie” na zdjęciach nie robi z niego hardtaila; dirt i odpowiedź bez pola — jak dotąd", async () => {

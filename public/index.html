@@ -1239,13 +1239,34 @@ const EHT_SALE_CAP_EUR = { old: 600, new: 1030 };
 // AI musi osobno wskazać tylny amortyzator — zdjęcie i miejsce. „tak” bez wskazania miejsca = „nie_widac”.
 // Fulle z amortyzatorem schowanym w ramie: „nie” na ich zdjęciach nic nie znaczy.
 const HIDDEN_SHOCK_RE = /\bscott\b.*\b(?:spark|genius|ransom|patron|lumen|voltage)(?![a-z])|\bbold\b.*\b(?:linkin|unplugged)\b/i;
-const FULL_TEXT_RE = /\bfully\b|full[\s-]?suspension|vollgefedert|vollfederung|hinterbauf?eder|\bd[äa]mpfer(?!pumpe)/i;
-const normalizeShock = (v, title = "") => {
+// Rower na pewno jest fullem: model istnieje tylko jako full albo sprzedawca pisze o pełnym zawieszeniu. „Nie ma amortyzatora” to wtedy pomyłka AI
+// albo brak części, a nie hardtail → okazja zostaje, z ostrzeżeniem. Modeli z wersją hardtail (Levo, Powerfly, Epic, samo „Meta”…) tu nie ma.
+const FULL_ONLY_MODELS = Object.entries({
+  "canyon": "torque|spectral|strive|neuron|sender|lux", "trek": "remedy|slash|fuel|session|rail|supercaliber", "specialized": "stump\\s?jumper|enduro|camber|demo|kenevo|status",
+  "cube": "stereo|ams|two\\s?15", "santa\\s?cruz": "bronson|nomad|hightower|tallboy|megatower|5010|v-?10|blur|bullit|heckler", "yt": "capra|jeffsy|tues|izzo|decoy",
+  "commencal": "clash|supreme|furious|meta\\s?(?:tr|sx|am|power|v[345])", "radon": "swoop|slide|skeen|jab|deft|render", "ghost": "riot|amr|framr", "focus": "jam|sam|thron|vam",
+  "bulls": "wild\\s?(?:edge|creed)", "raymon": "(?:trail|full|air)\\s?ray", "gt": "force|fury|sensor|sanction", "propain": "tyee|spindrift|hugene|rage|two\\s?face|ekano",
+  "norco": "sight|optic|range|aurum", "ns": "snabb|fuzz|soda|define", "nuke\\s?proof": "mega|reactor|giga|dissent|megawatt", "rocky\\s?mountain": "altitude|instinct|slayer|element|thunderbolt|maiden",
+  "marin": "rift\\s?zone|alpine\\s?trail|wolf\\s?ridge|mount\\s?vision|attack\\s?trail", "transition": "sentinel|patrol|scout|smuggler|spire|spur|relay|repeater",
+  "evil": "wreckoning|offering|following|insurgent|calling", "intense": "tracer|primer|carbine|recluse|m16|m29|sniper|tazer", "raaw": "madonna|jibb|yalla",
+  "haibike": "all\\s?mtn|full\\s?(?:seven|nine)|nduro", "merida": "e?-?one\\s?[.-]?\\s?(?:twenty|forty|sixty)", "cannondale": "moterra|jekyll|habit|trigger|scalpel", "giant": "reign|trance|stance|glory|anthem",
+  "scott": "gambler|strike", "lapierre": "spicy|zesty|froggy", "kona": "process|operator", "mondraker": "foxy|superfoxy|crafty|dune|summum|raze", "orbea": "rallon|occam|oiz|rise",
+  "ktm": "kapoho|lycan|prowler|scarp", "conway": "e?wme", "rose": "root\\s?miller|granite\\s?chief|soul\\s?fire|uncle\\s?jimbo|ground\\s?control|pikes\\s?peak", "vitus": "escarpe|sommet|mythique",
+  "polygon": "siskiu|xquarone|collosus", "yeti": "sb\\s?-?\\d+c?", "pivot": "firebird|switchblade|mach|shuttle|phoenix", "ibis": "ripmo|ripley|mojo",
+}).map(([brand, models]) => [new RegExp(`\\b${brand}(?![a-z])`, "i"), new RegExp(`\\b(?:${models})(?![a-z])`, "i")]);
+const FULL_TEXT_RE = /full[\s-]?suspension|vollgefedert|vollfederung|hinterbauf?eder|\bd[äa]mpfer(?!pumpe)/i;
+// samo „Fully” bywa o innym rowerze („Tausch gegen Fully”, „Umstieg auf ein Fully”) — liczy się tylko bez takich słów tuż przed nim
+const FULLY_OTHER_RE = /\b(?:kein\w*|gegen|tausch\w*|such\w*|umst(?:ei|ie)g\w*|wechs\w*|auf|neue\w*|neuanschaff\w*|jetzt)\b[^.!?\n]{0,25}$/i;
+const FULLY_OTHER_AFTER_RE = /^[^.!?\n]{0,20}\b(?:gekauft|geholt|zugelegt|bestellt|fahre|umgestiegen|gewechselt|gesucht)\b/i;
+const textSaysFull = (t) => FULL_TEXT_RE.test(t) || [...t.matchAll(/\bfully\b/gi)].some(m => !FULLY_OTHER_RE.test(t.slice(Math.max(0, m.index - 45), m.index)) && !FULLY_OTHER_AFTER_RE.test(t.slice(m.index + 5, m.index + 45)));
+const isFullOnlyModel = (title) => !EHT_TITLE_RE.test(withoutHtPedals(title)) && (HIDDEN_SHOCK_RE.test(title) || FULL_ONLY_MODELS.some(([brand, model]) => brand.test(title) && model.test(title)));
+const isSureFull = (title, desc = "") => isFullOnlyModel(title) || (!EHT_TITLE_RE.test(withoutHtPedals(title)) && textSaysFull(`${title}\n${desc}`));
+const normalizeShock = (v, { hidden = false, sureFull = false } = {}) => {
   if (!v || typeof v !== "object") return null; // pola nie ma w odpowiedzi — zostają dawne reguły
   const gdzie = typeof v.gdzie === "string" && !/^\s*(?:null|brak|-|nie wiem|nieznane)?\s*$/i.test(v.gdzie) ? v.gdzie.trim().slice(0, 120) : null;
   const raw = v.jest === true ? "tak" : v.jest === false ? "nie" : String(v.jest || "").trim().toLowerCase();
-  const jest = raw === "tak" && gdzie ? "tak" : raw === "nie" && !HIDDEN_SHOCK_RE.test(title) ? "nie" : "nie_widac";
-  return { jest, gdzie };
+  const nie = raw === "nie" && !hidden;
+  return { jest: raw === "tak" && gdzie ? "tak" : nie && !sureFull ? "nie" : "nie_widac", gdzie, ...(nie && sureFull ? { brak: true } : {}) };
 };
 // v6.54: e-MTB na najtańszym widelcu (Suntour XCR / XCM / XCT / XCE, RST) — bez „na granicy”
 const EMTB_CHEAP_FORK_RE = /\b(?:sr\s*)?suntour\s*(?:xc[rmte]|zeron)\b|\bxc[rmte]\s*3[02]\b|\brst\b/i;
@@ -3940,6 +3961,10 @@ WALUTY W NOTATKACH — BARDZO WAŻNE: ceny zakupu w Niemczech są w euro, ale ce
         : `Materiał ramy z tekstu: nie podano — ustal z napisów na ramie i zdjęć (zasady MATERIAŁ RAMY)`;
     // ── v6.58: pęknięta rama w tekście sprzedawcy (program, bez AI) — tylko podpowiedź ──
     const crackHint = road ? null : frameCrackInText(`${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`);
+    // v6.60: tylny amortyzator — Scott i Bold chowają go w ramie, a pewny full (model albo opis) nie może stać się hardtailem tylko przez zdjęcia
+    const shockHidden = !road && HIDDEN_SHOCK_RE.test(listing.title || "");
+    const fullOnly = !road && isFullOnlyModel(listing.title || "");
+    const sureFull = !road && isSureFull(listing.title || "", listing.fullDesc || listing.desc || "");
     const crackLine = crackHint ? `\nW tekście jest zapis o pękniętej ramie (wykrył program): „${crackHint}” — sprawdź, czy dotyczy ramy tego roweru, i wypełnij "pekniecie" (zasady PĘKNIĘTA RAMA)` : "";
     // ── v6.6: marka z wyższym minimalnym rocznikiem (Cube: 2020) ──
     // v6.55: limit 2020 dla Cube tylko bez silnika — przed analizą silnik z etapu 1 albo z tekstu ogłoszenia, po analizie z odpowiedzi AI
@@ -4332,7 +4357,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           // v6.60: tylny amortyzator z osobnego pola. „nie” w weryfikacji: full = hardtail bez silnika → odrzucony, e-MTB = e-hardtail (niżej).
           // „nie” w pierwszej analizie: tylko bez „na granicy” — rozstrzyga weryfikator, żeby pomyłka tańszego modelu nie zgubiła okazji.
-          const shock = !road && (typ === "full" || typ === "elektryk_gorski") ? normalizeShock(parsed.tylny_amortyzator, listing.title) : null;
+          const shock = !road && (typ === "full" || typ === "elektryk_gorski") ? normalizeShock(parsed.tylny_amortyzator, { hidden: shockHidden, sureFull }) : null;
           parsed.tylny_amortyzator = shock;
           const shockTxt = shock?.gdzie ? ` (${shock.gdzie})` : "", shockAi = aiName(data?._decisionModel || modelForCall || geminiModel); // model, który naprawdę odpowiedział
           const plainHardtail = typ === "full" && shock?.jest === "nie";
@@ -4341,8 +4366,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           parsed.typ_roweru = typ;
           const emtbNoShock = typ === "elektryk_gorski" && shock?.jest === "nie" && parsed.hardtail !== true; // pole „hardtail” mówi co innego
           if (emtbNoShock) addLog(`ℹ️ e-MTB: ${shockAi} nie widzi tylnego amortyzatora${shockTxt} — ${opts.verify ? "liczę jak e-hardtail" : "możliwy e-hardtail, rozstrzygnie weryfikacja"} — ${listing.title}`, "info");
-          parsed.hardtail = typ === "elektryk_gorski" && (parsed.hardtail === true || (emtbNoShock && !!opts.verify)); // v6.50: e-MTB bez tylnego amortyzatora
-          if (typ === "elektryk_gorski" && !parsed.hardtail) { // v6.54: model to napisał, ale nie zaznaczył pola
+          if (typ === "elektryk_gorski" && fullOnly && parsed.hardtail === true) addLog(`ℹ️ e-MTB: ${shockAi} zaznaczył hardtaila, ale ten model jest tylko fullem — pomijam — ${listing.title}`, "info");
+          parsed.hardtail = typ === "elektryk_gorski" && !fullOnly && (parsed.hardtail === true || (emtbNoShock && !!opts.verify)); // v6.50: e-MTB bez tylnego amortyzatora
+          if (typ === "elektryk_gorski" && !parsed.hardtail && !fullOnly) { // v6.54: model to napisał, ale nie zaznaczył pola
             const aiTxt = withoutHtPedals([parsed.zdjecia, parsed.ostrzezenia, parsed.powod_decyzji, parsed.bez_wartosci_powod].filter(Boolean).join(" · ")); // v6.55: bez pedałów HT
             const htTitle = withoutHtPedals(listing.title);
             // v6.60: gdy AI wskazała amortyzator na zdjęciu, luźna uwaga w tekście („możliwy hardtail”) już nie wystarcza; nazwa modelu i tytuł — tak
@@ -4721,10 +4747,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           const stickerWarn = typ !== "dirt" || parsed.odrzucenie ? null
             : oldFork.sticker ? "widelec to stary RockShox U-Turn, nie Pike DJ (naklejka myli) — wycena obniżona" : forkStickerWarn(parsed.widelec);
           if (stickerWarn) parsed.ostrzezenia = [stickerWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
-          // v6.60: e-MTB, w którym nie widać tylnego amortyzatora, a tekst nie mówi, że to full (Levo, Powerfly… bywają hardtailami) → do sprawdzenia
-          if (typ === "elektryk_gorski" && !parsed.hardtail && !parsed.odrzucenie && (shock?.jest === "nie_widac" || emtbNoShock) && !HIDDEN_SHOCK_RE.test(listing.title || "")
-            && !FULL_TEXT_RE.test(`${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`))
-            parsed.ostrzezenia = ["nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail", parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
+          // v6.60: e-MTB, w którym nie widać tylnego amortyzatora, a ani model, ani tekst nie mówi, że to full (Levo, Powerfly… bywają hardtailami) → do sprawdzenia;
+          // pewny full, a AI pisze, że amortyzatora nie ma → może brakować części
+          const shockWarn = parsed.hardtail || parsed.odrzucenie || typ === "inny" ? null : shock?.brak ? "na zdjęciach nie widać tylnego amortyzatora — sprawdź, czy jest w komplecie"
+            : typ === "elektryk_gorski" && (shock?.jest === "nie_widac" || emtbNoShock) && !sureFull ? "nie widać tylnego amortyzatora — sprawdź, czy to nie hardtail" : null;
+          if (shockWarn) parsed.ostrzezenia = [shockWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v6.16: w szosie / gravelu o cenie decyduje grupa osprzętu i hamulce — nierozpoznane albo tylko z wyglądu → do sprawdzenia
           const driveWarn = road && !parsed.odrzucenie && typ !== "inny" ? drivetrainNeedsCheck(parsed.naped) : null;
           if (driveWarn) parsed.ostrzezenia = [parsed.ostrzezenia, driveWarn].filter(Boolean).join("; ").slice(0, 240);
@@ -4939,7 +4966,8 @@ Wcześniejsza analiza uznała to ogłoszenie za OKAZJĘ: rocznik ${fk.rocznik ??
 Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — tylko część zysku. Twoim zadaniem jest SZUKAĆ POWODÓW, dla których to NIE jest okazja. Sprawdź po kolei:
 1. ROCZNIK — czy nazwa modelu, standard kół (26"/650B), napęd (przednia przerzutka / 3x / 2x = rower sprzed ${MIN_BIKE_YEAR}, wyjątki jak w KROKU 1), zawieszenie albo cytowany test wskazują na rower sprzed ${MIN_BIKE_YEAR}? (W dircie liczy się tylko rocznik PODANY w ogłoszeniu — oszacowany nie jest powodem do "nie".) Porównaj osprzęt z bike checkami modelu, datami podzespołów i znacznikami roweru sprzed 2017 z bazy. (Sam brak rocznika w ogłoszeniu to norma — NIE jest powodem do odrzucenia.)${brandMin ? ` Dla marki ${BRAND_NAMES[brandMin.brand] || brandMin.brand} minimalny rocznik to ${minYear}${brandMin.notEmtb ? " (bez silnika)" : ""} — starszy → "nie".` : ""}
 2. E-BIKE — czy rower ma silnik/akumulator (Wh, Fazua, Bosch, Shimano Steps/EP, Brose)?${["full", "elektryk_gorski"].includes(current.typ_roweru) ? `
-2a. TYLNY AMORTYZATOR — ${current.tylny_amortyzator?.jest === "nie" ? `wcześniejsza analiza go NIE widzi${current.tylny_amortyzator.gdzie ? ` (${current.tylny_amortyzator.gdzie})` : ""} — rozstrzygnij` : "wcześniejsza analiza mogła go założyć z nazwy modelu"}. Znajdź go na konkretnym zdjęciu i wpisz numer zdjęcia oraz miejsce w "tylny_amortyzator" (zasady TYLNY AMORTYZATOR). Nie ma go → to hardtail: ${current.typ_roweru === "full" ? "rower bez silnika odrzuć (\"typ_roweru\": \"inny\", decyzja \"nie\")" : "e-MTB wyceń z pasma e-hardtaili"}.` : ""}
+2a. TYLNY AMORTYZATOR — ${current.tylny_amortyzator?.jest === "nie" ? `wcześniejsza analiza go NIE widzi${current.tylny_amortyzator.gdzie ? ` (${current.tylny_amortyzator.gdzie})` : ""} — rozstrzygnij` : "wcześniejsza analiza mogła go założyć z nazwy modelu"}. Znajdź go na konkretnym zdjęciu i wpisz numer zdjęcia oraz miejsce w "tylny_amortyzator" (zasady TYLNY AMORTYZATOR). ${sureFull ? "Ten rower jest fullem (wynika to z modelu albo z opisu), więc gdy zdjęcie pokazuje puste miejsce po amortyzatorze, to brak części — uwzględnij go w wycenie, a typu nie zmieniaj"
+      : `Nie ma go → to hardtail: ${current.typ_roweru === "full" ? "rower bez silnika odrzuć (\"typ_roweru\": \"inny\", decyzja \"nie\")" : "e-MTB wyceń z pasma e-hardtaili"}`}.` : ""}
 3. SKLEP — czy to nowy rower ze sklepu w cenie detalicznej (Onlineshop, Lieferzeit, "Zustand: Neu")?
 4. CENA NOWEGO — czy szacunek nie jest zakotwiczony na "Neupreis"/"NP"/"UVP"?
 5. WALUTY — czy kwoty z bazy zapisane w złotówkach nie zostały potraktowane jak euro?
