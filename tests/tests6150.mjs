@@ -44,7 +44,8 @@ await test("Ten sam sprzedawca, cena i opis, poprawiona literówka w tytule (now
     await app.waitLog(/Duplikat ogłoszenia 200000615[12] \(ten sam sprzedawca, cena i opis, zmieniony tytuł\) — bez analizy AI/, 25000);
     await app.waitLog(/Cykl #2 zakończony/, 30000); await app.waitQueueEmpty();
     assert.equal(deals(app.st).length, 1, "jeden alert");
-    assert.equal(genReqs(app.st).filter(b => !isVer(b)).length, 1, "jedna pierwsza analiza");
+    // v6.60: „Bronsok” (literówka) to nieznany model, więc przed weryfikacją idzie jeszcze krótkie pytanie o tylny amortyzator — nie liczy się jako analiza
+    assert.equal(genReqs(app.st).filter(b => !isVer(b) && !promptOf(b).includes("czy ten rower ma TYLNY AMORTYZATOR (damper)?")).length, 1, "jedna pierwsza analiza");
     assert.equal(genReqs(app.st).filter(isVer).length, 1, "jedna weryfikacja");
   } finally { await close(app); }
 });

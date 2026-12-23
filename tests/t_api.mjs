@@ -240,4 +240,20 @@ for (const [extra, url, effort, max] of [[{}, "api.anthropic.com", "xhigh", 6400
   await handler({ method: "POST", body: { provider: "cheapdev-openai", model: "gpt-6.2-sol", apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }], generationConfig: { claudeEffort: "xhigh" } } }, res);
   assert.equal(JSON.parse(calls[0].opts.body).reasoning_effort, "high");
 }
+// v6.60: Qwen przez CheapDev — reasoning_effort, max_tokens, bez response_format; wklejone myślenie wycięte; inni pośrednicy bez Qwena
+{
+  calls.length = 0;
+  nextResp = okResp({ model: "qwen3.8-max", choices: [{ message: { content: "<think>raz\ndwa</think>\n{\"decyzja\":\"nie\"}" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } });
+  res = mkRes();
+  await handler({ method: "POST", body: { provider: "cheapdev-openai", model: "qwen3.8-max", apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }], generationConfig: { reasoningEffort: "high", maxOutputTokens: 32000, responseMimeType: "application/json" } } }, res);
+  assert.equal(res.code, 200); assert.equal(res.body.candidates[0].content.parts[0].text, "{\"decyzja\":\"nie\"}");
+  assert.ok(calls[0].url.startsWith("https://cheapdev.ru/"));
+  const x = JSON.parse(calls[0].opts.body);
+  assert.deepEqual([x.model, x.reasoning_effort, x.max_tokens, "max_completion_tokens" in x, "response_format" in x], ["qwen3.8-max", "high", 32000, false, false]);
+  for (const [provider, model] of [["apiduck-openai", "qwen3.8-max"], ["freemodel-gpt", "qwen3.8-max"], ["cheapdev-openai", "qwen"], ["cheapdev-openai", "qwen3.8-max/../x"], ["cheapdev-openai", "kimi-k3.1-pro"]]) {
+    calls.length = 0; res = mkRes();
+    await handler({ method: "POST", body: { provider, model, apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
+    assert.equal(res.code, 400, `${provider} ${model}`); assert.equal(calls.length, 0);
+  }
+}
 console.log("API TESTS OK");

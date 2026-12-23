@@ -68,6 +68,17 @@ assert.equal(r.status, 200); assert.deepEqual((await r.json()).entries, []);
 r = await fetch(`${BASE}/api/uwagi`, { method: "POST", body: JSON.stringify({ id: "brak" }) });
 assert.equal(r.status, 404);
 
+// v6.61: statusy okazji i przewoźnicy — tylko odczyt i tylko z tego komputera (miejscowości, telefony, ceny zakupu)
+r = await fetch(`${BASE}/api/okazje`);
+assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true, deals: [] });
+r = await fetch(`${BASE}/api/przewoznicy`);
+const drivers = await r.json(); assert.ok(drivers.carriers.length >= 9 && drivers.carriers.every(c => c.name && (c.phones.length || c.email))); assert.deepEqual(drivers.trips, []);
+for (const p of ["/api/okazje", "/api/przewoznicy"]) {
+  assert.equal((await fetch(BASE + p, { headers: { Origin: "https://evil.example" } })).status, 403, "obca strona: " + p);
+  assert.equal((await fetch(BASE + p, { method: "POST", body: "{}" })).status, 405, "tylko odczyt: " + p);
+  assert.equal(await new Promise((ok, no) => http.get({ host: "127.0.0.1", port: PORT, path: p, headers: { Host: "evil.example:8069" } }, (x) => { x.resume(); ok(x.statusCode); }).on("error", no)), 403, "podstawiona domena: " + p);
+}
+
 // v6.55: codzienna kopia pamięci skanera — tylko z tego komputera, bez kluczy, webhooków i tokenu bota, 7 ostatnich dni
 r = await fetch(`${BASE}/api/backup`);
 assert.deepEqual(await r.json(), { ok: true, files: [] });
