@@ -161,11 +161,11 @@ await test("Polecenia: zasada w analizie, pole w odpowiedzi, uszkodzony rower to
   assert.match(road, /uszkodzenia karbonu \(pęknięcie, odprysk do włókien, naprawa ramy lub widelca\) → odrzuć albo „niepewne”/);
 });
 
-await test("Baza cen: pęknięta rama = połowa, naprawiona i niesprawny silnik dalej „niepewne / odrzuć”, w e-MTB to samo", () => {
+await test("Baza cen: pęknięta rama = połowa, naprawiona dalej „niepewne / odrzuć”, w e-MTB to samo; niesprawny silnik od v6.65 to usterka z listy", () => {
   assert.match(KB.core, /- PĘKNIĘTA RAMA albo wahacz \(decyzja właściciela 22\.12\.2026\) → rower wart POŁOWĘ ceny takiego samego z całą ramą/);
-  assert.match(KB.core, /- rama po naprawie \(spawana, klejona, laminowana\), niesprawny silnik → niepewne albo odrzuć/);
+  assert.match(KB.core, /- rama po naprawie \(spawana, klejona, laminowana\) → niepewne albo odrzuć; niesprawny silnik → usterka z listy NAPRAWY/);
   assert.ok(!/pęknięcia i spawy ramy/.test(KB.core));
-  assert.match(KB.chunks.emtb_core.text, /Wady istotne \(błędy napędu, zalany albo niesprawny silnik.*→ niepewne \/ odrzuć\. Brak baterii albo martwa bateria przy Boschu .* to usterki z listy NAPRAWY/); // v6.63
+  assert.match(KB.chunks.emtb_core.text, /Wady istotne \(bateria innej firmy niż Bosch uszkodzona.*→ niepewne \/ odrzuć\. Usterki z listy NAPRAWY.*niesprawny albo zalany silnik i błędy napędu, brak baterii albo martwa bateria przy Boschu/); // v6.65
   assert.match(KB.chunks.emtb_core.text, /Pęknięta rama: połowa ceny takiego samego roweru z całą ramą/);
   assert.match(KB.core, /e-HARDTAIL .*2020\+: 3000–4500 zł/); // decyzja 22.12.2026: nie podnosić
 });
