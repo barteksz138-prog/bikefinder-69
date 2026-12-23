@@ -1183,6 +1183,27 @@ const OUTBOX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // (AI i baza cen liczą dalej po EUR_PLN_RATE 4,35), suwak w Ustawieniach → Zysk i budżet (ddf_cfg.plnRate).
 const PLN_DISPLAY_RATE_DEFAULT = 4.30, PLN_DISPLAY_RATE_MIN = 4.0, PLN_DISPLAY_RATE_MAX = 4.6;
 const plnTxt = (eur, rate) => { const n = Number(eur); return Number.isFinite(n) && Number(rate) > 0 ? ` (≈ ${Math.round(n * rate).toLocaleString("pl-PL").replace(/\u00a0/g, " ")} zł)` : ""; };
+// v6.61 (plan rozbudowy, etap 1): gotowa wiadomość do sprzedawcy przy KAŻDEJ okazji. Kupujący z zagranicy, który bierze za pełną cenę i przysyła
+// przewoźnika, to w Niemczech znany schemat oszustwa (ostrzegają przed nim centra konsumenckie), więc tekst od razu mówi, kiedy i jak sprzedawca
+// dostanie pieniądze. Przewoźnicy rzadko chcą płacić za kupującego, dlatego domyślnie: przelew natychmiastowy, gdy kierowca jest na miejscu.
+// Imienia i miejscowości NIE ma w kodzie (repo publiczne) — tylko w ustawieniach (ddf_cfg.buyer).
+const SELLER_PAY = {
+  instant: { label: "przelew natychmiastowy, gdy kierowca jest u sprzedawcy",
+    deal: "Ich wohne in Polen, deshalb holt es ein Fahrer in meinem Auftrag ab. Sobald er bei Ihnen ist, überweise ich den Betrag per Echtzeitüberweisung. Das Geld ist nach wenigen Sekunden auf Ihrem Konto, und erst dann geben Sie das Rad heraus.",
+    near: "Ich wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen. Sobald er bei Ihnen ist, überweise ich den Betrag per Echtzeitüberweisung, und erst dann geben Sie das Rad heraus." },
+  prepay: { label: "zwykły przelew przed odbiorem",
+    deal: "Ich wohne in Polen. Den Betrag überweise ich vorab, und ein Fahrer holt das Rad erst ab, wenn das Geld auf Ihrem Konto ist. Für Sie entstehen keine Kosten.",
+    near: "Ich wohne in Polen. Den Betrag würde ich vorab überweisen, und ein Fahrer holt das Rad erst ab, wenn das Geld auf Ihrem Konto ist. Für Sie entstehen keine Kosten." },
+  cash: { label: "gotówka od kierowcy",
+    deal: "Ich wohne in Polen, deshalb holt es ein Fahrer in meinem Auftrag ab. Er bezahlt bar bei der Übergabe. Sie müssen nichts verpacken und nichts vorstrecken.",
+    near: "Ich wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen und bar bezahlen. Sie müssen nichts verpacken und nichts vorstrecken." },
+  self: { label: "odbieram sam i płacę gotówką", deal: "Ich hole es selbst ab und bezahle bar.", near: "Ich könnte es selbst abholen und bar bezahlen." },
+};
+const BUYER_DEFAULT = { pay: "instant", town: "", name: "" };
+const cleanBuyer = (b) => ({ pay: SELLER_PAY[b?.pay] ? b.pay : BUYER_DEFAULT.pay, town: String(b?.town || "").slice(0, 60), name: String(b?.name || "").slice(0, 40) });
+const sellerSign = (buyer) => ["Viele Grüße", ...(buyer.name.trim() ? [buyer.name.trim()] : [])];
+const dealMessage = (buyer) => ["Hallo,", "ist das Fahrrad noch zu haben? Ich nehme es gern zum angegebenen Preis.", SELLER_PAY[buyer.pay].deal, "Welcher Tag würde Ihnen passen?", ...sellerSign(buyer)].join("\n");
+const SELLER_MESSAGE_FIELD = "✉️ Wiadomość do sprzedawcy (skopiuj)"; // ta sama nazwa w lib/deals.mjs (tego pola bot nie skraca)
 const TRANSPORT_DEFAULT_EUR = 70;                 // koszt sprowadzenia roweru do PL — odejmowany od zysku
 const AI_FETCH_TIMEOUT_MS = 180000;               // limit czasu jednego zapytania AI (myślenie modeli Pro bywa długie)
 // v6.25: DeepSeek przez ApiDuck długo „myśli” (27.11.2026: udane odpowiedzi 118 s i 159 s, jedna przerwana po 180 s,
@@ -2027,7 +2048,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.60 (2026-12-23)";
+const APP_VERSION = "v6.61 (2026-12-23)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2248,6 +2269,8 @@ function App() {
   // v6.41: bot Discord (PR #48, przerobiony na laptopa) — token, serwer i kanały; serwer na laptopie łączy się z Discordem sam
   const [discordBot, setDiscordBot] = useState(() => ({ on: false, token: "", guild: "", deal: "", road: "", near: "", uncertain: "", status: "", feedback: "", ...(cfg.discordBot && typeof cfg.discordBot === "object" ? cfg.discordBot : {}) }));
   const botMode = discordBot.on === true;
+  const [buyer, setBuyer] = useState(() => cleanBuyer(cfg.buyer)); // v6.61: jak płacę, dokąd przywożą rower, podpis
+  const setBuyerField = (k, v) => setBuyer(prev => cleanBuyer({ ...prev, [k]: v }));
   const setBotField = (k, v) => setDiscordBot(prev => ({ ...prev, [k]: v }));
   const [botStatus, setBotStatus] = useState(null);
   const bridgeChannelsRef = useRef({ near: false, uncertain: false });
@@ -2655,7 +2678,7 @@ function App() {
     saveSettings(true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const saveSettings = (silent = false) => {
-    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, verV657: true, verV660: true, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
+    const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, verV657: true, verV660: true, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch {}
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
   };
@@ -2665,7 +2688,7 @@ function App() {
     if (!settingsReadyRef.current) { settingsReadyRef.current = true; return; }
     const t = setTimeout(() => saveSettings(true), 600);
     return () => clearTimeout(t);
-  }, [fastLane, unknownNet, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
+  }, [fastLane, unknownNet, claudeKey, freemodelKey, apiduckKey, cheapdevKey, relayModels, relayOrder, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad]);
 
   // ── Licznik wydatków na Gemini (z danych zużycia zwracanych przez Google) ─────────────
   // Liczony w tej przeglądarce, osobno dla każdego miesiąca kalendarzowego.
@@ -3172,9 +3195,11 @@ function App() {
   });
   const botNoticeId = (category, listing, analysis) => category + "-" + hashStr(
     [listing.listingId, listing.price, analysis?.krotki_opis].join("|"));
-  const sendBotListing = (category, listing, analysis, payload, verdict, reason) => callDiscordBridge("publish", {
+  const sendBotListing = (category, listing, analysis, payload, verdict, reason, near) => callDiscordBridge("publish", {
     category, payload, evaluation: botEvaluation(listing, analysis, verdict, reason),
     noticeId: botNoticeId(category, listing, analysis),
+    // v6.61: do przycisku „Transport”; przy „na granicy” także kwoty, żeby bot mógł wrócić do oferty po kilku dniach
+    deal: { location: listing.location || "", ebike: analysis?.typ_roweru === "elektryk_gorski", ...(near ? { offer: near.offer, maxPrice: near.maxPrice, profit: near.profitAtOffer } : {}) },
   });
   const hasNearDiscord = () => botMode ? bridgeChannelsRef.current.near : Boolean(nearWebhook);
   // v6.46 (prośba z Discorda): szosy i gravele — „na granicy” i niepewne tylko na kanał szos (bot: kanał szos; webhook: szos albo okazji)
@@ -3754,6 +3779,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       // v6.1: tytuł ze strony (porównanie zaległych okazji) i numer sprzedawcy (wykrywanie duplikatów)
       title: (doc.querySelector("#viewad-title")?.textContent || "").replace(/\s+/g, " ").trim(),
       sellerId: sellerIdFromDoc(doc),
+      location: (doc.querySelector("#viewad-locality")?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 100), // v6.61: „74906 Baden-Württemberg - Bad Rappenau”
     };
   };
   // v6.1: numer sprzedawcy z bloku kontaktu — link „wszystkie ogłoszenia” /s-bestandsliste.html?userId=NNN
@@ -5077,6 +5103,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           ? [{ name: "📉 Obniżka", value: `${listing.prevPrice}€ → **${listing.price}€** (−${Math.round((1 - listing.price / listing.prevPrice) * 100)}%)`, inline: true }] : []),
         ...(fmtAgo(listing.postedAt) ? [{ name: "🕒 Dodano", value: fmtAgo(listing.postedAt), inline: true }] : []),
         ...(listing.location ? [{ name: "📍 Lokalizacja", value: listing.location, inline: true }] : []),
+        { name: SELLER_MESSAGE_FIELD,   value: ("```\n" + dealMessage(buyer) + "\n```").slice(0, 1024) }, // v6.61
         { name: "🔎 Wyszukiwanie",      value: listing.bike, inline: true },
         { name: "🔗 Link do ogłoszenia",value: listing.href },
         { name: "📝 Krótki opis",       value: String(analysis._summary || analysis.krotki_opis || "–").slice(0, 1024) },
@@ -5093,11 +5120,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       `🚲 **OKAZJA:** ${listing.title} — ${listing.price ?? "?"}€${zl(listing.price)} → zysk ~${analysis.przewidywany_zysk}€${zl(analysis.przewidywany_zysk)}${analysis.transport_eur ? ` (po transporcie ${analysis.transport_eur}€)` : ""} · rocznik ${fmtYear(analysis.fakty)}`,
       listing.href,
       analysis._verifyMode ? `🕵️ Weryfikacja: ${analysis._verifyMode}` : null,
+      "✉️ Wiadomość do sprzedawcy:\n```\n" + dealMessage(buyer) + "\n```", // v6.61: przed szczegółami, żeby ucięcie do 1900 znaków nie otworzyło bloku do skopiowania
       fork ? `🔧 Widelec: ${fork.value}` : null,
       drivetrainField(analysis)[0] ? `⚙️ Napęd i hamulce: ${drivetrainField(analysis)[0].value}` : null,
       frameField(analysis)[0] ? `🧱 Rama: ${frameField(analysis)[0].value}` : null,
       crackField(analysis)[0] ? `💥 Pęknięta rama: ${crackField(analysis)[0].value}` : null,
-      analysis.ostrzezenia ? `⚠️ Do sprawdzenia: ${analysis.ostrzezenia}` : null,
+      analysis.ostrzezenia ? `⚠️ Do sprawdzenia: ${String(analysis.ostrzezenia).slice(0, 500)}` : null,
       analysis._summary ? `📝 ${analysis._summary}` : null,
     ].filter(Boolean).join("\n");
     const send = botMode
@@ -5170,6 +5198,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     .map(x => x.trim().replace(/^[-•*–\s]+/, "").replace(/[.,!\s]+$/, ""))
     .filter(x => x.length >= 4 && x.length <= 60 && !NEGOTIATION_BAD.test(x))
     .slice(0, 2);
+  // v6.61: zamiast „kurzfristig abholen und bar bezahlen” — prawdziwy sposób odbioru i płatności z ustawień
   const sellerMessage = (near, args) => {
     const reasons = negotiationReasons(args);
     return [
@@ -5178,8 +5207,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       reasons.length
         ? `Es ist allerdings noch etwas zu machen (${reasons.join(", ")}), daher würde ich Ihnen ${near.offer} € anbieten.`
         : `Wären ${near.offer} € für Sie in Ordnung?`,
-      "Ich könnte es kurzfristig abholen und bar bezahlen.",
-      "Viele Grüße",
+      SELLER_PAY[buyer.pay].near,
+      ...sellerSign(buyer),
     ].join("\n");
   };
   const sendNearToDiscord = async (item) => {
@@ -5202,7 +5231,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         ...crackField(a),
         ...(fmtAgo(listing.postedAt) ? [{ name: "🕒 Dodano", value: fmtAgo(listing.postedAt), inline: true }] : []),
         ...(listing.location ? [{ name: "📍 Lokalizacja", value: listing.location, inline: true }] : []),
-        { name: "✉️ Wiadomość do sprzedawcy (skopiuj)", value: ("```\n" + msg + "\n```").slice(0, 1024) },
+        { name: SELLER_MESSAGE_FIELD, value: ("```\n" + msg + "\n```").slice(0, 1024) },
         { name: "📝 Ocena AI", value: String(a._summary || a.krotki_opis || "–").slice(0, 1024) },
         ...(a.zdjecia ? [{ name: `📷 Zdjęcia (AI, ${a._photos || "?"} szt.)`, value: String(a.zdjecia).slice(0, 1024) }] : []),
         ...(a.ostrzezenia ? [{ name: "⚠️ Do sprawdzenia", value: String(a.ostrzezenia).slice(0, 1024) }] : []),
@@ -5211,7 +5240,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       footer: { text: `DirtDealFinder • ${new Date().toLocaleString("pl-PL")}` },
     };
     const fallback = `🤏 **NA GRANICY:** ${listing.title} — ${listing.price}€${zl(listing.price)}, opłaca się do ${near.maxPrice}€${zl(near.maxPrice)}, proponuj ${near.offer}€${zl(near.offer)}\n${listing.href}\n${msg}`;
-    const send = botMode ? (payload) => sendBotListing(isRoad(listing) ? "road" : "near", listing, a, payload, "near")
+    const send = botMode ? (payload) => sendBotListing(isRoad(listing) ? "road" : "near", listing, a, payload, "near", undefined, near)
       : isRoad(listing) ? callRoadOrDeal : callNearDiscord; // v6.46: szosy na kanał szos
     return postWithRetry(send, { embeds: [embed] }, fallback);
   };
@@ -5909,6 +5938,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             listing.images = det.images || [];
             listing.detailsFetchedAt = Date.now();
             if (det.sellerId) listing.sellerId = det.sellerId; // v6.1: do wykrywania duplikatów
+            if (!listing.location && det.location) listing.location = det.location; // v6.61: bez miejsca nie da się dobrać przewoźnika
             delete job.detailsMissingSince;
             // v6.2 (B4): strona ogłoszenia ma inny tytuł niż karta (zmiana po pobraniu listy albo nieaktualna karta) —
             // liczy się tytuł ze strony: filtry, etap 1 i analiza od początku (świeży opis i zdjęcia zostają)
@@ -7023,11 +7053,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => {
     if (!botMode && !cfg.discordBot?.on) return;
     let alive = true;
-    const push = async () => { const r = await callDiscordBridge("config", { setup: discordBot }); if (alive) setBotStatus(r); };
+    const push = async () => { const r = await callDiscordBridge("config", { setup: discordBot, buyer }); if (alive) setBotStatus(r); };
     const t1 = setTimeout(push, 700);
     const t2 = botMode ? setInterval(push, 30000) : null;
     return () => { alive = false; clearTimeout(t1); if (t2) clearInterval(t2); };
-  }, [discordBot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [discordBot, buyer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v6.46: statystyki dnia do bota (embed dnia + liczniki w nazwach kanałów) — co minutę, gdy się zmieniły; dziś i wczoraj
   useEffect(() => {
@@ -7064,7 +7094,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
     if (!hasAiRoute(strongModel, "ver")) { addLog(`❌ ${noAiRouteMsg(strongModel, "ver")}`, "error"); setTab("settings"); return; }
     if (botMode) {
-      const bridge = await callDiscordBridge("config", { setup: discordBot });
+      const bridge = await callDiscordBridge("config", { setup: discordBot, buyer });
       setBotStatus(bridge);
       if (!bridge.ok) { addLog("❌ Bot Discord: " + describeDiscordError(bridge), "error"); setTab("settings"); return; }
       bridgeChannelsRef.current = bridge.channels;
@@ -7941,7 +7971,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               <div className="fld" data-testid="discord-bot">
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
                   <input type="checkbox" checked={botMode} onChange={e => setBotField("on", e.target.checked)} aria-label="Bot Discord: włącz" />
-                  🤖 Bot Discord (przyciski „Popraw ocenę”, /panel, „Sprawdź rower”)
+                  🤖 Bot Discord (przyciski „Biorę”, „🚚 Transport”, „Popraw ocenę”, /panel, „Sprawdź rower”)
                 </label>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
                   Bot zastępuje webhooki: wiadomości wysyła serwer na tym laptopie, kliknięcia odbiera przez stałe połączenie z Discordem (nie trzeba publicznego adresu). Instrukcja: docs/DISCORD-BOT.md. ID kanału: Discord → Ustawienia → Zaawansowane → Tryb dewelopera, potem prawy klik na kanale → „Kopiuj ID kanału”.
@@ -7961,6 +7991,30 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     {botStatus.ok ? (botStatus.connected ? `✅ Bot połączony${botStatus.user ? ` jako ${botStatus.user}` : ""}` : `⏳ Łączę z Discordem…${botStatus.error ? ` (${botStatus.error})` : ""}`) : `⚠️ ${botStatus.error || "bot niegotowy"}`}
                   </div>
                 )}
+              </div>
+              <div className="fld" data-testid="buyer">
+                <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
+                  ✉️ Wiadomości do sprzedawcy i transport
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <div style={{ gridColumn: "1 / -1" }}>
+                    <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 4 }}>Jak płacisz sprzedawcy</label>
+                    <select aria-label="Jak płacisz sprzedawcy" value={buyer.pay} onChange={e => setBuyerField("pay", e.target.value)}>
+                      {Object.entries(SELLER_PAY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 4 }}>Dokąd przywożą rower (miejscowość)</label>
+                    <input type="text" aria-label="Dokąd przywożą rower" value={buyer.town} onChange={e => setBuyerField("town", e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 4 }}>Podpis pod wiadomością (imię)</label>
+                    <input type="text" aria-label="Podpis pod wiadomością" value={buyer.name} onChange={e => setBuyerField("name", e.target.value)} />
+                  </div>
+                </div>
+                <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                  Każda okazja i oferta „na granicy” ma gotową wiadomość po niemiecku, która od razu mówi, kiedy sprzedawca dostanie pieniądze. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro, np. Revolut. Miejscowość trafia do zapytania o transport (przycisk „🚚 Transport” na Discordzie). Te dane zostają na tym komputerze i na Twoim Discordzie.
+                </div>
               </div>
               <div className="fld">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>

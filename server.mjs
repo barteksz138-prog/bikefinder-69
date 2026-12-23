@@ -61,6 +61,17 @@ const loadHandler = async (name) => {
 };
 const API = { "/api/scrape": "scrape", "/api/gemini": "gemini", "/api/discord": "discord" };
 
+// v6.61: strona ogłoszenia dla bota tym samym handlerem co dla karty skanera — kontrola domeny, limit czasu i wspólna przerwa po HTTP 402
+const scrapePage = async (url) => {
+  const handler = await loadHandler("scrape");
+  return new Promise((resolve) => {
+    let code = 200;
+    const done = (text) => { resolve({ status: code, text: String(text ?? "") }); return res; };
+    const res = { setHeader() {}, status(c) { code = c; return res; }, json: (o) => done(JSON.stringify(o)), send: done, end: done };
+    Promise.resolve(handler({ method: "GET", query: { url }, headers: {} }, res)).catch((e) => { code = 500; done(e?.message); });
+  });
+};
+
 // ── v6.41: bot Discord (lib/discord-service.mjs) — ładowany dynamicznie: brak pliku (np. pierwsza aktualizacja
 // starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
 const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
@@ -70,7 +81,7 @@ const loadBot = () => {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
       const m = await import(pathToFileURL(BOT_FILE).href);
-      return m.createDiscordService({ dataDir: DATA_DIR, log });
+      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage });
     })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
   }
   return botPromise;
@@ -156,6 +167,16 @@ async function handleNotes(req, res, url) {
   const entries = all.filter(e => !type || (type === "prompt" ? e.type === "prompt" : e.type !== "prompt"))
     .filter(e => url.searchParams.get("open") !== "1" || !e.done);
   return res.status(200).json({ ok: true, count: entries.length, entries });
+}
+// v6.61: statusy okazji i przewoźnicy — tylko odczyt, tylko z tego komputera (dane prywatne: miejscowości, telefony, ceny zakupu)
+async function handleDeals(req, res, what) {
+  if (!localOnly(req, res)) return;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  if (req.method !== "GET") return res.status(405).json({ ok: false });
+  const bot = await loadBot();
+  if (!bot?.deals) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).json(what === "deals" ? { ok: true, deals: bot.deals.list() } : { ok: true, carriers: bot.carriers.list(), trips: bot.carriers.trips() });
 }
 async function handleBridge(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, status: 405, error: "Dozwolony tylko POST." });
@@ -262,6 +283,8 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/heartbeat") return await handleHeartbeat(req, res);
     if (url.pathname === "/api/uwagi") return await handleNotes(req, res, url);
     if (url.pathname === "/api/backup") return await handleBackup(req, res, url);
+    if (url.pathname === "/api/okazje") return await handleDeals(req, res, "deals");
+    if (url.pathname === "/api/przewoznicy") return await handleDeals(req, res, "carriers");
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {

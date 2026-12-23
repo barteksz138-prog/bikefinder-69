@@ -8,13 +8,26 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const blk = src.match(/  const NEGOTIATION_BAD = [\s\S]*?\n  const sendNearToDiscord/);
 assert.ok(blk, "blok wiadomości do sprzedawcy w index.html");
-const M = new Function(`${blk[0].replace(/\n  const sendNearToDiscord$/, "")}\nreturn { negotiationReasons, sellerMessage };`)();
+// v6.61: zdanie o odbiorze i płatności oraz podpis biorą się z ustawień (ddf_cfg.buyer)
+const pay = src.match(/const SELLER_PAY = [\s\S]*?\n(?=const SELLER_MESSAGE_FIELD)/);
+assert.ok(pay, "blok sposobów płatności w index.html");
+const make = (b) => new Function("b", `${pay[0]}\nconst buyer = cleanBuyer(b);\n${blk[0].replace(/\n  const sendNearToDiscord$/, "")}\nreturn { negotiationReasons, sellerMessage, deal: dealMessage(buyer), kinds: Object.keys(SELLER_PAY) };`)(b);
+const M = make({});
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 400)}`); } }
 
-await test("bez powodów → krótkie pytanie o cenę, odbiór i gotówka", async () => {
+await test("bez powodów → krótkie pytanie o cenę; odbiór i płatność z ustawień (domyślnie przelew, gdy kierowca jest u sprzedawcy)", async () => {
   const msg = M.sellerMessage({ offer: 1070 }, null);
-  assert.equal(msg, "Hallo,\nist das Fahrrad noch zu haben? Ich hätte Interesse.\nWären 1070 € für Sie in Ordnung?\nIch könnte es kurzfristig abholen und bar bezahlen.\nViele Grüße");
+  assert.equal(msg, "Hallo,\nist das Fahrrad noch zu haben? Ich hätte Interesse.\nWären 1070 € für Sie in Ordnung?\nIch wohne in Polen, deshalb würde es ein Fahrer in meinem Auftrag abholen. Sobald er bei Ihnen ist, überweise ich den Betrag per Echtzeitüberweisung, und erst dann geben Sie das Rad heraus.\nViele Grüße");
+  assert.ok(make({ pay: "self", name: " Jan " }).sellerMessage({ offer: 1070 }, null).endsWith("Ich könnte es selbst abholen und bar bezahlen.\nViele Grüße\nJan"));
+});
+
+await test("v6.61: każdy sposób płatności mówi sprzedawcy, kiedy dostanie pieniądze — w okazji i „na granicy”; mieści się w polu Discorda", async () => {
+  assert.deepEqual(M.kinds, ["instant", "prepay", "cash", "self"]);
+  for (const k of M.kinds) {
+    const m = make({ pay: k, name: "x".repeat(200) }), near = m.sellerMessage({ offer: 1390 }, "Absenkbare Sattelstütze ist leider komplett defekt, geht nicht; Hintere Bremsscheibe und Bremsbeläge müssen bald neu");
+    for (const t of [m.deal, near]) { assert.ok(/überweis|bar/.test(t), `${k}: ${t}`); assert.ok(t.length < 1000, `${k}: ${t.length} znaków`); if (k !== "self") assert.ok(/Ich wohne in Polen/.test(t) && /Fahrer/.test(t), k); }
+  }
 });
 
 await test("powody → jedno naturalne zdanie, najwyżej 2 rzeczy", async () => {
