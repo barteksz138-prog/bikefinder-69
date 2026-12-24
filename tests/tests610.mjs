@@ -17,10 +17,11 @@ const ai = (o = {}) => (b) => b.action ? {} : geminiResp(analysisJson(o), { imag
 // phases: tablica funkcji (k) => karty dla fazy 2, 3, …; faza 1 = sama oferta A (zapamiętanie)
 async function run(opts, after) {
   let phase = 1;
-  const pick = (k) => phase === 1 ? (k === "torque" ? [A] : []) : (opts.phases[Math.min(phase - 2, opts.phases.length - 1)](k) || []);
-  const app = await openApp({ cfg: opts.cfg, ls: opts.ls, world: { detail: () => ({ desc: GOOD, images: 4 }), ...opts.world, search: (k) => pick(k) } });
+  // v6.71: drugi przegląd zawsze widzi już fazę 2 — test zmieniał ją po odczytaniu logu i czasem nie zdążył
+  const pick = (k, n) => (n >= 2 && (phase = Math.max(phase, 2)), phase === 1) ? (k === "torque" ? [A] : []) : (opts.phases[Math.min(phase - 2, opts.phases.length - 1)](k) || []);
+  const app = await openApp({ cfg: opts.cfg, ls: opts.ls, world: { detail: () => ({ desc: GOOD, images: 4 }), ...opts.world, search: (k, n) => pick(k, n) } });
   const next = () => { phase++; };
-  await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
+  await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = Math.max(phase, 2);
   try { await after(app, next); } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 }
 

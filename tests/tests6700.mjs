@@ -6,7 +6,7 @@ import { openApp, closeBrowser, analysisJson, geminiResp, groqResp } from "./har
 
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 700)}`); } }
-const NEW = "v9.99 (test)", QUICK = { updateQuietMs: 1, updateEveryMs: 300 };
+const NEW = "v9.99 (test)", QUICK = { updateQuietMs: 1, updateEveryMs: 300, autostartRetryMs: 700 };
 const asNew = (html) => html.replace(/const APP_VERSION = "[^"]+"/, `const APP_VERSION = "${NEW}"`);
 const ls = (app, k) => app.page.evaluate((x) => localStorage.getItem(x), k).catch(() => null); // w chwili odświeżenia strona nie odpowiada
 const events = async (app) => { try { return JSON.parse((await ls(app, "ddf_events")) || "[]").map((e) => e.msg || e.text || JSON.stringify(e)); } catch { return []; } };

@@ -312,6 +312,9 @@ async function handleMigrate(req, res, url) {
 // ── Serwer ──
 let inFlight = 0;
 let restartWanted = false;
+const RELOAD_HOLD_MS = 15000; // v6.71: karta właśnie się odświeża — restart w tej chwili zostawiłby w niej stronę błędu zamiast skanera
+let holdRestartUntil = 0;
+export const restartWait = () => Math.max(0, holdRestartUntil - Date.now());
 export const server = http.createServer(async (req, res) => {
   vercelRes(res);
   const started = Date.now();
@@ -345,6 +348,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/magazyn") return await handleStock(req, res); // v6.67
     if (url.pathname === "/api/proba") return await handleTry(req, res); // v6.69
     if (url.pathname === "/api/wzorce") return await handleDeals(req, res, "patterns"); // v6.67
+    if (url.pathname === "/api/version" && url.searchParams.get("odswiezam") === "1" && !restartWanted) holdRestartUntil = Date.now() + RELOAD_HOLD_MS; // v6.71
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), app: pageVersion(), restarting: restartWanted, port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {
@@ -411,7 +415,11 @@ export function applyFiles(files, root = ROOT) {
   }
   return changed;
 }
+let restarting = false;
 function restartNow() {
+  if (restarting) return;
+  if (restartWait() > 0) { setTimeout(restartNow, restartWait()); return; }
+  restarting = true;
   log("aktualizacja: restart serwera (start.bat uruchomi go ponownie)");
   server.close(); setTimeout(() => process.exit(0), 500);
 }
