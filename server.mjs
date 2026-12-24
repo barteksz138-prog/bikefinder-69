@@ -86,16 +86,12 @@ export const scrapePage = async (url) => {
 // starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
 const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
 let botPromise = null;
-// v6.72: modele z listy wyszukiwań skanera (BIKE_MODELS w stronie) — do zestawienia rynku OLX, żeby nie prowadzić drugiej listy
-export const searchModels = () => {
-  try { const s = fs.readFileSync(PAGE_FILE, "utf8"), i = s.indexOf("const BIKE_MODELS = ["); return i < 0 ? [] : [...s.slice(i, s.indexOf("\n];", i)).matchAll(/\blabel:\s*"([^"]{3,60})"/g)].map((m) => m[1]); } catch { return []; }
-};
 export const loadBot = () => {
   if (!botPromise) {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
       const m = await import(pathToFileURL(BOT_FILE).href);
-      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, models: searchModels });
+      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage });
     })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
   }
   return botPromise;
@@ -220,7 +216,7 @@ async function handleMarket(req, res, url) {
   res.setHeader("Cache-Control", "no-store");
   if (bot.market.error()) return res.status(503).json({ ok: false, error: bot.market.error() });
   if (url.searchParams.get("proba") === "1") return res.status(200).json(await bot.market.probe()); // jedna strona, bez zapisu
-  const clean = (r) => ({ ...r, _n: undefined, q: undefined });
+  const clean = (r) => ({ ...r, _n: undefined, _g: undefined, q: undefined });
   if (title) { const hit = bot.market.find(title); return res.status(200).json({ ok: true, level: hit.level, ads: hit.ads.map(clean), gone: hit.gone.map(clean) }); }
   return res.status(200).json({ ok: true, status: bot.market.status(), ...(url.searchParams.get("pelne") === "1" ? bot.market.dump() : { models: bot.market.models() }) });
 }

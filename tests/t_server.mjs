@@ -14,7 +14,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-srv-"));
 process.env.DDF_DATA_DIR = path.join(TMP, "data");
 process.env.DDF_LOG_DIR = path.join(TMP, "logs");
 process.env.DDF_QUIET = "1";
-const { server, untar, applyFiles, scrapePage, loadBot, restartWait, searchModels } = await import(path.join(ROOT, "server.mjs"));
+const { server, untar, applyFiles, scrapePage, loadBot, restartWait } = await import(path.join(ROOT, "server.mjs"));
 await new Promise(r => server.listen(0, "127.0.0.1", r));
 const PORT = server.address().port;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -74,10 +74,10 @@ r = await fetch(`${BASE}/api/reply-wait`, { method: "POST", headers: { Origin: "
   const asked2 = replies.ask({ text: "Moin" }, "b"), next = await wait(); assert.equal(next.job.text, "Moin", "zlecenie czeka na następną kartę"); replies.done(next.job.id, next.job.lease, { reply: 2 }); assert.deepEqual(await asked2, { reply: 2 });
   r = await fetch(`${BASE}/api/log?lines=100`); assert.ok(!/reply-wait/.test(await r.text()), "czekanie nie trafia do logu");
 }
-// v6.72: rynek OLX — domyślnie wyłączony, odczyt tylko z tego komputera, lista modeli prosto ze strony skanera
+// v6.72: rynek OLX — domyślnie wyłączony, odczyt tylko z tego komputera
 {
   const v = await (await fetch(`${BASE}/api/rynek`)).json(); assert.equal(v.ok, true); assert.equal(v.status.on, false); assert.deepEqual(v.models, []); assert.equal((await fetch(`${BASE}/api/rynek`, { headers: { Origin: "https://evil.example" } })).status, 403); assert.equal((await fetch(`${BASE}/api/rynek`, { method: "POST", body: "{}" })).status, 405);
-  assert.equal((await (await fetch(`${BASE}/api/rynek?rower=${encodeURIComponent("Canyon Spectral")}`)).json()).level, null); const m = searchModels(); assert.ok(m.length > 50 && m.includes("Canyon Torque") && m.includes("Trek Slash"), String(m.length));
+  assert.equal((await (await fetch(`${BASE}/api/rynek?rower=${encodeURIComponent("Canyon Spectral")}`)).json()).level, null);
 }
 // v6.44: znak życia karty i odczyt uwag / promptów
 r = await fetch(`${BASE}/api/heartbeat`, { method: "POST", body: JSON.stringify({ running: false, webhook: "" }) });
