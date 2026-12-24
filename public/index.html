@@ -2536,7 +2536,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.79 (2026-12-24)";
+const APP_VERSION = "v6.80 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -4310,7 +4310,11 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
   // v6.55 (sprawdzone na żywo 21.12.2026): usunięte ogłoszenie Kleinanzeigen dalej oddaje w całości (status 200, tytuł, cena, opis) —
   // jedyny ślad to showDeletedVeil: true w skrypcie strony (napis „Gelöscht” na zdjęciu). Z 20 rowerów uznanych w nocy za aktywne
   // 14 było usuniętych, a licznik „usuniętych” pokazywał 0.
-  const AD_DELETED_RE = /\bshowDeletedVeil["']?\s*:\s*true\b/;
+  // v6.80 (sprawdzone na żywo 24.12.2026): Kleinanzeigen wprowadza nową stronę ogłoszenia (Astro). Na razie dostają ją przeglądarki z ciasteczkami,
+  // skaner jeszcze starą, ale listę wyników zmienili we wrześniu bez zapowiedzi. W nowej nie ma showDeletedVeil ani galerii w HTML-u:
+  // wszystko jest w danych „wyspy” ze zdjęciem (props: adStatus, imageDetails.imageList) — bez tego zostałoby 1 zdjęcie, a skasowane wyglądałoby na aktywne.
+  // Szukamy tylko w adStatus: polecane oferty na tej samej stronie mają własne „paused”.
+  const AD_DELETED_RE = /\bshowDeletedVeil["']?\s*:\s*true\b|\badStatus(?:&quot;|")\s*:\s*\[0,\s*\{[^{}]*?\bdeletedOrExpiredAd(?:&quot;|")\s*:\s*\[0,\s*true\]/;
   // v6.55: słowa blokady jako całe słowa — samo „robot” pasowało do „Mähroboter” / „Saugroboter” w ofertach na stronie głównej
   const BLOCK_PAGE_RE = /captcha|\brobots?\b|kein(?:e)?\s+roboter|zugriff verweigert|access denied/i;
   const fetchListingDetails = async (listing) => {
@@ -4395,6 +4399,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       fullLength: desc.length,
       price: priceFromDetailDoc(doc),
       images: extractListingImages(doc),
+      newPage: !!doc.querySelector("astro-island[props]"), // v6.80: do logu — od kiedy skaner dostaje nową stronę
       // v6.1: tytuł ze strony (porównanie zaległych okazji) i numer sprzedawcy (wykrywanie duplikatów)
       title: (doc.querySelector("#viewad-title")?.textContent || "").replace(/\s+/g, " ").trim(),
       sellerId: sellerIdFromDoc(doc),
@@ -4426,6 +4431,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       const url = `${m[0]}?rule=${LISTING_IMG_RULE}`;
       if (!out.includes(url)) out.push(url);
     };
+    const island = doc.querySelector("#viewad-image")?.closest("astro-island[props]"); // v6.80: nowa strona ogłoszenia
     const fromImg = (img) => { add(img.getAttribute("src")); add(img.getAttribute("data-imgsrc")); add(img.getAttribute("data-src")); };
     add(doc.querySelector('meta[property="og:image"]')?.getAttribute("content"));
     // Tylko kontenery galerii TEGO ogłoszenia — nigdy wszystkie <img> ze strony (polecane oferty, reklamy).
@@ -4433,6 +4439,10 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       ".galleryimage-element img", "#viewad-image", "#viewad-thumbnail-list img", ".galleryimage-large img",
       "#viewad-gallery img", "[data-testid*='gallery'] img", "[class*='gallery'] img", "[id*='gallery'] img",
     ].join(", ")).forEach(img => { if (!img.closest("[class*='recommend'], [class*='similar'], [id*='recommend'], aside, article.aditem")) fromImg(img); });
+    if (island) {
+      try { for (const x of JSON.parse(island.getAttribute("props")).data[1].imageDetails[1].imageList[1]) add(Object.values(x[1]).map(v => v?.[1]).find(u => IMG_RE.test(u))); } catch {}
+      island.querySelectorAll("img").forEach(fromImg);
+    }
     return out.slice(0, MAX_PHOTOS_ALL);
   };
 
@@ -6756,7 +6766,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 continue;
               }
             }
-            addLog(`📄 Pełny opis (${det.fullLength} znaków${det.truncated ? `, przycięty do ${DESC_MAX_CHARS}` : ""}, zdjęć: ${listing.images.length}) — ${listing.title}`, "info");
+            addLog(`📄 Pełny opis (${det.fullLength} znaków${det.truncated ? `, przycięty do ${DESC_MAX_CHARS}` : ""}, zdjęć: ${listing.images.length}${det.newPage ? ", nowa strona" : ""}) — ${listing.title}`, "info");
             // v5.14: strona ogłoszenia nie pokazała ceny — nie ufamy cenie z listy wyników. Za pierwszym razem czekamy na
             // ponowne pobranie (następny cykl); za drugim analizujemy, ale ewentualna okazja idzie do niepewnych.
             if (det.price == null) {

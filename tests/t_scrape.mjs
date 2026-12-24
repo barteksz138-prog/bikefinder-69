@@ -45,9 +45,14 @@ mock = async (u) => ({ ok: false, status: 302, url: u, headers: new Headers({ lo
 assert.equal((await call("https://www.kleinanzeigen.de/s-anzeige/123")).code, 502);
 
 // za duża odpowiedź → 502
-mock = async (u) => ({ ok: true, status: 200, url: u, text: async () => "x".repeat(4_000_001) });
+mock = async (u) => ({ ok: true, status: 200, url: u, text: async () => "x".repeat(12_000_001) });
 r = await call("https://www.kleinanzeigen.de/s-anzeige/123");
 assert.equal(r.code, 502);
+
+// v6.80: nowa strona ogłoszenia ma 2,4–3,4 mln znaków — 6 mln jeszcze przechodzi
+mock = async (u) => ({ ok: true, status: 200, url: u, text: async () => "x".repeat(6_000_000) });
+r = await call("https://www.kleinanzeigen.de/s-anzeige/123");
+assert.equal(r.code, 200);
 
 // limit czasu → 504
 mock = async () => { const e = new Error("timeout"); e.name = "TimeoutError"; throw e; };

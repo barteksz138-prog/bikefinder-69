@@ -14,7 +14,7 @@ const cooldown = {
 };
 
 const SCRAPE_TIMEOUT_MS = 20000;      // v6.4
-const SCRAPE_MAX_CHARS = 4_000_000;  // v6.4: strona wyników ~650 tys., ogłoszenia ~270 tys. znaków
+const SCRAPE_MAX_CHARS = 12_000_000; // v6.4: strona wyników ~650 tys., ogłoszenia ~270 tys. znaków; v6.80: nowa strona ogłoszenia ma 2,4–3,4 mln (było 4 mln limitu)
 const SCRAPE_MAX_REDIRECTS = 5;      // v6.11
 const KA_HOSTS = ["www.kleinanzeigen.de", "kleinanzeigen.de"];
 export default async function handler(req, res) {
