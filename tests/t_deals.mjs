@@ -223,6 +223,28 @@ await test("v6.74: „Kto zapłaci gotówką?” — pytanie, odpowiedź firmy, 
   w.restart(); assert.equal(w.svc.carriers.get(first).cash, "front", "po restarcie dalej zapisane");
 });
 
+await test("v6.74 po przeglądzie: stare menu nie kasuje odpowiedzi, obcy nie nadpisuje firmy, /transport ma następne strony, błąd dysku widać, długa lista nie gubi firm", async () => {
+  const w = await setup(), eph = { message: { flags: 64 } }, file = path.join(w.dir, "przewoznicy.json");
+  const menu = (values, user = OWNER) => w.click("tr:cash-asked:0", user, { ...eph, data: { values } }); await w.click("tr:cash-set:bolobus:front");
+  assert.match((await menu(["bolobus"])).data.content, /już odpowiedziały/); assert.equal(w.svc.carriers.get("bolobus").cash, "front"); assert.equal((await menu(["bolobus", "gptrans"])).type, 7); assert.equal(w.svc.carriers.get("bolobus").cash, "front"); assert.ok(w.svc.carriers.get("gptrans").askedAt);
+  await w.submit("tr:add-save", { ad: "889 541 888, przewóz gotówki, wracam w piątek, rower 999 zł, test@example.org", name: "" }, MATE2); assert.equal(w.svc.carriers.get("polonia-bus").email, "poloniabus@gmail.com"); assert.equal(w.svc.carriers.get("polonia-bus").back, "codziennie");
+  // /transport: ta sama trasa na następnej stronie i w poście
+  const cmd = await w.command({ name: "transport", options: [{ name: "skad", value: "10115 Berlin" }, { name: "dokad", value: "Innowo" }] }), all = cmd.data.components.flatMap((r) => ids(r)), next = all.find((x) => /^tr:open:\d{13}:\d+$/.test(x)), fb = all.find((x) => x?.startsWith("tr:fb:"));
+  const page = await w.click(next, OWNER, eph); assert.equal(page.type, 7); assert.match(page.data.embeds[0].description, /10115 Berlin.*Innowo/); assert.match(page.data.embeds[0].fields[0].name, /^7\. /); assert.match((await w.click(fb)).data.content, /Odbiór: 10115 Berlin\nDostawa: Innowo/); assert.match((await w.click(all.find((x) => x?.startsWith("tr:text:")), OWNER, { message: { flags: 64, embeds: cmd.data.embeds } })).data.content, /Odbiór: 10115 Berlin/);
+  assert.match((await w.click("tr:open:1798000000000:6", OWNER, eph)).data.content, /Wpisz `\/transport` jeszcze raz/);
+  // cena z kilku słów przeżywa poprawkę samej nazwy
+  const g = w.svc.carriers.get("gptrans"), form = (await w.click("tr:edit:gptrans")).data.components.map((x) => x.component || x.components?.[0]), noteValue = form.find((x) => x.custom_id === "note").value; await w.submit("tr:edit-save:gptrans", { name: "GPTrans Nowy", contact: "607 055 043, przewozy@gptrans.eu", de: g.cities, back: "", note: noteValue });
+  assert.equal(w.svc.carriers.get("gptrans").price, g.price); assert.equal(w.svc.carriers.get("gptrans").note, g.note); assert.equal(w.svc.carriers.get("gptrans").money, g.money); assert.equal(w.svc.carriers.get("gptrans").name, "GPTrans Nowy");
+  fs.mkdirSync(file + ".nowy"); assert.match((await w.click("tr:del:bolobus")).data.content, /Nie udało się usunąć/); assert.match((await w.submit("tr:edit-save:bolobus", { name: "Nowa", contact: "669 984 436", de: "Berlin", back: "", note: "" })).data.content, /Nie udało się zapisać poprawki/); assert.match((await w.click("tr:cash-set:bolobus:no")).data.content, /na dysku/); fs.rmdirSync(file + ".nowy");
+  w.restart(); assert.equal(w.svc.carriers.get("bolobus").name, "BoloBus"); assert.equal(w.svc.carriers.get("bolobus").cash, "front");
+  // każda firma na dokładnie jednej stronie, w całości
+  for (let i = 1; i <= 12; i++) { const r = w.svc.carriers.add({ name: `Firma ${i} ${"x".repeat(45)}`, phones: [`+48700000${String(i).padStart(3, "0")}`, `+48701000${String(i).padStart(3, "0")}`, `+48702000${String(i).padStart(3, "0")}`], email: `${"e".repeat(60)}${i}@example.pl`, cities: "Stuttgart, ".repeat(18), back: "środa", price: "od 150 zł" }); w.svc.carriers.setCash(r.carrier.id, "no"); }
+  const seen = []; let m = await w.command({ name: "przewoznicy" });
+  for (let i = 0; i < 20; i++) { assert.ok(m.data.content.length <= 2000); const opts = m.data.components[0].components[0].options, lines = m.data.content.split("\n").slice(1); assert.equal(lines.length, opts.length); for (const [k, l] of lines.entries()) { const c = w.svc.carriers.get(opts[k].value); assert.ok(l.includes(c.name.slice(0, 20))); if (c.cash === "no") assert.match(l, /🚫 nie płaci sprzedawcy$/); } seen.push(...opts.map((o) => o.value));
+    const n = m.data.components.at(-1).components.find((b) => b.label === "Następne ▶"); if (!n) break; m = await w.click(n.custom_id, OWNER, eph); }
+  assert.deepEqual(seen, w.svc.carriers.list().map((c) => c.id));
+});
+
 // v6.62: lista do negocjacji
 const NEAR_EMBED = { title: "🤏 NA GRANICY: Canyon Neuron 7", url: LINK, color: 0xf59e0b, fields: [{ name: "💰 Cena z ogłoszenia", value: "**1100€**", inline: true }, { name: "✅ Opłaca się do", value: "**1000€**", inline: true }, { name: "🤝 Proponuj", value: "**880€** (zysk ~400€)", inline: true },
   { name: "🕒 Dodano", value: "2 godz. temu", inline: true }, { name: MESSAGE_FIELD, value: "```\nHallo,\nEs ist noch etwas zu machen (Kette rostig), daher würde ich Ihnen 880 € anbieten.\nViele Grüße\nJan\n```" }] };
