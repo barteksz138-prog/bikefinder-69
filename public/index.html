@@ -1162,7 +1162,7 @@ const RELAY_INFO = {
   anthropic: { label: "Klucz Anthropic", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] },
   freemodel: { label: "Freemodel",       models: ["gpt-6.1-terra", "claude-sonnet-5-5"] }, // Haiku Freemodel odrzuca
 };
-const RELAY_MODEL_LABELS = { "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6.2-sol": "GPT-6.2 Sol", "qwen3.8-max": "Qwen3.8 Max", "deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "gemini-4-hydrogen": "Gemini 4 Hydrogen" };
+const RELAY_MODEL_LABELS = { "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6.2-sol": "GPT-6.2 Sol", "qwen3.8-max": "Qwen3.8 Max", "deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "gemini-4-helium": "Gemini 4 Helium", "gemini-4-hydrogen": "Gemini 4 Hydrogen" };
 // v6.47 (decyzja właściciela 18.12.2026, test 20 + 60 ogłoszeń): DeepSeek tylko do analizy — weryfikacja okazji zostaje na mocnym modelu
 const RELAY_AN_ONLY = ["deepseek-v4.1-flash"];
 // v6.60 (decyzja właściciela 23.12.2026: „180 s niech czeka na Qwena”): zapasowy model weryfikacji U TEGO SAMEGO dostawcy. Gdy Qwen przez CheapDev
@@ -1897,7 +1897,8 @@ const FORK_SWAP_RE = /gabel[^.\n]{0,40}(?:getauscht|gewechselt|ersetzt|upge?grad
 // Próba na żywo 24.12.2026 (POST /api/proba, 32 rowery o znanym widelcu: 12 Manitou i 20 z łukiem goleni z przodu). Gemini 4 Hydrogen z CheapDev podał stronę
 // łuku dobrze 95 razy na 95 odpowiedzi (tak samo na „low” i „medium”), a napis z widelca przeczytał w 27 rowerach i ani razu go nie zmyślił; gdzie napisu
 // nie widać, pisze, że nie widać. Qwen3.8 Max i GPT-6.2 Sol na tych samych zdjęciach się mylili (v6.80). Treść pytania jest dokładnie taka jak w próbie.
-const FORK_ASK = { model: "gemini-4-hydrogen", level: "medium", timeoutMs: 120000 };
+// v6.83 (właściciel: „Helium kosztuje tyle samo, a to nowszy model”): pierwszy pyta Helium, a gdy nie odpowie, drugi raz pyta Hydrogen. Wyniki w docs/NOTATKI.md.
+const FORK_ASK = { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 120000 };
 const forkQuestion = (n) => `${n === 1 ? "Na zdjęciu" : `Na zdjęciach (${n})`} jest rower z ogłoszenia. Chodzi tylko o PRZEDNI WIDELEC i jego ŁUK GOLENI: poprzeczkę, która tuż nad przednią oponą łączy dwie dolne, grubsze rury widelca.
 Większość widelców ma ten łuk z PRZODU (po stronie, w którą rower jedzie), Manitou ma go z TYŁU (po stronie ramy).
 Przejrzyj zdjęcia po kolei. Dla każdego, na którym widać okolicę nad przednią oponą, ustal najpierw, skąd patrzy aparat, a potem, gdzie jest poprzeczka:
@@ -2609,7 +2610,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.82 (2026-12-24)";
+const APP_VERSION = "v6.83 (2026-12-25)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -5801,10 +5802,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     }
     } // koniec: pierwsza analiza (bez wznowienia)
 
-    // ── v6.82: WIDELEC DIRTA ZE ZDJĘĆ — osobne pytanie do Gemini 4 Hydrogen (FORK_ASK) ──
+    // ── v6.82: WIDELEC DIRTA ZE ZDJĘĆ — osobne pytanie do Gemini 4 Helium, a w razie błędu Hydrogen (FORK_ASK) ──
     // Okazja na dircie: zawsze. „Nie” albo „niepewne”: tylko gdy z drogim widelcem byłaby okazja, a sprzedawca żadnego nie podaje; i gdy „na granicy” zatrzymał
     // drogi widelec, którego nikt nie potwierdził. Bez odpowiedzi (brak klucza CheapDev, przerwa, dwa błędy) wszystko działa jak w v6.80.
-    const forkLabel = RELAY_MODEL_LABELS[FORK_ASK.model];
     // Czy wycena naprawdę liczy drogi widelec: AI bywa, że wpisze „Pike DJ”, a policzy jak ze słabszym; „Bomber Z1” to w dircie też słabszy
     const forkInPrice = (r) => isHighDirtFork(r.widelec?.model) && !FORK_TRAIL_BOMBER_RE.test(forkCore(r.widelec.model)) && dirtForkWeakSale(r.szacowana_sprzedaz_eur || 0, EUR_PLN_RATE, r.dirt?.marka === "nieznana") < (r.szacowana_sprzedaz_eur || 0);
     const forkMatters = (r) => {
@@ -5817,20 +5817,23 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     };
     const askFork = async () => {
       if (Date.now() < (relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0)) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
-      for (let n = 1; n <= 2 && runningRef.current; n++) {
+      const { models, level, timeoutMs } = FORK_ASK;
+      for (const [n, model] of models.entries()) {
+        if (!runningRef.current) return null;
+        const label = RELAY_MODEL_LABELS[model], next = models[n + 1];
         try {
           const text = forkQuestion(askPhotos.length);
-          if (!budgetAllows(estimateCallCostUsd(FORK_ASK.model, text.length, 4000, askPhotos.length))) return null; // brak budżetu zgłosi weryfikacja
-          const r = await askCheapdev({ ...FORK_ASK, timeoutMs: testOverride("forkAskTimeoutMs", FORK_ASK.timeoutMs), text, images: askPhotos, stage: "widelec", session: true });
+          if (!budgetAllows(estimateCallCostUsd(model, text.length, 4000, askPhotos.length))) return null; // brak budżetu zgłosi weryfikacja
+          const r = await askCheapdev({ model, level, timeoutMs: testOverride("forkAskTimeoutMs", timeoutMs), text, images: askPhotos, stage: "widelec", session: true });
           if (!r.photos || !(r.ans && (Array.isArray(r.ans.zdjecia) || archOf(r.ans.luk)))) throw new Error(r.photos ? "odpowiedź nie do odczytania" : "nie udało się pobrać zdjęć");
           const ask = normalizeForkAsk(r.ans);
-          addLog(`🔩 Widelec ze zdjęć (${forkLabel}): ${fmtForkAsk(ask)} — ${listing.title}`, "info");
+          addLog(`🔩 Widelec ze zdjęć (${label}): ${fmtForkAsk(ask)} — ${listing.title}`, "info");
           return ask;
         } catch (e) {
           if (!runningRef.current) return null;
-          const why = e?.name === "TimeoutError" ? `brak odpowiedzi w ${Math.round(FORK_ASK.timeoutMs / 1000)} s` : String(e?.message || e).slice(0, 120);
-          addLog(`⚠️ Widelec ze zdjęć (${forkLabel}): ${why} — ${n === 1 ? "pytam jeszcze raz" : "oceniam bez tego pytania"} — ${listing.title}`, "info");
-          if (n === 1) await sleep(testOverride("forkAskRetryMs", 3000));
+          const why = e?.name === "TimeoutError" ? `brak odpowiedzi w ${Math.round(timeoutMs / 1000)} s` : String(e?.message || e).slice(0, 120);
+          addLog(`⚠️ Widelec ze zdjęć (${label}): ${why} — ${next ? `pytam ${RELAY_MODEL_LABELS[next]}` : "oceniam bez tego pytania"} — ${listing.title}`, "info");
+          if (next) await sleep(testOverride("forkAskRetryMs", 3000));
         }
       }
       return null;
@@ -8103,9 +8106,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const u = reply.proby.filter(p => !p.error);
         addLog(`🧪 Próby zdjęć: ${u.length} z ${reply.proby.length} z odpowiedzią (${[...new Set(reply.proby.map(p => p.model))].join(", ")}), tokenów ${u.reduce((a, p) => a + p.wejscie + p.wyjscie, 0)}`, "info");
       } else if (job.kind === "zdjecia" && job.pytanie === "widelec") { // v6.82: to samo pytanie i ten sam model co przy okazjach na dirtach
-        const images = job.images.slice(0, SHOCK_PHOTOS_MAX), r = await askCheapdev({ ...FORK_ASK, text: forkQuestion(images.length), images, stage: "widelec" });
+        const images = job.images.slice(0, SHOCK_PHOTOS_MAX), { models: [first], level, timeoutMs } = FORK_ASK, r = await askCheapdev({ model: first, level, timeoutMs, text: forkQuestion(images.length), images, stage: "widelec" });
         const ans = r.ans ? normalizeForkAsk(r.ans) : null;
-        model = FORK_ASK.model;
+        model = first;
         reply = { ans, werdykt: ans ? forkAskVerdict(ans) : null, opis: ans ? fmtForkAsk(ans) : null, raw: r.raw.slice(0, 1500), model, zdjec: r.photos, sekundy: r.sekundy };
       } else if (job.kind === "zdjecia") { // v6.78: POST /api/proba — krótkie pytanie na zdjęciach z ogłoszenia, ten sam model i myślenie co przed weryfikacją okazji
         // v6.79: { tekst } = własne pytanie (odpowiedź bez obróbki), { poziom } = myślenie, { rola: "an" } = model analizy — do porównywania wersji pytania
