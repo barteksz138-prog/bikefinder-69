@@ -13,7 +13,7 @@ const ai = (o = {}) => (b) => b.action ? {} : geminiResp(analysisJson(o), { imag
 const FAST = { scannerKeepMs: 250, scannerStateMs: 400, scannerWatchedMs: 200, viewEveryMs: 300, scannerRetryMs: 100, autostartRetryMs: 700 };
 const BOT = { on: true, token: "x".repeat(60), guild: "123456789012345678", deal: "123456789012345679", near: "123456789012345670" };
 const results = [];
-async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 600)}`); } }
+async function test(name, fn) { const t0 = Date.now(); try { await fn(); results.push(`✅ ${name}`); if (process.env.CZAS) console.log(Math.round((Date.now() - t0) / 1000), "s", name.slice(0, 60)); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 600)}`); } }
 // Dwa okna (dwa profile przeglądarki) z jednym serwerem
 const mk = () => {
   const w = { t: 0, phase: 1, scanner: null, down: false };
@@ -22,7 +22,7 @@ const mk = () => {
   w.open = (o = {}) => openApp({ test: FAST, ...o, world: { ...w.world, ...(o.world || {}) } });
   return w;
 };
-const close = async (...apps) => { for (const a of apps) { await a.stop().catch(() => {}); await a.waitStopped(5000).catch(() => {}); await a.close(); } };
+const close = async (...apps) => { for (const a of apps) { if (await a.page.getByRole("button", { name: "⏹ Stop", exact: true }).count().catch(() => 0)) { await a.stop().catch(() => {}); await a.waitStopped(5000).catch(() => {}); } await a.close(); } }; // bez czekania 30 s na przycisk, którego nie ma
 const seen = (app, id) => app.page.getByTestId(id);
 
 await test("Drugie okno nie skanuje: odmowa, jeden alert, a w podglądzie dziennik, wyniki i kolejka tamtego; po STOP może przejąć", async () => {

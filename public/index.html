@@ -8180,7 +8180,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (reloadNext || settingsNext) try { await keepServerRef.current(true); } catch {} // v6.77: ostatnie linie dziennika, inaczej przepadłyby przy odświeżeniu
         // v6.70: do odświeżenia nie zgłaszamy serwerowi „zatrzymany” — gdyby nowa strona nie wstała, po 30 min przyjdzie na Discorda „skaner stoi”
         if (!(autorunOn() && (reloadNext ? await reloadTo(reloadNext, autorunOn) : settingsNext && applySettings()))) {
-          if (reloadNext && autorunOn()) planResume(testOverride("autostartRetryMs", 60000)); // odświeżenie się nie udało → po zwykłej przerwie skanujemy dalej na tej wersji
+          if ((reloadNext || settingsNext) && autorunOn()) planResume(testOverride("autostartRetryMs", 60000)); // odświeżenie się nie udało → po zwykłej przerwie skanujemy dalej na tej wersji
           else {
             setRunning(false);
             setStopping(false);
