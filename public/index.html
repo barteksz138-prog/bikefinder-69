@@ -1309,31 +1309,22 @@ const olxPrompt = (job) => `Piszesz po polsku ogłoszenie na OLX dla osoby, któ
 ${olxBike(job)}
 
 === ZASADY ===
-1. Pisz tylko to, co jest w danych wyżej. Niczego nie dodawaj z własnej wiedzy o modelu: części, skoku, wagi, gwarancji, wysyłki. O czym nic nie wiadomo, tego w opisie nie ma. Wyjątek: z typu roweru możesz wywnioskować, do jakiej jazdy się nadaje.
+1. Pisz tylko to, co jest w danych wyżej. Niczego nie dodawaj z własnej wiedzy o modelu: części, skoku, wagi, gwarancji, wysyłki. O czym nic nie wiadomo, tego w ogłoszeniu nie ma. Wyjątek: z typu roweru możesz wywnioskować, do jakiej jazdy się nadaje.
 2. Z niemieckiego opisu bierz części, materiał, rozmiar i rocznik. Przebieg, stan, zużycie i zestaw (ładowarka, klucze, rachunek) mogły się od tego czasu zmienić: pisz o nich tylko wtedy, gdy podał je sprzedający, a jeśli nie, zapytaj o nie w "brakuje". Pochwał i spraw poprzedniego właściciela („Top Zustand”, garaż, powód sprzedaży) nie powtarzaj.
-3. Usterka z niemieckiego opisu albo z „do zrobienia przy zakupie”, której sprzedający nie wymienił jako zrobionej: napisz o niej w „Wady”, a w "brakuje" zapytaj, czy jest już usunięta. Gdy sprzedający nie podał żadnych wad, nie pisz, że rower ich nie ma.
-4. Pęknięcie albo naprawę ramy opisz osobnym zdaniem zaraz po pierwszym akapicie: gdzie i co z tym zrobiono. Jeśli rama jest pęknięta i nienaprawiona, napisz to także w tytule.
+3. Usterka z niemieckiego opisu albo z „do zrobienia przy zakupie”, której sprzedający nie wymienił jako zrobionej: wpisz ją do "wady", a w "brakuje" zapytaj, czy jest już usunięta. Gdy sprzedający nie podał żadnych wad, nie pisz, że rower ich nie ma.
+4. Pęknięcie albo naprawę ramy zawsze opisz w "rama_stan". Jeśli rama jest pęknięta i nienaprawiona, napisz to także w tytule.
 5. Bez cen, telefonów, e-maili i linków, bez kwoty, za którą rower był kupiony. Bez emotek i haseł reklamowych. Nazwy marek i modeli pisz tak jak producent.
 
+=== POLA (z nich program ułoży ogłoszenie; gdy o czymś nic nie wiadomo, wpisz "") ===
 "tytul": najwyżej 70 znaków, po kolei: marka, model i wersja, rocznik, rozmiar, jedna mocna cecha (np. widelec albo pojemność baterii). Czego nie ma w danych, to pomiń. Bez „sprzedam”, „okazja”, „polecam”.
-
-"opis": zwykle od 400 do 1200 znaków, a gdy danych jest mało, krócej. Układ, z pustą linią między częściami (linijkę bez danych pomiń):
-1–2 zdania: co to za rower, do jazdy po czym i co w tym egzemplarzu najlepsze (np. mały przebieg, świeży serwis, dobry widelec).
-- Rama: materiał, rozmiar
-- Widelec:
-- Amortyzator:
-- Napęd:
-- Hamulce:
-- Koła: rozmiar, opony${job.typ === "elektryk_gorski" ? "\n- Silnik i bateria:\n- Przebieg:" : ""}
-Zrobione: …
-Wady: …
-W zestawie: …
-Na końcu: „Rower można obejrzeć i sprawdzić na miejscu. Więcej zdjęć wyślę na życzenie.”
-
+"wstep": 1–2 zdania: co to za rower, do jazdy po czym i co w tym egzemplarzu najlepsze (np. mały przebieg, świeży serwis, dobry widelec).
+"rama_stan": jedno zdanie tylko wtedy, gdy rama była pęknięta albo naprawiana: gdzie i co z tym zrobiono. Inaczej "".
+"osprzet": krótkie hasła, sama nazwa i najważniejszy parametr, po polsku („12 biegów”, a nie „12-fach”; „29 cali”, a nie „29 Zoll”). Część, której nazwy nie ma w danych: "".
+"zrobione", "wady", "zestaw": krótko, po przecinku.
 "brakuje": najwyżej 4 krótkie pytania do sprzedającego o to, o co kupujący na pewno zapyta, od najważniejszego: usterki i stan, rozmiar, serwis, co w zestawie, dowód zakupu. Jeśli niczego nie brakuje: [].
 
 Zwróć wyłącznie obiekt JSON:
-{"tytul": "...", "opis": "...", "brakuje": []}`;
+{"tytul": "...", "wstep": "...", "rama_stan": "", "osprzet": {"Rama": "...", "Widelec": "...", "Amortyzator": "...", "Napęd": "...", "Hamulce": "...", "Koła": "..."${job.typ === "elektryk_gorski" ? ', "Silnik i bateria": "...", "Przebieg": "..."' : ""}}, "zrobione": "...", "wady": "...", "zestaw": "...", "brakuje": []}`;
 // Z ogólnej części cennika wycena nie potrzebuje rozpoznawania rocznika (ok. 40% tekstu); gdy nagłówki się zmienią, idzie całość
 const priceCore = (core) => { const a = core.indexOf("\nROZPOZNAWANIE ROCZNIKA"), b = core.indexOf("\nPÓŁKI OSPRZĘTU"); return a > 0 && b > a ? core.slice(0, a) + core.slice(b) : core; };
 const olxPricePrompt = (job, kbText) => `Sprawdzasz w cenniku, za ile da się sprzedać w Polsce ten używany rower.
@@ -2397,7 +2388,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.68 (2026-12-24)";
+const APP_VERSION = "v6.69 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3137,7 +3128,9 @@ function App() {
   const pauseRelay = (key, ms) => { relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: Math.max(relayPauseUntilRef.current[key] || 0, Date.now() + ms) }; };
   const callAiRoutes = async (model, body, opts = {}) => {
     const role = opts.role || "an";
-    const routes = aiRoutes(model, role);
+    // v6.69: ktoś czeka z telefonem w ręku (tłumacz, ogłoszenie na OLX) → najpierw klucz Anthropic: Haiku odpowiada w 3–12 s za ułamek grosza do grosza,
+    // a DeepSeek przez CheapDev 24.12.2026 ani razu na sześć nie zmieścił się w minucie. Kolejność dostawców z Ustawień zostaje dla ocen rowerów.
+    const all = aiRoutes(model, role), routes = opts.fast ? [...all.filter(r => !r.via), ...all.filter(r => r.via)] : all;
     if (routes.length === 0) throw new Error(noAiRouteMsg(model, role));
     let lastErr = null, lastThrown = null;
     const emptyRetried = new Map(); // v6.50: ponowienia po pustej odpowiedzi na każdą drogę; v6.51: do 3, z przerwą
@@ -3849,6 +3842,15 @@ function App() {
     }
     for (const m of text.matchAll(/\bMY\.?\s*'?(\d{2}|\d{4})\b/g)) take(m, m[1]); // tylko wielkie "MY"
     return years.length > 0 ? Math.max(...years) : null;
+  };
+
+  // v6.69: rok roweru podany wprost — w tytule, oznaczony w opisie (Baujahr, Bj., MY) albo jako „aus 2017”, „Modell 2019”. Z kilku lat najnowszy,
+  // bo służy tylko do tego, żeby nie uwierzyć Groqowi, że rower jest stary; rocznik i tak ustala potem analiza AI.
+  const statedYear = (listing) => {
+    const desc = listing.fullDesc || listing.desc || "", max = new Date().getFullYear() + 1;
+    const loose = [...desc.matchAll(/\b(?:aus(?:\s+dem\s+Jahr)?|von|Modell|Jahr)\s*:?\s*(20[0-3]\d)\b(?!\s*(?:€|eur|km|wh|mm))/gi)].filter(m => numberContext(desc, m.index) !== "component").map(m => Number(m[1]));
+    const years = [extractYearFromTitle(listing.title), extractMarkedYear(desc), ...loose].filter(y => y != null && y <= max);
+    return years.length ? Math.max(...years) : null;
   };
 
   // Biała lista — zwraca true jeśli ogłoszenie zawiera CHOĆ JEDNO wymagane słowo (sygnał full/dirt).
@@ -6279,6 +6281,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           await sleep(2500); // margines poniżej limitu 30 RPM darmowego Groqa
           if (goodTypesOf(listing).includes(typ)) updateSeenType(listing.listingId, typ);
         }
+        // v6.69: „Gt Sanction 2017” odpadł 24.12.2026 jako „stary”, choć Groq w uzasadnieniu sam podał rok 2017
+        const stated = !cachedTrusted && typ === "stary" ? statedYear(listing) : null;
+        if (stated != null && stated >= minYearFor(listing)) {
+          addLog(`↩️ Groq: "stary", ale w ogłoszeniu jest rocznik ${stated} — decyzję zostawiam analizie AI — ${listing.title}`, "info");
+          typ = "niepewne";
+          job.knownModel = true;
+        }
         // v5.12: Groq odrzuca znany model ("Rose The Bruce" → "stary", dirt → "inny") — gdy tytuł to znany model,
         // a nie sama część, decyzję zostawiamy analizie AI (pełny opis + zdjęcia + twarda reguła rocznika)
         // v6.4 (B7): „stary” od Groqa przy dircie bez rocznika PODANEGO w ogłoszeniu — Twoja reguła: dirty odrzucamy
@@ -6570,7 +6579,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           if (!runningRef.current) return;
           if (changed()) continue; // v6.66
           job.recheckedFull = true;
-          if (typ2 === "inny" || typ2 === "stary" || (typ2 === "elektryk_gorski" && excludeElektryk)) {
+          const oldFalse = typ2 === "stary" && (statedYear(listing) ?? 0) >= minYearFor(listing); // v6.69: rocznik podany w opisie ma pierwszeństwo przed „stary”
+          if (typ2 === "inny" || (typ2 === "stary" && !oldFalse) || (typ2 === "elektryk_gorski" && excludeElektryk)) {
             addLog(`🚫 Groq (pełny opis): typ "${typ2}" — odrzucono bez analizy AI: ${listing.title}`, "info");
             rejectJob(job, { typ_roweru: "inny", decyzja: "nie", oplaca_sie: false, krotki_opis: `Odrzucone przez Groq po przeczytaniu pełnego opisu (${typ2})` });
             continue;
@@ -7643,7 +7653,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       const effort = isGptModel(geminiModel) ? { reasoningEffort: "low" } : { claudeEffort: "low" };
       let model = geminiModel;
       const ask = async (prompt, label, good) => {
-        const data = await callGemini(prompt, { ...effort, maxOutputTokens: 8000 }, null, null, null, null, false, label, { role: "an", session: false, gentle: true, timeoutMs: testOverride("replyTimeoutMs", REPLY_TIMEOUT_MS) });
+        const data = await callGemini(prompt, { ...effort, maxOutputTokens: 8000 }, null, null, null, null, false, label, { role: "an", session: false, gentle: true, fast: true, timeoutMs: testOverride("replyTimeoutMs", REPLY_TIMEOUT_MS) });
         if (data?.error) throw new Error(data.error.message || "błąd modelu");
         const txt = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join("").match(/\{[\s\S]*\}/)?.[0] || "";
         let ans = null;
@@ -7658,7 +7668,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const texts = [job.title, job.ad, job.desc].filter(Boolean);
         const kbText = ["szosa", "gravel"].includes(job.typ) ? `${KB_ROAD.core}\n\n${kbChunksText(selectRoadKbChunkIds(texts))}` : `${priceCore(KB.core)}\n\n${kbChunksText(selectKbChunkIds(texts, job.typ || "", job.desc || ""))}`;
         // Bez wyceny ogłoszenie i tak się przyda: brak ceny to osobna wiadomość, a nie błąd całości
-        const [ad, price] = await Promise.all([ask(olxPrompt(job), "ogłoszenie", a => a.tytul && a.opis),
+        const [ad, price] = await Promise.all([ask(olxPrompt(job), "ogłoszenie", a => a.tytul && a.wstep),
           ask(olxPricePrompt(job, kbText), "cena na OLX", a => "od" in a).catch(e => { addLog(`⚠️ Discord „${what}”: bez wyceny (${String(e?.message || e).slice(0, 120)})`, "error"); return null; })]);
         if (price && !(["cennik", "kategoria"].includes(price.zrodlo) && priceInKb(price.od, price.do, kbText))) price.zrodlo = "szacunek";
         reply = { ad, price };
