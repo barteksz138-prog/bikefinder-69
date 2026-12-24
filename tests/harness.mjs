@@ -24,7 +24,10 @@ export const geminiResp = (text, extra = {}) => ({ candidates: [{ content: { par
 export const groqResp = (typ) => ({ choices: [{ message: { content: `powód testowy\n${typ}` }, finish_reason: "stop" }] });
 
 const html0 = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
-const appJs = fs.readFileSync(path.join(HERE, ".build/app.js"), "utf8").replace("const sleep = (ms) => new Promise((r) => setTimeout(r, ms));", "const sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5)));");
+// Czekania skrócone do 5 ms. v6.71: pierwsza minutowa przerwa między przeglądami trwa 400 ms — testy po „Cykl #1 zakończony” zmieniają dane („faza 2”)
+// i pod obciążeniem drugi przegląd bywał szybszy od nich.
+const appJs = fs.readFileSync(path.join(HERE, ".build/app.js"), "utf8").replace("const sleep = (ms) => new Promise((r) => setTimeout(r, ms));",
+  "const sleep = (ms) => new Promise((r) => setTimeout(r, ms === 60000 && !window.__ddfPause ? (window.__ddfPause = 1, 400) : Math.min(ms, 5)));");
 if (!appJs.includes("Math.min(ms, 5)")) throw new Error("sleep patch failed");
 const html = html0.replace(/<script type="text\/babel"[^>]*>[\s\S]*?<\/script>/, () => `<script>${appJs}</script>`);
 const shim = fs.readFileSync(path.join(HERE, "react-shim.js"), "utf8");
@@ -49,11 +52,11 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
     if (url.includes("cdnjs")) return route.fulfill({ body: "", contentType: "text/javascript" });
     if (url === "http://app.localhost/") {
       const nav = req.isNavigationRequest(); if (nav) st.pageLoads = (st.pageLoads || 0) + 1;
-      const r = world?.page ? world.page(html, st.pageLoads, nav) : html;
+      const r = world?.page ? await world.page(html, st.pageLoads, nav) : html; // v6.71: może czekać
       return route.fulfill(typeof r === "string" ? { body: r, contentType: "text/html" } : r);
     }
-    if (url === "http://app.localhost/api/version" && world?.version) {
-      st.versionAsks = (st.versionAsks || 0) + 1;
+    if (/^http:\/\/app\.localhost\/api\/version(\?|$)/.test(url) && world?.version) {
+      st.versionAsks = (st.versionAsks || 0) + 1; if (url.includes("odswiezam=1")) st.holds = (st.holds || 0) + 1; // v6.71: prośba o wstrzymanie restartu serwera
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(world.version(st.versionAsks, st)) });
     }
     if (url.startsWith("http://app.localhost/api/scrape")) {

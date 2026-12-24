@@ -1317,7 +1317,7 @@ ${olxBike(job)}
 
 === POLA (z nich program ułoży ogłoszenie; gdy o czymś nic nie wiadomo, wpisz "") ===
 "tytul": najwyżej 70 znaków, po kolei: marka, model i wersja, rocznik, rozmiar, jedna mocna cecha (np. widelec albo pojemność baterii). Czego nie ma w danych, to pomiń. Bez „sprzedam”, „okazja”, „polecam”.
-"wstep": 1–2 zdania: co to za rower, do jazdy po czym i co w tym egzemplarzu najlepsze (np. mały przebieg, świeży serwis, dobry widelec).
+"wstep": dwa krótkie zdania: pierwsze o tym, co to za rower i do jakiej jazdy, drugie o największym atucie tego egzemplarza, zwykłym zdaniem (np. „Widelec i amortyzator są świeżo po serwisie.”). Gdy żaden atut nie wynika z danych, zostaje samo pierwsze.
 "rama_stan": jedno zdanie tylko wtedy, gdy rama była pęknięta albo naprawiana: gdzie i co z tym zrobiono. Inaczej "".
 "osprzet": krótkie hasła, sama nazwa i najważniejszy parametr, po polsku („12 biegów”, a nie „12-fach”; „29 cali”, a nie „29 Zoll”). Część, której nazwy nie ma w danych: "".
 "zrobione", "wady", "zestaw": krótko, po przecinku.
@@ -2391,7 +2391,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.70 (2026-12-24)";
+const APP_VERSION = "v6.71 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -7769,12 +7769,20 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
   // v6.44: znak życia dla serwera na laptopie co 2 min — gdy karta się zamknie / zawiesi, serwer po 30 min wyśle „skaner stoi”.
   // Razem z adresem webhooka problemów, żeby serwer mógł wysłać powiadomienie także bez bota.
+  // v6.71: karta, która czeka na wznowienie po odświeżeniu, zgłasza „ma działać” z godziną, od której czeka — inaczej postój przeszedłby bez powiadomienia
+  const autorunOn = () => { try { return localStorage.getItem("ddf_autorun") === "1"; } catch { return false; } }; // nikt nie wcisnął STOP
+  const resumeSinceRef = useRef(null); // od kiedy karta próbuje wznowić skanowanie; 0 = nie próbuje
+  if (resumeSinceRef.current === null) resumeSinceRef.current = autorunOn() ? Date.now() : 0;
+  const [resuming, setResuming] = useState(resumeSinceRef.current > 0);
+  const setResume = (since) => { resumeSinceRef.current = since; setResuming(since > 0); };
   useEffect(() => {
     let alive = true;
     const beat = () => {
       if (!alive) return;
+      const waiting = runningRef.current || !autorunOn() ? 0 : resumeSinceRef.current; // STOP w innej karcie też kończy czekanie
+      if (!running && !waiting && autorunOn()) return; // skaner ma działać, ale w innej karcie — ta jest podglądem i nie mówi za nią „zatrzymany”
       fetch("/api/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        running: running === true, activityAt: lastActivityRef.current || Date.now(),
+        running: running === true || waiting > 0, activityAt: waiting || lastActivityRef.current || Date.now(),
         webhook: statusWebhook || discordWebhook || "", thread: statusWebhook ? "" : (discordThread || ""),
       }) }).catch(() => {});
     };
@@ -7788,31 +7796,39 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // serwer, jaką wersję strony poda. Gdy inną niż jej własna: wykonawcy AI kończą zaczęte oferty (nowych nie biorą), stan idzie do pamięci,
   // karta się odświeża, a autostart wznawia skanowanie. Przy zatrzymanym skanerze to samo robi zegar co 2 min (skaner zostaje zatrzymany).
   const drainRef = useRef(false);    // true = wykonawcy AI nie biorą następnych ofert
-  const autorunOn = () => { try { return localStorage.getItem("ddf_autorun") === "1"; } catch { return false; } }; // nikt nie wcisnął STOP
+  const closingRef = useRef(false);  // v6.71: pętla skanera się kończy (oddaje oferty do kolejki i zapisuje stan)
   const lastTouchRef = useRef(0);    // ostatnie kliknięcie, klawisz albo przewinięcie w tej karcie
+  const inUse = () => Date.now() - lastTouchRef.current < testOverride("updateQuietMs", UPDATE_QUIET_MS);
+  const workLeft = () => busyJobsRef.current.size > 0 || askBusyRef.current > 0; // zaczęta analiza albo zlecenie z Discorda
+  const askVersion = async (query = "") => {
+    const r = await fetch(`/api/version${query}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    const v = r.ok ? await r.json() : null;
+    return v?.local && v.app && !v.restarting ? v.app : null;
+  };
   // Wersja, na którą warto teraz przejść, albo null: ta sama, serwer właśnie się restartuje, ktoś używa karty, na tę wersję już raz przeszliśmy
   const newerVersion = async () => {
-    if (Date.now() - lastTouchRef.current < testOverride("updateQuietMs", UPDATE_QUIET_MS)) return null;
+    if (inUse() || (runningRef.current && !autorunOn())) return null; // v6.71: bez zapisanego autostartu skaner po odświeżeniu by nie ruszył
     try {
-      const r = await fetch("/api/version", { cache: "no-store", signal: AbortSignal.timeout(5000) });
-      const v = r.ok ? await r.json() : null;
-      if (!v?.local || !v.app || v.restarting || v.app === APP_VERSION) return null;
-      return sessionStorage.getItem("ddf_reloaded_to") === v.app ? null : v.app;
+      const app = await askVersion();
+      return !app || app === APP_VERSION || sessionStorage.getItem("ddf_reloaded_to") === app ? null : app;
     } catch { return null; } // brak serwera, stara wersja na Vercelu, przeglądarka bez sessionStorage
   };
   const finishForReload = async (next) => {
     addLog(`🔁 Na laptopie jest nowa wersja ${next.split(" ")[0]} — kończę zaczęte analizy i odświeżam kartę`, "info");
     drainRef.current = true;
-    for (const since = Date.now(); runningRef.current && Date.now() - since < UPDATE_DRAIN_MS && (busyJobsRef.current.size > 0 || askBusyRef.current > 0);) await sleep(1000);
-    if (runningRef.current && (await newerVersion()) === next) return true;
-    drainRef.current = false; // w tym czasie STOP, restart serwera albo właściciel wrócił do karty
+    for (const since = Date.now(); runningRef.current && Date.now() - since < testOverride("updateDrainMs", UPDATE_DRAIN_MS) && workLeft();) await sleep(1000);
+    if (runningRef.current && !workLeft() && (await newerVersion()) === next) return true;
+    drainRef.current = false; // STOP, restart serwera, właściciel wrócił do karty albo analiza trwa za długo (v6.71) — następna próba po kolejnym przeglądzie
     return false;
   };
-  // Na końcu sprawdzamy, czy serwer naprawdę poda tę stronę — inaczej zamiast skanera zostałby w karcie błąd „nie można połączyć”
-  const reloadTo = async (next) => {
+  // Na końcu sprawdzamy, czy serwer naprawdę poda tę stronę — inaczej zamiast skanera zostałby w karcie błąd „nie można połączyć”.
+  // v6.71: drugie pytanie (?odswiezam=1) prosi serwer, żeby przez chwilę się nie restartował; ok() = warunki po ostatnim czekaniu, tuż przed odświeżeniem.
+  const reloadTo = async (next, ok) => {
     try {
       const r = await fetch("/", { cache: "no-store", signal: AbortSignal.timeout(10000) });
       if (!r.ok || !(await r.text()).includes(`APP_VERSION = "${next}"`)) return false;
+      const askedAt = Date.now();
+      if ((await askVersion("?odswiezam=1")) !== next || Date.now() - askedAt > 8000 || workLeft() || !ok()) return false; // serwer czeka 15 s; karta w tle mogła w tym czasie zamarznąć
       sessionStorage.setItem("ddf_reloaded_to", next);
     } catch { return false; }
     saveResultsRef.current?.();
@@ -7822,31 +7838,56 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => {
     const touch = () => { lastTouchRef.current = Date.now(); }, kinds = ["pointerdown", "keydown", "wheel"];
     for (const k of kinds) window.addEventListener(k, touch, { capture: true, passive: true });
-    const free = () => !runningRef.current && !startingRef.current && !autostartTimerRef.current && askBusyRef.current === 0;
+    const idle = () => !runningRef.current && !startingRef.current && !closingRef.current && !inUse(); // skaner zatrzymany albo dopiero czeka na wznowienie
     const t = setInterval(async () => {
-      if (!free()) return;
+      if (!idle() || workLeft()) return;
       const next = await newerVersion();
-      if (next && free()) await reloadTo(next);
+      if (next && idle()) await reloadTo(next, idle);
     }, testOverride("updateEveryMs", 2 * 60 * 1000));
     return () => { clearInterval(t); for (const k of kinds) window.removeEventListener(k, touch, { capture: true }); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // v6.71: jeden zegar wznawiania — po odświeżeniu strony i po odświeżeniu, które się nie udało. Gdy serwer albo bot jeszcze nie odpowiada,
+  // startLoop sam zamawia następną próbę za minutę, aż się uda albo ktoś wciśnie STOP (w v6.70 kończył po 10 próbach i nic o tym nie mówił).
+  const autostartTimerRef = useRef(null);
+  const stopSeqRef = useRef(0);      // rośnie przy każdym STOP — start, który akurat na coś czeka, widzi, że ma się wycofać
+  const planResume = (ms) => {
+    clearTimeout(autostartTimerRef.current);
+    if (!resumeSinceRef.current) setResume(Date.now());
+    autostartTimerRef.current = setTimeout(() => {
+      autostartTimerRef.current = null;
+      if (!autorunOn()) setResume(0); // STOP w innej karcie
+      else if (!runningRef.current) startLoopRef.current?.({ resume: true });
+    }, ms);
+  };
+
   // ── Continuous loop ────────────────────────────────────────────────────
-  const startLoop = async () => {
+  const startLoop = async ({ resume = false } = {}) => {
+    const stopSeq = stopSeqRef.current, stopped = () => { // v6.71: STOP w trakcie startu, w tej albo (przy wznawianiu) w innej karcie
+      if (resume && !autorunOn()) { setResume(0); return true; }
+      return stopSeqRef.current !== stopSeq;
+    };
     if (!hasAiRoute(geminiModel)) { addLog(`❌ ${noAiRouteMsg(geminiModel, "an")}`, "error"); setTab("settings"); return; }
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
     if (!hasAiRoute(strongModel, "ver")) { addLog(`❌ ${noAiRouteMsg(strongModel, "ver")}`, "error"); setTab("settings"); return; }
     if (botMode) {
       const bridge = await callDiscordBridge("config", { setup: discordBot, buyer: { ...buyer, rate: plnRate } });
       setBotStatus(bridge);
-      if (!bridge.ok) { addLog("❌ Bot Discord: " + describeDiscordError(bridge), "error"); setTab("settings"); botNotReadyRef.current = true; return; }
+      if (stopped() || runningRef.current || startingRef.current) return; // w tym czasie STOP albo drugi start (np. ręczny obok wznawiania)
+      if (!bridge.ok) {
+        addLog("❌ Bot Discord: " + describeDiscordError(bridge) + (resume ? " — spróbuję wznowić skanowanie za minutę" : ""), "error");
+        if (resume) planResume(testOverride("autostartRetryMs", 60000)); else setTab("settings"); // v6.71: przy wznawianiu nikt nie patrzy na kartę
+        return;
+      }
       bridgeChannelsRef.current = bridge.channels;
     } else if (!discordWebhook) { addLog("❌ Brak ustawień Discord", "error"); setTab("settings"); return; }
     if (runningRef.current || startingRef.current) return;
     startingRef.current = true;
     const gotLock = await acquireScanLock();
     startingRef.current = false;
+    if (stopped()) { if (gotLock) releaseScanLock(); return; }
     if (!gotLock) {
+      setResume(0); setRunning(false); setStopping(false); // v6.71: skanuje inna karta — ta jest podglądem i niczego nie wznawia
       setOtherTabActive(true);
       addLog("⛔ Skaner już działa w innej karcie tej przeglądarki — tu nie uruchamiam (ta karta jest tylko podglądem). Żeby skanować tutaj, zatrzymaj albo zamknij tamtą kartę.", "error");
       return;
@@ -7857,6 +7898,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
 
     sessionAbortRef.current = typeof AbortController !== "undefined" ? new AbortController() : null;
     runningRef.current = true;
+    setResume(0);
     try { localStorage.setItem("ddf_autorun", "1"); } catch {} // v5.12: po odświeżeniu strony skaner wznowi się sam
     setRunning(true);
     setStopping(false);
@@ -7896,22 +7938,26 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (!fastNow) n++;
       }
     } finally {
+      closingRef.current = true;
       runningRef.current = false;
       wakeAiWorker();
-      try { await workerDone; } catch {} // v6.3: czekamy, aż wykonawca AI odda ofertę do kolejki
-      cycleBudgetRef.current = null;
-      releaseScanLock();
-      sessionAbortRef.current = null;
-      persistPending();
-      persistOutbox();
-      if (reloadNext && autorunOn()) {
+      try {
+        try { await workerDone; } catch {} // v6.3: czekamy, aż wykonawca AI odda ofertę do kolejki
+        cycleBudgetRef.current = null;
+        releaseScanLock();
+        sessionAbortRef.current = null;
+        persistPending();
+        persistOutbox();
         // v6.70: do odświeżenia nie zgłaszamy serwerowi „zatrzymany” — gdyby nowa strona nie wstała, po 30 min przyjdzie na Discorda „skaner stoi”
-        if (!(await reloadTo(reloadNext))) setTimeout(() => { if (autorunOn()) startLoopRef.current?.(); else { setRunning(false); setStopping(false); } }, 1000); // serwer akurat nie odpowiada → dalej na tej wersji
-      } else {
-        setRunning(false);
-        setStopping(false);
-        addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
-      }
+        if (!(reloadNext && autorunOn() && await reloadTo(reloadNext, autorunOn))) {
+          if (reloadNext && autorunOn()) planResume(testOverride("autostartRetryMs", 60000)); // odświeżenie się nie udało → po zwykłej przerwie skanujemy dalej na tej wersji
+          else {
+            setRunning(false);
+            setStopping(false);
+            addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
+          }
+        }
+      } finally { closingRef.current = false; }
     }
   };
 
@@ -7920,7 +7966,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // anuluje pracę (i koszt) po stronie dostawcy AI, jeśli zapytanie już do niego dotarło.
   const stopLoop = () => {
     try { localStorage.removeItem("ddf_autorun"); } catch {} // świadomy STOP — bez autostartu po odświeżeniu
-    if (autostartTimerRef.current) { clearTimeout(autostartTimerRef.current); autostartTimerRef.current = null; if (!runningRef.current) addLog("⏹ Autostart anulowany", "info"); }
+    stopSeqRef.current++;
+    clearTimeout(autostartTimerRef.current); autostartTimerRef.current = null; setResume(0);
+    if (!runningRef.current && !closingRef.current) { // v6.71: skaner dopiero czekał na wznowienie
+      setRunning(false); setStopping(false);
+      addLog("⏹ Autostart anulowany", "info");
+      return;
+    }
     if (!runningRef.current) return;
     runningRef.current = false;
     setStopping(true);
@@ -7932,26 +7984,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // v5.12: autostart — jeśli skaner działał przed odświeżeniem/zamknięciem karty, wznawiamy go po 5 s
   const startLoopRef = useRef(null);
   startLoopRef.current = startLoop;
-  const autostartTimerRef = useRef(null);
-  const botNotReadyRef = useRef(false); // v6.70: start przerwany, bo serwer albo bot jeszcze nie odpowiadał
   useEffect(() => {
-    let flag = null;
-    try { flag = localStorage.getItem("ddf_autorun"); } catch {}
-    if (flag !== "1") return;
+    if (!autorunOn()) return;
     addLog("🔁 Autostart: skaner działał przed odświeżeniem strony — wznawiam za 5 s", "info");
-    // v6.70: po odświeżeniu nikt nie patrzy na kartę — gdy serwer albo bot jeszcze nie odpowiada, próbujemy co minutę, do 10 razy
-    const plan = (ms, left) => {
-      autostartTimerRef.current = setTimeout(() => {
-        autostartTimerRef.current = null;
-        if (runningRef.current || !autorunOn()) return;
-        botNotReadyRef.current = false;
-        startLoopRef.current?.();
-        if (left > 0) autostartTimerRef.current = setTimeout(() => { autostartTimerRef.current = null; if (botNotReadyRef.current && !runningRef.current && autorunOn()) plan(0, left - 1); }, testOverride("autostartRetryMs", 60000));
-      }, ms);
-    };
-    plan(5000, 10);
-    return () => { if (autostartTimerRef.current) clearTimeout(autostartTimerRef.current); };
-  }, []);
+    planResume(5000);
+    return () => clearTimeout(autostartTimerRef.current);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "Zacznij od zera": zapomnij widziane ogłoszenia, kolejkę i stan wyszukiwań. Następny start najpierw
   // zapamięta to, co jest teraz na Kleinanzeigen (bez analizy), a od kolejnego cyklu analizuje tylko nowe.
@@ -8043,6 +8081,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
               {/* START / STOP */}
               <div style={{ display: "flex", gap: 10 }}>
+                {!running && resuming && (
+                  <button onClick={stopLoop} title="Skaner działał przed odświeżeniem strony i sam wznowi pracę" style={{
+                    padding: "14px 16px", borderRadius: 10, border: "1px solid #ef444466", background: "#ef444418",
+                    color: "#f87171", fontWeight: 800, fontSize: 13,
+                  }}>⏹ Nie wznawiaj</button>
+                )}
                 {!running ? (
                   <button onClick={startLoop} style={{
                     flex: 1, padding: "14px 0", borderRadius: 10, border: "none",

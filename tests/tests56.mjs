@@ -169,9 +169,10 @@ await test("F10 zmiana ustawień działa od następnego cyklu", async () => {
   await app.start(); await app.waitLog(/Cykl #1 zakończony/);
   await app.page.getByRole("button", { name: "Trek Slash", exact: true }).click();
   await app.page.getByRole("button", { name: "Canyon Torque", exact: true }).click();
-  await app.waitUntil(() => (app.st.searchCalls.slash || 0) >= 1, 15000, "pobrano Trek Slash");
-  const torqueBefore = app.st.searchCalls.torque;
-  await app.waitLog(/Cykl #3 zakończony|Cykl #2 zakończony/);
+  // v6.71: przegląd, który ruszył między dwoma kliknięciami, ma jeszcze obie marki — liczymy od następnego
+  await app.waitUntil(() => (app.st.searchCalls.slash || 0) >= 3, 15000, "pobrano Trek Slash");
+  const torqueBefore = app.st.searchCalls.torque, slash = app.st.searchCalls.slash;
+  await app.waitUntil(() => app.st.searchCalls.slash >= slash + 2, 15000, "kolejne dwa przeglądy");
   await app.stop(); await app.waitStopped();
   assert.ok(app.st.searchCalls.torque <= torqueBefore + 0, "Canyon Torque nie pobierany po zmianie");
   await app.close();

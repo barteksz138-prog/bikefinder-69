@@ -14,7 +14,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-srv-"));
 process.env.DDF_DATA_DIR = path.join(TMP, "data");
 process.env.DDF_LOG_DIR = path.join(TMP, "logs");
 process.env.DDF_QUIET = "1";
-const { server, untar, applyFiles, scrapePage, loadBot } = await import(path.join(ROOT, "server.mjs"));
+const { server, untar, applyFiles, scrapePage, loadBot, restartWait } = await import(path.join(ROOT, "server.mjs"));
 await new Promise(r => server.listen(0, "127.0.0.1", r));
 const PORT = server.address().port;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -46,6 +46,8 @@ r = await fetch(`${BASE}/api/version`);
 { // v6.70: wersja strony, którą serwer poda — karta skanera porównuje ją ze swoją
   const v = await r.json(), page = await (await fetch(`${BASE}/`)).text(); assert.equal(v.local, true); assert.equal(v.restarting, false);
   assert.match(v.app, /^v\d+\.\d+ \(\d{4}-\d\d-\d\d\)$/); assert.ok(page.includes(`APP_VERSION = "${v.app}"`), "ta sama wersja co w podawanej stronie");
+  // v6.71: karta tuż przed odświeżeniem prosi, żeby serwer przez chwilę się nie restartował; zwykłe pytanie o wersję niczego nie wstrzymuje
+  assert.equal(restartWait(), 0); assert.equal((await (await fetch(`${BASE}/api/version?odswiezam=1`)).json()).app, v.app); assert.ok(restartWait() > 10000 && restartWait() <= 15000);
 }
 r = await fetch(`${BASE}/api/log?lines=5`);
 assert.equal(r.status, 200); assert.match(await r.text(), /\/api\/(discord|scrape|gemini) \d{3}/, "log zapytań");
