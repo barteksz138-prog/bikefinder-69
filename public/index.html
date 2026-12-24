@@ -8082,7 +8082,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (asked?.since !== h.since) { askedHolderRef.current = { since: h.since, at: Date.now() }; addLog(`⏳ Skaner działa ${placeOf(h)} albo właśnie się tam zamknął — sprawdzę za minutę`, "info"); }
         quit(); return later();
       }
-      return refuse(`${placeOf(h)}, więc tu nie uruchamiam — każda okazja przyszłaby dwa razy. Ta karta jest tylko podglądem. Żeby skanować tutaj, zatrzymaj go tam.`);
+      return refuse(`${placeOf(h)}, więc tu nie uruchamiam — każda okazja przyszłaby dwa razy. Ta karta jest tylko podglądem. Żeby skanować tutaj, ${h.kind === "tlo" ? "kliknij „Skanuj w tej karcie”" : "zatrzymaj go tam"}.`);
     }
     if (srv.offline) {
       quit(); addLog(`❌ Program na laptopie nie ${srv.error ? `pozwala skanować (${srv.error})` : "odpowiada"}, więc nie uruchamiam skanowania${resume ? " — spróbuję za minutę" : ". Sprawdź, czy działa (start-ukryty.vbs w folderze bikefinder)"}`, "error");
@@ -8242,7 +8242,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const moveStep = async (first, work) => { if (movingRef.current) return; movingRef.current = true; setAskMove(false); setMoving(first); try { await work(); } catch (e) { addLog(`❌ Przenoszenie skanera: ${e?.message || e}`, "error"); } finally { movingRef.current = false; setMoving(""); void lookAtServer(true); } };
   const moveToBackground = () => moveStep("Zatrzymuję skanowanie w tej karcie…", async () => {
     const { was, done } = await haltRef.current();
-    const stay = (why) => { addLog(`❌ Skaner nie przeszedł w tło: ${why}${was ? " Skanuję dalej w tej karcie." : ""}`, "error"); if (was) { movingRef.current = false; setMoving(""); void startLoopRef.current?.(); } };
+    const stay = (why) => { addLog(`❌ Skaner nie przeszedł w tło: ${why}${was ? " Skanuję dalej w tej karcie." : ""}`, "error"); if (was) { try { localStorage.setItem("ddf_autorun", "1"); } catch {} planResume(0); } }; // jak przy wznawianiu: gdy program jeszcze nie odpowiada, karta próbuje co minutę
     if (!done) return stay("ta karta nie skończyła zaczętego kroku. Spróbuj za chwilę.");
     setMoving("Uruchamiam ukryte okno i przenoszę do niego pamięć skanera. To trwa do 2 minut, nie zamykaj tej karty…");
     let r = await callBackground("start", { memory: allMemory() }, 4 * 60 * 1000);
@@ -8267,7 +8267,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const runBackground = (on) => moveStep(on ? "Uruchamiam skanowanie w tle…" : "Zatrzymuję skanowanie w tle…", async () => { const r = await callBackground("run", { on }, 90000); if (!r.ok) addLog(`❌ ${r.error}`, "error"); });
   useEffect(() => { // pamięć z ukrytego okna już wczytana i karta wstała — kopię w ukrytym profilu można skasować
     try { if (sessionStorage.getItem("okno_przejete") !== "1") return; } catch { return; }
-    void callBackground("received").then(r => { if (r.ok) { sessionStorage.removeItem("okno_przejete"); addLog("↩️ Skanowanie wróciło do tej karty razem z całą pamięcią", "success"); } });
+    void (async () => {
+      for (let i = 0; i < 60; i++) {
+        const r = await callBackground("received");
+        if (!r.lost) {
+          sessionStorage.removeItem("okno_przejete");
+          if (r.ok) { setView(v => v?.tlo ? { ...v, tlo: { ...v.tlo, left: false } } : v); addLog("↩️ Skanowanie wróciło do tej karty razem z całą pamięcią", "success"); }
+          return;
+        }
+        await new Promise(res => setTimeout(res, 10000)); // serwer się akurat restartuje
+      }
+    })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!autorunOn()) return;
@@ -8410,7 +8420,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               {/* v6.76: skaner w ukrytym oknie */}
               {tlo && !tlo.on && !elsewhere && !moving && !inBackground && (
                 <div data-testid="to-background" style={{ fontSize: 12, color: "#7c8aa0", lineHeight: 1.6 }}>
-                  {tlo.left ? <>⚠️ W ukrytym oknie została pamięć skanera, której żadna karta nie wczytała. <button onClick={moveHere} style={{ marginLeft: 6, padding: "4px 12px", borderRadius: 8, border: "1px solid #f59e0b55", background: "transparent", color: "#f59e0b", fontSize: 12, fontWeight: 600 }}>Wczytaj ją tutaj i skanuj</button></>
+                  {tlo.left && !running ? <>⚠️ W ukrytym oknie została pamięć skanera, której żadna karta nie wczytała. <button onClick={moveHere} style={{ marginLeft: 6, padding: "4px 12px", borderRadius: 8, border: "1px solid #f59e0b55", background: "transparent", color: "#f59e0b", fontSize: 12, fontWeight: 600 }}>Wczytaj ją tutaj i skanuj</button></>
                     : !tlo.chrome ? "🌙 Skanowanie w tle wymaga Chrome albo Edge na tym laptopie, a program ich nie widzi."
                     : !askMove ? <button onClick={() => setAskMove(true)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #1e3352", background: "transparent", color: "#94a3b8", fontSize: 12, fontWeight: 600 }}>🌙 Przenieś skanowanie w tło</button>
                     : <div style={{ background: "#0d1526", border: "1px solid #1a2d4a", borderRadius: 10, padding: "10px 14px", color: "#94a3b8" }}>
