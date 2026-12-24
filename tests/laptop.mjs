@@ -52,7 +52,7 @@ export async function openLaptop({ world, test = {}, env = {} } = {}) {
     },
     // Procesy ukrytego Chrome tego laptopa (po folderze profilu)
     chromes: () => fs.readdirSync("/proc").filter((d) => /^\d+$/.test(d)).filter((d) => { try { const a = fs.readFileSync(`/proc/${d}/cmdline`, "utf8"); return a.includes(path.join(dir, "okno")) && !a.includes("--type="); } catch { return false; } }).map(Number),
-    async close() { await lap.stop(); await new Promise((r) => ctl.close(r)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); },
+    async close() { await lap.stop(); await wait(() => !lap.chromes().length, 8000, "zamknięcie ukrytego Chrome").catch(() => {}); await new Promise((r) => ctl.close(r)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); },
   };
   return lap.start();
 }

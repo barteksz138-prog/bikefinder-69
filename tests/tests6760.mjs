@@ -20,18 +20,16 @@ const open = async ({ env = {}, tlo = {} } = {}) => {
   return w;
 };
 
-await test("Karta → tło → karta: jedna pamięć, żadnego powtórzonego alertu, klucz nie trafia na dysk programu; zabity Chrome i zabity serwer wracają same", async () => {
-  const w = await open(), { lap } = w;
+await test("Karta → tło → karta: cała pamięć w obie strony, żadnego powtórzonego alertu, klucz nie trafia na dysk programu; zabity Chrome i zabity serwer wracają same", async () => {
+  const w = await open(), { lap } = w, once = () => assert.deepEqual(w.deals().sort(), ads.slice(1, w.n).map((x) => x.id).sort(), "każda okazja raz"), back = async (x) => { await w.click(x, "↩️ Skanuj w tej karcie"); await x.waitLog(/Skanowanie wróciło do tej karty razem z całą pamięcią/, 40000); await x.waitLog(/Cykl #1 zakończony/, 20000); };
   try {
     const a = await w.card(); await w.fresh(); await a.waitQueueEmpty(); assert.equal((await w.tlo()).on, false);
-    await w.move(a); await w.on(); await lap.wait(async () => /Skaner działa w tle od .* Tę kartę możesz zamknąć/.test(await w.box(a)), 8000, "podgląd w karcie"); await w.fresh(); await a.waitUntil(async () => (await a.text()).includes("Wysłano na Discord: Canyon Torque CF dwa"), 8000, "dziennik tła w karcie");
-    assert.equal(await a.ls("ddf_autorun"), null, "odświeżona karta nie ruszy obok"); const ctx = a.ctx; await a.page.close();
-    const [pid] = lap.chromes(); process.kill(pid, "SIGKILL"); await lap.wait(() => { const [x] = lap.chromes(); return x && x !== pid; }, 20000, "nowy Chrome"); await w.on(); await w.fresh();
+    await w.move(a); await w.on(); await lap.wait(async () => /Skaner działa w tle od .* Tę kartę możesz zamknąć/.test(await w.box(a)), 8000, "podgląd w karcie"); await w.fresh(); await a.waitUntil(async () => (await a.text()).includes("Wysłano na Discord: Canyon Torque CF dwa"), 8000, "dziennik tła w karcie"); assert.equal(await a.ls("ddf_autorun"), null, "odświeżona karta nie ruszy obok");
+    await back(a); const t = await w.tlo(); assert.deepEqual([t.on, t.left, lap.chromes().length, fs.existsSync(lap.file("okno"))], [false, false, 0, false], "ukryty Chrome zamknięty, jego pamięć z kluczami skasowana"); assert.equal((await lap.get("/api/skaner")).holder.kind, "karta"); once();
+    assert.deepEqual(JSON.parse(await a.ls("ddf_seen")).map((x) => String(x.id)).filter((id) => ads.some((x) => x.id === id)).sort(), ads.slice(0, 3).map((x) => x.id)); assert.equal(JSON.parse(await a.ls("ddf_results")).length, 2, "wyniki z karty i z tła"); assert.equal(JSON.parse(await a.ls("ddf_cfg")).claudeKey, KEY);
+    await w.move(a); await w.on(); const { ctx } = a; await a.page.close(); const [pid] = lap.chromes(); process.kill(pid, "SIGKILL"); await lap.wait(() => { const [x] = lap.chromes(); return x && x !== pid; }, 20000, "nowy Chrome"); await w.on(); await w.fresh();
     await lap.stop(); await lap.wait(() => !lap.chromes().length, 8000, "Chrome bez serwera sam się zamyka"); await lap.start(); await w.on(); await w.fresh();
-    const b = await lap.tab({ ctx, keep: true }); await lap.wait(async () => /Skaner działa w tle/.test(await w.box(b)), 8000, "podgląd po ponownym otwarciu"); await w.click(b, "↩️ Skanuj w tej karcie"); await b.waitLog(/Skanowanie wróciło do tej karty razem z całą pamięcią/, 40000); await b.waitLog(/Cykl #1 zakończony/, 20000);
-    const t = await w.tlo(); assert.deepEqual([t.on, t.left, lap.chromes().length, fs.existsSync(lap.file("okno"))], [false, false, 0, false], "ukryty Chrome zamknięty, jego pamięć z kluczami skasowana"); assert.equal((await lap.get("/api/skaner")).holder.kind, "karta");
-    assert.deepEqual(JSON.parse(await b.ls("ddf_seen")).map((x) => String(x.id)).filter((id) => /^[12]0{8}/.test(id) || ads.some((x) => x.id === id)).sort(), ads.map((x) => x.id).sort()); assert.equal(JSON.parse(await b.ls("ddf_results")).length, 4); assert.equal(JSON.parse(await b.ls("ddf_cfg")).claudeKey, KEY);
-    assert.deepEqual(w.deals().sort(), ads.slice(1).map((x) => x.id).sort(), "każda okazja raz");
+    const b = await lap.tab({ ctx, keep: true }); await lap.wait(async () => /Skaner działa w tle/.test(await w.box(b)), 8000, "podgląd po ponownym otwarciu"); await back(b); once(); assert.equal(JSON.parse(await b.ls("ddf_cfg")).claudeKey, KEY);
     const files = ["data", "logs"].flatMap((d) => fs.readdirSync(lap.file(d), { recursive: true }).map((f) => lap.file(d, String(f)))).filter((f) => fs.statSync(f).isFile()); assert.ok(files.length >= 4); for (const f of files) assert.ok(!fs.readFileSync(f, "utf8").includes(KEY), path.basename(f)); assert.ok(!lap.out().includes(KEY)); assert.deepEqual(lap.st.errors, []);
   } finally { await lap.close(); }
 });
