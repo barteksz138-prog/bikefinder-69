@@ -75,8 +75,9 @@ await test("v6.44: prompt dla Claude z panelu — przycisk w obu panelach, okno,
   const env = { DISCORD_GUILD_ID: GUILD, DISCORD_FEEDBACK_CHANNEL_ID: FEED };
   const opts = { env, store: svc.store, defer: () => ({ type: 5 }), queueCheck: () => "queued" };
   const ids = (r) => r.data.components.map((row) => row.components.map(c => c.custom_id));
-  const PANEL = [["bike:check", "say:open:0", "near:all", "mag:list"], ["bike:prompt", "bike:download:0"]];
-  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), PANEL, "v6.46: jeden panel; v6.64: tłumacz i odbiory; v6.67: magazyn");
+  const PANEL = [["bike:check", "say:open:0", "near:all", "mag:list"], ["bike:prompt", "bike:download:0", "skan:stan"]];
+  assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }), opts)), PANEL, "v6.46: jeden panel; v6.64: tłumacz i odbiory; v6.67: magazyn; v6.75: stan skanera");
+  assert.match(interactionResponse(inter(3, { custom_id: "skan:stan" }), opts).data.content, /nie ma jeszcze modułu|tylko osoba zarządzająca/, "v6.75: bez modułu stanu bot odpowiada, a nie milczy");
   assert.deepEqual(ids(interactionResponse(inter(2, { name: "panel" }, { channel_id: FEED }), opts)), PANEL);
   const m = interactionResponse(inter(3, { custom_id: "bike:prompt" }), opts);
   assert.equal(m.type, 9); assert.equal(m.data.custom_id, "bike:prompt-save");
@@ -225,7 +226,7 @@ await test("Gateway: HELLO → IDENTIFY, READY → rejestracja /panel, kliknięc
   assert.equal(ws.sent[0].op, 2); assert.equal(ws.sent[0].d.token, CFG.token); assert.equal(ws.sent[0].d.intents, 1);
   ws.emit({ op: 0, s: 1, t: "READY", d: { application: { id: "app1" }, user: { username: "BikeBot" } } });
   await tick();
-  assert.ok(f.calls.some(c => c.method === "PUT" && c.url.endsWith(`/applications/app1/guilds/${GUILD}/commands`) && c.body[0].name === "panel" && c.body[1].name === "ustaw"), "v6.46: /ustaw rejestrowane");
+  assert.ok(f.calls.some(c => c.method === "PUT" && c.url.endsWith(`/applications/app1/guilds/${GUILD}/commands`) && c.body[0].name === "panel" && c.body[1].name === "ustaw" && c.body.some((x) => x.name === "skaner" && x.default_member_permissions === "32")), "v6.46: /ustaw, v6.75: /skaner rejestrowane");
   assert.equal(svc.status().connected, true);
   // zapisana ocena → „Sprawdź rower” z linkiem odpowiada od razu z magazynu (odpowiedź odroczona + edycja)
   const ev = makeEvaluation(evalIn);

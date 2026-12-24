@@ -37,13 +37,47 @@ let browser;
 export const getBrowser = async () => (browser ||= await chromium.launch());
 export const closeBrowser = async () => { if (browser) await browser.close(); };
 
+// Odpowiedzi „świata” na zapytania skanera — wspólne dla openApp i tests/laptop.mjs (v6.75)
+export async function scrapeReply(world, st, target) {
+  if (target.includes("/s-anzeige/")) {
+    const id = (target.match(/\/(\d{7,})(?:-|$)/) || [])[1]; // v6.4: także krótki adres /s-anzeige/<numer> (nocne sprawdzanie cen)
+    st.detailCalls.push(id);
+    const d = world.detail ? await world.detail(id, st) : { desc: "Sehr gepflegtes Bike, Fox 38, SRAM GX, Größe L, regelmäßig gewartet, Rechnung vorhanden, kleine Kratzer am Rahmen, sonst top. Abholung." };
+    if (d.status) return { status: d.status, body: d.body || "" };
+    return { body: detailHtml(d.price === undefined && st.cardPrices[id] != null ? { ...d, price: st.cardPrices[id] } : d) }; // price: null → strona bez ceny
+  }
+  // v6.40: lista kategorii (tryb próbny) — osobny klucz „feed”, żeby nie mieszać się z licznikami wyszukiwań
+  const feedKind = /\/c217\+fahrraeder\.type_s:mountainbike$/.test(target) ? "feed" : /\/c217\+fahrraeder\.type_s:\(cross/.test(target) ? "feedroad"
+    : /\/c217\+fahrraeder\.type_s:\(bmx/.test(target) ? "feeddirt" : /\/c217\+fahrraeder\.type_s:ebike$/.test(target) ? "feedebike" : null; // v6.48: + dirty, e-bike
+  const key = feedKind || (/Trek%20Slash|Trek Slash/.test(target) ? "slash" : /Canyon%20Torque|Canyon Torque/.test(target) ? "torque" : "other");
+  st.searchCalls[key] = (st.searchCalls[key] || 0) + 1;
+  if (feedKind && !world.feed) return { body: "<html><body></body></html>" };
+  const cards = await (feedKind ? world.feed(feedKind, st.searchCalls[key], st, decodeURIComponent(target)) : world.search(key, st.searchCalls[key], st, decodeURIComponent(target))); // v6.3: + adres wyszukiwania; v6.48: może być Promise (wolne wyszukiwanie)
+  if (cards && cards.status) return { status: cards.status, headers: cards.headers, body: "" }; // v6.15: blokada wyszukiwania (np. 403)
+  for (const c of cards) st.cardPrices[c.id] = c.price; // v5.14: strona ogłoszenia pokazuje tę samą cenę co karta (jak na prawdziwym Kleinanzeigen)
+  return { body: `<html><body>${cards.map(card).join("")}</body></html>` };
+}
+export async function aiReply(world, st, body) {
+  if (body.provider === "groq") { st.groqReqs.push(body); return { status: 200, json: world.groq ? world.groq(body, st) : groqResp("full") }; }
+  st.aiReqs.push(body);
+  const r = await world.ai(body, st);
+  if (r && r.__delay) await new Promise(res => setTimeout(res, r.__delay));
+  return { status: (r && r.__status) || 200, json: r && r.__json !== undefined ? r.__json : r };
+}
+export const newState = () => ({ searchCalls: {}, aiReqs: [], discord: [], detailCalls: [], errors: [], groqReqs: [], cardPrices: {} });
+// Strona z testowej kompilacji bez internetu: React z atrapy w środku; test → window.__DDF_TEST
+export const pageHtml = (test) => { let n = 0; return html.replace(/<script src="https:\/\/cdnjs[^>]*><\/script>/g, () => n++ ? "" : `<script>${test ? `window.__DDF_TEST = ${JSON.stringify(test)};` : ""}</script><script>${shim}</script>`); };
+export const testCfg = (cfg = {}) => ({ claudeKey: "sk-ant-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
+  uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, fastLane: false, giantV649: true, solV645: true, filterV655: true, verV655: true, verV657: true, verV660: true,
+  nightCheckHour: (new Date().getHours() + 12) % 24, ...cfg }); // v6.55: noc zawsze „za 12 h” — testy uruchomione między 2:00 a 7:00 trafiały w prawdziwe nocne sprawdzanie i dawały fałszywe błędy // v6.49: giantV649 — bez jednorazowego zaznaczenia Giant // v6.48: fastLane — stare testy na dawnym cyklu // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev
+
 // world: { search(bikeKey, n, st) -> [cards], detail(id, st) -> {desc, price?} | {status}, ai(body, st) -> json | {status, json}, discord(body, st) -> {ok,status,...} }
 // v6.70: world.version(n, st) → odpowiedź /api/version (brak = 404, jak na Vercelu); world.page(html, n) → strona podana przy n-tym wejściu; test → window.__DDF_TEST od pierwszego wejścia
 export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
   const b = await getBrowser();
   const ctx = keepContext || await b.newContext({ viewport: { width: 1300, height: 900 } });
   const page = await ctx.newPage();
-  const st = { searchCalls: {}, aiReqs: [], discord: [], detailCalls: [], errors: [], groqReqs: [], cardPrices: {} };
+  const st = newState();
   page.on("pageerror", e => { st.errors.push(e.message); console.log("PAGEERROR", e.message); });
   await page.route("**/*", async (route) => {
     const req = route.request();
@@ -60,34 +94,20 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(world.version(st.versionAsks, st)) });
     }
     if (url.startsWith("http://app.localhost/api/scrape")) {
-      const target = decodeURIComponent(new URL(url).searchParams.get("url"));
-      if (target.includes("/s-anzeige/")) {
-        const id = (target.match(/\/(\d{7,})(?:-|$)/) || [])[1]; // v6.4: także krótki adres /s-anzeige/<numer> (nocne sprawdzanie cen)
-        st.detailCalls.push(id);
-        const d = world.detail ? await world.detail(id, st) : { desc: "Sehr gepflegtes Bike, Fox 38, SRAM GX, Größe L, regelmäßig gewartet, Rechnung vorhanden, kleine Kratzer am Rahmen, sonst top. Abholung." };
-        if (d.status) return route.fulfill({ status: d.status, body: d.body || "", contentType: "text/html" });
-        const withPrice = d.price === undefined && st.cardPrices[id] != null ? { ...d, price: st.cardPrices[id] } : d; // price: null → strona bez ceny
-        return route.fulfill({ body: detailHtml(withPrice), contentType: "text/html" });
-      }
-      // v6.40: lista kategorii (tryb próbny) — osobny klucz „feed”, żeby nie mieszać się z licznikami wyszukiwań
-      const feedKind = /\/c217\+fahrraeder\.type_s:mountainbike$/.test(target) ? "feed" : /\/c217\+fahrraeder\.type_s:\(cross/.test(target) ? "feedroad"
-        : /\/c217\+fahrraeder\.type_s:\(bmx/.test(target) ? "feeddirt" : /\/c217\+fahrraeder\.type_s:ebike$/.test(target) ? "feedebike" : null; // v6.48: + dirty, e-bike
-      const key = feedKind || (/Trek%20Slash|Trek Slash/.test(target) ? "slash" : /Canyon%20Torque|Canyon Torque/.test(target) ? "torque" : "other");
-      if (feedKind && !world.feed) { st.searchCalls[key] = (st.searchCalls[key] || 0) + 1; return route.fulfill({ body: "<html><body></body></html>", contentType: "text/html" }); }
-      st.searchCalls[key] = (st.searchCalls[key] || 0) + 1;
-      const cards = await (feedKind ? world.feed(feedKind, st.searchCalls[key], st, decodeURIComponent(target)) : world.search(key, st.searchCalls[key], st, decodeURIComponent(target))); // v6.3: + adres wyszukiwania; v6.48: może być Promise (wolne wyszukiwanie)
-      if (cards && cards.status) return route.fulfill({ status: cards.status, headers: cards.headers, body: "", contentType: "text/html" }); // v6.15: blokada wyszukiwania (np. 403)
-      for (const c of cards) st.cardPrices[c.id] = c.price; // v5.14: strona ogłoszenia pokazuje tę samą cenę co karta (jak na prawdziwym Kleinanzeigen)
-      return route.fulfill({ body: `<html><body>${cards.map(card).join("")}</body></html>`, contentType: "text/html" });
+      const r = await scrapeReply(world, st, decodeURIComponent(new URL(url).searchParams.get("url")));
+      return route.fulfill({ status: r.status || 200, headers: r.headers, body: r.body, contentType: "text/html" });
     }
     if (url.startsWith("http://app.localhost/api/gemini")) {
-      const body = JSON.parse(req.postData());
-      if (body.provider === "groq") { st.groqReqs.push(body); return route.fulfill({ contentType: "application/json", body: JSON.stringify(world.groq ? world.groq(body, st) : groqResp("full")) }); }
-      st.aiReqs.push(body);
-      const r = await world.ai(body, st);
-      if (r && r.__delay) await new Promise(res => setTimeout(res, r.__delay));
-      const json = r && r.__json !== undefined ? r.__json : r;
-      return route.fulfill({ status: (r && r.__status) || 200, contentType: "application/json", body: JSON.stringify(json) }).catch(() => {});
+      const r = await aiReply(world, st, JSON.parse(req.postData()));
+      return route.fulfill({ status: r.status, contentType: "application/json", body: JSON.stringify(r.json) }).catch(() => {});
+    }
+    if (url.startsWith("http://app.localhost/api/skaner")) { // v6.75: world.scanner = moduł blokady, wspólny dla kilku okien; bez niego 404, jak na Vercelu i starszym serwerze. world.scannerDown() = serwer nie odpowiada
+      if (!world?.scanner) return route.fulfill({ status: 404, body: "" });
+      if (world.scannerDown?.()) return route.abort();
+      const q = new URL(url).searchParams, b = req.method() === "POST" ? JSON.parse(req.postData()) : null;
+      if (b) (st.scannerCalls ||= []).push(b);
+      const r = b ? world.scanner[b.action](b) : world.scanner.view({ id: q.get("okno"), profile: q.get("profil"), have: Number(q.get("mam")) || 0, watch: q.get("patrze") === "1" });
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(r) }).catch(() => {});
     }
     if (url.startsWith("http://app.localhost/api/heartbeat")) { // v6.44: znak życia skanera dla serwera (powiadomienie „skaner stoi”)
       (st.heartbeats ||= []).push(JSON.parse(req.postData() || "{}"));
@@ -113,9 +133,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
     }
     return route.fulfill({ status: 404, body: "" });
   });
-  const fullCfg = { claudeKey: "sk-ant-test", discordWebhook: "https://discord.com/api/webhooks/1/x",
-    uncertainWebhook: "https://discord.com/api/webhooks/2/y", selectedBikes: ["canyon_torque"], feedTrial: false, fastLane: false, giantV649: true, solV645: true, filterV655: true, verV655: true, verV657: true, verV660: true,
-    nightCheckHour: (new Date().getHours() + 12) % 24, ...cfg }; // v6.55: noc zawsze „za 12 h” — testy uruchomione między 2:00 a 7:00 trafiały w prawdziwe nocne sprawdzanie i dawały fałszywe błędy // v6.49: giantV649 — bez jednorazowego zaznaczenia Giant // v6.48: fastLane — stare testy na dawnym cyklu // v6.45: solV645 — stare testy kolejki dostawców bez przestawienia CheapDev na Sol // v6.57: verV657 — bez jednorazowego przestawienia weryfikacji przez klucz Anthropic na Haiku
+  const fullCfg = testCfg(cfg);
   if (!keepContext) {
     await page.addInitScript(({ c, extra }) => {
       if (!sessionStorage.getItem("__init")) {
@@ -129,6 +147,10 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
   if (test) await page.addInitScript((t) => { window.__DDF_TEST = t; }, test);
   await page.goto("http://app.localhost/");
   await page.waitForTimeout(300);
+  return pageApi({ page, st, ctx, keepContext });
+}
+// Obsługa otwartej karty skanera
+export function pageApi({ page, st, ctx, keepContext }) {
   const api = {
     page, st, ctx,
     text: () => page.evaluate(() => document.body.innerText),

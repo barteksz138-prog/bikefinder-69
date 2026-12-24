@@ -1590,6 +1590,19 @@ const withCurrentSecrets = (cfgText, currentText) => {
   delete c.kopiaBezKluczy;
   return JSON.stringify(c);
 };
+// v6.75: jedno skanujące okno na cały laptop (blokada na serwerze, lib/scanner.mjs)
+const randomId = () => { try { return crypto.randomUUID(); } catch { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; } };
+const keptId = (store, key) => { // numer okna przeżywa odświeżenie karty, numer profilu — zamknięcie przeglądarki. Bez „ddf_” w nazwie, żeby nie wchodziły do kopii pamięci.
+  try { const s = window[store], old = s.getItem(key); if (/^[\w-]{8,64}$/.test(old || "")) return old; const id = randomId(); s.setItem(key, id); return id; } catch { return randomId(); }
+};
+const browserName = () => { const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : ""; return /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : "Chrome"; };
+const SCANNER_KEEP_MS = 20 * 1000;        // co ile okno odnawia blokadę
+const SCANNER_STATE_MS = 60 * 1000;       // co ile oddaje przy tym stan (dziennik, kolejka, wyniki); częściej tylko, gdy ktoś patrzy
+const SCANNER_WATCHED_MS = 4 * 1000;
+const VIEW_EVERY_MS = 5 * 1000;           // co ile podgląd pyta o stan
+// Wszystkie klucze, webhooki i token z ustawień — wycinane z tekstów, które idą do podglądu
+const secretsOf = (c) => [...new Set([...SECRET_CFG_KEYS.flatMap(k => String(c[k] || "").split(/[\s,;]+/)), String(c.discordBot?.token || "")])].filter(x => x.length >= 8);
+const withoutKeys = (text, secrets) => secrets.reduce((t, x) => t.split(x).join("[klucz]"), text);
 // v6.44: problemy, po których przychodzi komunikat „działa znowu” (inne — np. pełna pamięć przeglądarki — bez niego)
 const STATUS_LABELS = {
   scrape_blocked: "wyszukiwania Kleinanzeigen", scrape_402: "pobieranie stron Kleinanzeigen (HTTP 402)", price_parse: "odczyt cen na liście wyników",
@@ -2391,7 +2404,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.74 (2026-12-24)";
+const APP_VERSION = "v6.75 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3017,10 +3030,6 @@ function App() {
   // v6.36: log przewija się sam tylko wtedy, gdy jest na samym dole (jak czat w Messengerze); przewija tylko okno logu, nie stronę
   const logBoxRef = useRef(null);
   const logAtBottomRef = useRef(true);
-  useLayoutEffect(() => {
-    const el = logBoxRef.current;
-    if (el && logAtBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [logs]);
   const saveResultsRef = useRef(null); // v6.70: zapis od razu, bez sekundy zwłoki — tuż przed samodzielnym odświeżeniem karty
   useEffect(() => {
     const save = saveResultsRef.current = () => {
@@ -3293,7 +3302,11 @@ function App() {
   // v5.12: dziennik ważnych zdarzeń (błędy, blokady, wysłane alerty, start/stop) — w localStorage, przeżywa odświeżenie
   const [events, setEvents] = useState(() => { try { const e = JSON.parse(localStorage.getItem("ddf_events") || "[]"); return Array.isArray(e) ? e : []; } catch { return []; } });
   const [showEvents, setShowEvents] = useState(false);
+  const logRingRef = useRef([]); // v6.75: ostatnie linie z numerami (rosną także po odświeżeniu karty) — serwer dostaje tylko te, których nie ma
   const addLog = useCallback((msg, type = "info") => {
+    const at = Date.now(), ring = logRingRef.current;
+    ring.push({ n: Math.max((ring.at(-1)?.n || 0) + 1, at * 100), at, type, msg: String(msg) });
+    if (ring.length > 500) ring.splice(0, ring.length - 500);
     setLogs(prev => [...prev.slice(-499), {
       time: new Date().toLocaleTimeString("pl-PL"), msg, type,
     }]);
@@ -3354,10 +3367,12 @@ function App() {
   // w data/kopie. Stara strona na Vercelu nie ma tego adresu — tam nic się nie dzieje.
   const [autoBackup, setAutoBackup] = useState(() => { try { return JSON.parse(localStorage.getItem("ddf_backup") || "null"); } catch { return null; } });
   const autoBackupBusyRef = useRef(false);
+  const foreignRef = useRef(false); // v6.75: skanuje okno w innej przeglądarce albo w tle — ta karta ma inną, nieaktualną pamięć i ustawienia
+  const viewingRef = useRef(false); // v6.75: skanuje jakiekolwiek inne okno, ta karta jest podglądem
   const runAutoBackup = async () => {
     const day = localDayKey();
     let last = null; try { last = JSON.parse(localStorage.getItem("ddf_backup") || "null"); } catch {}
-    if (autoBackupBusyRef.current || last?.day === day || !localStorage.getItem("ddf_cfg")) return;
+    if (autoBackupBusyRef.current || last?.day === day || !localStorage.getItem("ddf_cfg") || foreignRef.current) return; // v6.75: pamięć ma okno, które skanuje
     autoBackupBusyRef.current = true;
     try {
       const data = {};
@@ -3556,15 +3571,18 @@ function App() {
       return { ok: false, status: 0, retryAfter: null, error: e?.message || "błąd sieci" };
     }
   };
+  const [winId] = useState(() => keptId("sessionStorage", "okno_id")), [profileId] = useState(() => keptId("localStorage", "okno_profil")); // v6.75
+  const loseLockRef = useRef(null);
   const callDiscordBridge = async (action, data = {}) => {
     try {
       const response = await fetch("/api/discord-bridge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, ...data }),
+        body: JSON.stringify({ action, ...data, ...(action === "publish" && !data.test ? { okno: winId } : {}) }),
         signal: requestSignal(DISCORD_TIMEOUT_MS, false),
       });
       const result = await response.json().catch(() => null);
+      if (result?.lost) loseLockRef.current?.(); // v6.75: skanuje już inne okno
       return result || { ok: false, status: response.status, error: "Niepoprawna odpowiedź połączenia z botem" };
     } catch (e) {
       return { ok: false, status: 0, error: e?.message || "błąd sieci" };
@@ -7689,7 +7707,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (!botMode) return;
     const stop = new AbortController();
     (async () => {
+      await new Promise(res => setTimeout(res, 0)); await firstLookRef.current; // v6.75: najpierw wiadomo, kto skanuje
       while (!stop.signal.aborted) {
+        if (foreignRef.current) { await new Promise(res => setTimeout(res, 5000)); continue; } // v6.75: zlecenia bierze okno, które skanuje
         let r = null;
         try {
           const resp = await fetch("/api/reply-wait", { method: "POST", signal: stop.signal });
@@ -7732,6 +7752,128 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }).catch(() => resolve(true));
   });
   const releaseScanLock = () => { try { lockReleaseRef.current?.(); } catch {} lockReleaseRef.current = null; };
+
+  // ── v6.75 (skaner w tle, kroki 1 i 2 planu): JEDNO OKNO NA CAŁY LAPTOP I STAN DO WGLĄDU ──
+  // Web Locks widzą tylko tę przeglądarkę, więc drugą blokadę trzyma serwer (/api/skaner, lib/scanner.mjs). Skanujące okno odnawia ją co 20 s, a raz na minutę
+  // (gdy ktoś patrzy — co 4 s) dokłada stan: dziennik, kolejkę, wyniki i to, co właśnie robi. Bez kluczy. Gdy serwer nie zna tego adresu (Vercel, starsza wersja),
+  // zostaje sama blokada przeglądarki.
+  const secretsRef = useRef([]);
+  secretsRef.current = secretsOf({ claudeKey, freemodelKey, apiduckKey, cheapdevKey, groqClassifierKey, discordWebhook, uncertainWebhook, statusWebhook, nearWebhook, roadWebhook, discordBot });
+  const scannerChainRef = useRef(Promise.resolve()); // po kolei: spóźnione „oddaję” po STOP nie może skasować blokady wziętej przez następny start
+  const callScanner = (action, data = () => ({})) => {
+    const p = scannerChainRef.current.then(async () => {
+      let r;
+      try {
+        r = await fetch("/api/skaner", { method: "POST", headers: { "Content-Type": "application/json" }, body: withoutKeys(JSON.stringify({ action, id: winId, ...data() }), secretsRef.current), signal: AbortSignal.timeout(8000) });
+      } catch { return { ok: false, offline: true }; }
+      const j = await r.json().catch(() => null);
+      return j && typeof j === "object" && (r.ok || j.holder) ? j : { ok: false, none: true };
+    });
+    scannerChainRef.current = p.catch(() => {});
+    return p;
+  };
+  const whoAmI = { profile: profileId, kind: "karta", browser: browserName() };
+  const placeOf = (h) => h.kind === "tlo" ? "w tle" : h.sameBrowser ? "w innej karcie tej przeglądarki" : h.browser && h.browser !== browserName() ? `w przeglądarce ${h.browser}` : `w innym profilu ${h.browser || "przeglądarki"}`;
+  const takeServerLock = async () => { // restart serwera po aktualizacji trwa kilka sekund — trzy próby
+    for (let i = 1; ; i++) {
+      const r = await callScanner("take", () => ({ ...whoAmI, webLock: Boolean(lockReleaseRef.current) }));
+      if (r.ok) { serverAckRef.current = { ...r, need: true }; }
+      if (!r.offline || i >= 3) return r;
+      await new Promise(res => setTimeout(res, testOverride("scannerRetryMs", 3000)));
+    }
+  };
+  const relayRows = () => relayOrder.map(p => ({
+    name: RELAY_INFO[p].label, has: !!relayKeyOf(p), paused: !!relayKeyOf(p) && p !== "anthropic" && Date.now() < (relayPauseUntilRef.current[RELAY_INFO[p].label] || 0),
+    an: relayModels[p]?.an || null, ver: relayModels[p]?.ver || null,
+  }));
+  const discordRows = () => [["Okazje", discordWebhook, true], ["Niepewne", uncertainWebhook, false], ["Na granicy", nearWebhook, false], ["Problemy", statusWebhook, false]].map(([name, v, need]) => ({ name, on: Boolean(v), need }));
+  const resultsRevRef = useRef(0), resultsRef = useRef(results);
+  resultsRef.current = results;
+  useEffect(() => { resultsRevRef.current = Date.now(); }, [results]);
+  const scannerStateRef = useRef(null); // zawsze z ostatniego przerysowania
+  scannerStateRef.current = () => ({
+    app: APP_VERSION, cycle: cycleNum, stats, stopping, pending: pendingRef.current.size, outbox: outboxRef.current.length, seen: seenIdsRef.current.size, searches: [selectedBikes.length, BIKE_MODELS.length], lastCycleMs,
+    status: scanStatusRef.current, ai: aiStatusRef.current.filter(Boolean), activityAt: lastActivityRef.current || null, spend: aiSpendRef.current.usd * USD_PLN_RATE, budget: aiBudgetPln, relays: relayRows(), discord: discordRows(),
+    jobs: [...pendingRef.current.values()].slice(0, 40).map(j => ({ title: j.listing.title, price: j.listing.price ?? null, href: j.listing.href, bike: j.listing.bike, stage: j.stage, at: j.addedAt })),
+    waiting: outboxRef.current.slice(0, 20).map(o => ({ kind: o.kind, title: o.listing?.title || "", price: o.listing?.price ?? null, tries: o.tries || 0 })),
+    events: events.slice(-150),
+  });
+  const viewResults = () => resultsRef.current.slice(0, RESULTS_MAX).map(({ id, status, timestamp, at, listing: l, analysis: a }) => ({ id, status, timestamp, at, listing: { href: l.href, title: l.title, price: l.price ?? null, bike: l.bike },
+    analysis: a ? { typ_roweru: a.typ_roweru, decyzja: a.decyzja, przewidywany_zysk: a.przewidywany_zysk, krotki_opis: String(a.krotki_opis || "").slice(0, 700), _verified: a._verified, _escalated: a._escalated, _photos: a._photos } : null }));
+  const serverAckRef = useRef({}); // ostatnia odpowiedź serwera: które wyniki ma (resRev), czy brakuje mu stanu (need) i czy ktoś patrzy (watched)
+  const stateSentAtRef = useRef(0), logSentRef = useRef(0); // logSentRef = ostatnia linia dziennika, którą serwer już dostał
+  const keepServerRef = useRef(null);
+  keepServerRef.current = async (now = false) => {
+    const has = serverAckRef.current, full = now || has.watched || has.need || Date.now() - stateSentAtRef.current >= testOverride("scannerStateMs", SCANNER_STATE_MS);
+    let lastLine = 0;
+    const r = await callScanner("keep", () => {
+      if (!full) return whoAmI;
+      const rev = resultsRevRef.current, log = logRingRef.current.filter(l => l.n > logSentRef.current);
+      lastLine = log.at(-1)?.n || 0;
+      return { ...whoAmI, state: scannerStateRef.current(), log, ...(serverAckRef.current.resRev === rev ? {} : { results: viewResults(), resRev: rev }) };
+    });
+    if (r.ok) { serverAckRef.current = r; if (full) { stateSentAtRef.current = Date.now(); logSentRef.current = Math.max(logSentRef.current, lastLine); } }
+    else if (r.holder) loseLock(r.holder);
+  };
+  useEffect(() => {
+    if (!running) return;
+    let alive = true, timer = null;
+    const turn = async () => {
+      if (runningRef.current) try { await keepServerRef.current(); } catch {}
+      if (alive) timer = setTimeout(turn, serverAckRef.current.watched ? testOverride("scannerWatchedMs", SCANNER_WATCHED_MS) : testOverride("scannerKeepMs", SCANNER_KEEP_MS));
+    };
+    turn();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Skanuje już inne okno (to spało albo zawisło na ponad 3 min): kończymy jak przy STOP. Bez autostartu, bo pamięć tej karty jest już nieaktualna.
+  const loseLock = (holder = null) => {
+    if (!runningRef.current) return;
+    addLog(`⛔ Skaner działa teraz ${holder ? placeOf(holder) : "w innym oknie"}, więc tu się zatrzymuje — inaczej każda okazja przychodziłaby dwa razy`, "error");
+    stopLoop();
+  };
+  loseLockRef.current = loseLock;
+  const reloadingRef = useRef(false); // własne odświeżenie: blokada czeka na tę samą kartę
+  useEffect(() => { // zamknięcie karty oddaje blokadę od razu, bez czekania 3 min
+    const bye = () => { if (serverAckRef.current.ok && runningRef.current && !reloadingRef.current) try { navigator.sendBeacon("/api/skaner", new Blob([JSON.stringify({ action: "free", id: winId })], { type: "application/json" })); } catch {} };
+    window.addEventListener("pagehide", bye);
+    return () => window.removeEventListener("pagehide", bye);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Podgląd: gdy skanuje inne okno, ta karta pokazuje jego dziennik, kolejkę i wyniki
+  const [view, setView] = useState(null); // { holder, state }
+  const viewRevRef = useRef(0);
+  const lookAtServer = async (watch = false) => {
+    let j = null;
+    try {
+      const r = await fetch(`/api/skaner?okno=${winId}&profil=${profileId}&mam=${viewRevRef.current}${watch ? "&patrze=1" : ""}`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      j = r.ok ? await r.json() : null;
+    } catch {}
+    if (!j?.ok) return null;
+    const other = !runningRef.current && j.holder && !j.holder.mine ? j.holder : null;
+    viewingRef.current = Boolean(other); foreignRef.current = Boolean(other && !other.sameBrowser);
+    viewRevRef.current = other ? j.rev : 0;
+    setView(v => other ? { holder: other, state: "state" in j ? j.state : v?.state || null } : null);
+    return other;
+  };
+  const firstLookRef = useRef(null);
+  useEffect(() => {
+    let alive = true, timer = null;
+    const look = async () => {
+      clearTimeout(timer);
+      if (!runningRef.current && document.visibilityState !== "hidden") await lookAtServer(true);
+      if (alive) { clearTimeout(timer); timer = setTimeout(look, testOverride("viewEveryMs", VIEW_EVERY_MS)); }
+    };
+    firstLookRef.current = lookAtServer(document.visibilityState !== "hidden");
+    void firstLookRef.current.then(look);
+    const back = () => { if (document.visibilityState !== "hidden") void look(); };
+    document.addEventListener("visibilitychange", back);
+    return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const elsewhere = !running && view ? view.holder : null; // kto skanuje, gdy nie ta karta
+  const [ownLog, setOwnLog] = useState(false);             // w podglądzie: dziennik tej karty zamiast skanera
+  const remote = elsewhere ? view.state : null;
+  const shownLogs = remote && !ownLog ? remote.logs || [] : logs, shownResults = remote ? remote.results || [] : results;
+  useLayoutEffect(() => { const el = logBoxRef.current; if (el && logAtBottomRef.current) el.scrollTop = el.scrollHeight; }, [shownLogs]); // v6.36
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.locks?.query) return;
     const check = () => {
@@ -7748,7 +7890,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => {
     if (!botMode && !cfg.discordBot?.on) return;
     let alive = true;
-    const push = async () => { const r = await callDiscordBridge("config", { setup: discordBot, buyer: { ...buyer, rate: plnRate } }); if (alive) setBotStatus(r); };
+    const push = async () => { await firstLookRef.current; if (!alive || foreignRef.current) return; const r = await callDiscordBridge("config", { setup: discordBot, buyer: { ...buyer, rate: plnRate } }); if (alive) setBotStatus(r); };
     const t1 = setTimeout(push, 700);
     const t2 = botMode ? setInterval(push, 30000) : null;
     return () => { alive = false; clearTimeout(t1); if (t2) clearInterval(t2); };
@@ -7758,7 +7900,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => {
     if (!botMode) return;
     const t = setInterval(() => {
-      if (!statsDirtyRef.current) return;
+      if (!statsDirtyRef.current || viewingRef.current) return; // v6.75: liczniki dnia prowadzi okno, które skanuje
       statsDirtyRef.current = false;
       const all = dailyStatsRef.current, today = localDayKey(), yesterday = localDayKey(Date.now() - 864e5);
       const days = Object.fromEntries([yesterday, today].filter(d => all[d]).map(d => [d, all[d]]));
@@ -7783,7 +7925,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       if (!running && !waiting && autorunOn()) return; // skaner ma działać, ale w innej karcie — ta jest podglądem i nie mówi za nią „zatrzymany”
       fetch("/api/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         running: running === true || waiting > 0, activityAt: waiting || lastActivityRef.current || Date.now(),
-        webhook: statusWebhook || discordWebhook || "", thread: statusWebhook ? "" : (discordThread || ""),
+        webhook: statusWebhook || discordWebhook || "", thread: statusWebhook ? "" : (discordThread || ""), okno: winId, // v6.75: podgląd nie mówi za skaner
       }) }).catch(() => {});
     };
     beat();
@@ -7832,6 +7974,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       sessionStorage.setItem("ddf_reloaded_to", next);
     } catch { return false; }
     saveResultsRef.current?.();
+    reloadingRef.current = true;
     location.reload();
     return true;
   };
@@ -7867,6 +8010,21 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       if (resume && !autorunOn()) { setResume(0); return true; }
       return stopSeqRef.current !== stopSeq;
     };
+    const refuse = (text) => { // v6.71: skanuje inne okno — ta karta jest podglądem i niczego nie wznawia
+      setResume(0); setRunning(false); setStopping(false);
+      addLog(`⛔ Skaner już działa ${text}`, "error");
+    };
+    const refuseFor = (h) => {
+      if (resume && h.quiet > 75 * 1000) { // tamto okno od ponad minuty nie daje znaku — pewnie już go nie ma, a blokada zaraz wygaśnie
+        addLog(`⏳ Skaner działał ostatnio ${placeOf(h)}, ale to okno nie daje znaku życia — spróbuję za minutę`, "info");
+        return planResume(testOverride("autostartRetryMs", 60000));
+      }
+      refuse(`${placeOf(h)}, więc tu nie uruchamiam — każda okazja przyszłaby dwa razy. Ta karta jest tylko podglądem. Żeby skanować tutaj, zatrzymaj go tam.`);
+    };
+    if (runningRef.current || startingRef.current) return;
+    const other = await lookAtServer(true); // v6.75: przed wysłaniem ustawień bota — ta karta może mieć stare
+    if (stopped() || runningRef.current || startingRef.current) return;
+    if (other && !other.sameBrowser) { refuseFor(other); return; }
     if (!hasAiRoute(geminiModel)) { addLog(`❌ ${noAiRouteMsg(geminiModel, "an")}`, "error"); setTab("settings"); return; }
     // Model weryfikacji okazji (Gemini/Claude) potrzebuje własnego klucza — bez niego każda okazja kończyłaby jako "niepewne"
     if (!hasAiRoute(strongModel, "ver")) { addLog(`❌ ${noAiRouteMsg(strongModel, "ver")}`, "error"); setTab("settings"); return; }
@@ -7884,16 +8042,23 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (runningRef.current || startingRef.current) return;
     startingRef.current = true;
     const gotLock = await acquireScanLock();
+    const srv = gotLock ? await takeServerLock() : null; // v6.75
     startingRef.current = false;
-    if (stopped()) { if (gotLock) releaseScanLock(); return; }
+    if (stopped()) { if (gotLock) releaseScanLock(); if (srv?.ok) void callScanner("free"); return; }
     if (!gotLock) {
-      setResume(0); setRunning(false); setStopping(false); // v6.71: skanuje inna karta — ta jest podglądem i niczego nie wznawia
       setOtherTabActive(true);
-      addLog("⛔ Skaner już działa w innej karcie tej przeglądarki — tu nie uruchamiam (ta karta jest tylko podglądem). Żeby skanować tutaj, zatrzymaj albo zamknij tamtą kartę.", "error");
+      refuse("w innej karcie tej przeglądarki — tu nie uruchamiam (ta karta jest tylko podglądem). Żeby skanować tutaj, zatrzymaj albo zamknij tamtą kartę.");
+      return;
+    }
+    if (srv.holder) { releaseScanLock(); refuseFor(srv.holder); return; }
+    if (srv.offline) {
+      releaseScanLock();
+      addLog(`❌ Program na laptopie nie odpowiada, więc nie uruchamiam skanowania${resume ? " — spróbuję za minutę" : ". Sprawdź, czy działa (start-ukryty.vbs w folderze bikefinder)"}`, "error");
+      if (resume) planResume(testOverride("autostartRetryMs", 60000));
       return;
     }
     if (runningRef.current) { releaseScanLock(); return; }
-    setOtherTabActive(false);
+    setOtherTabActive(false); setView(null); viewingRef.current = foreignRef.current = false;
     reloadPersistedState(); // v6.4 (B4): karta mogła być otwarta wcześniej (podgląd) — skanujemy na AKTUALNYM stanie
 
     sessionAbortRef.current = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -7954,6 +8119,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           else {
             setRunning(false);
             setStopping(false);
+            if (serverAckRef.current.ok) { void keepServerRef.current(true); void callScanner("free").then(() => { serverAckRef.current = {}; }); } // v6.75: ostatni stan (wyśle się już z linią „Zatrzymano”) i blokada wolna
             addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
           }
         }
@@ -8037,15 +8203,21 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         </div>
 
         <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
-          {[["🔍", stats.scanned, "Nowe"], ["✅", stats.deals, "Okazje"], ["📨", stats.sent, "Wysłane"]].map(([ico, n, lbl]) => (
+          {[["🔍", (remote?.stats || stats).scanned, "Nowe"], ["✅", (remote?.stats || stats).deals, "Okazje"], ["📨", (remote?.stats || stats).sent, "Wysłane"]].map(([ico, n, lbl]) => (
             <div key={lbl} style={{ textAlign: "center" }}>
               <div style={{ fontSize: 18, fontWeight: 800 }}>{ico} {n}</div>
               <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>{lbl}</div>
             </div>
           ))}
-          {!running && otherTabActive && (
+          {!running && (otherTabActive || elsewhere) && (
             <div data-testid="other-tab" style={{ background: "#1a1408", border: "1px solid #f59e0b55", borderRadius: 8, padding: "6px 14px", fontSize: 11, color: "#f59e0b", maxWidth: 260 }}>
-              ⚠️ Skaner działa w innej karcie tej przeglądarki — ta karta jest tylko podglądem
+              ⚠️ Skaner działa {elsewhere ? placeOf(elsewhere) : "w innej karcie tej przeglądarki"} — ta karta jest tylko podglądem
+            </div>
+          )}
+          {remote && ( // v6.75: co robi skaner w innym oknie
+            <div data-testid="remote-status" style={{ background: "#0a1520", border: "1px solid #22c55e44", borderRadius: 8, padding: "6px 14px", textAlign: "center" }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#22c55e" }}>Cykl #{remote.cycle}</div>
+              <ScanStatus statusRef={{ current: remote.status }} activityRef={{ current: remote.activityAt }} aiRef={{ current: remote.ai }} />
             </div>
           )}
           {running && (
@@ -8087,7 +8259,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     color: "#f87171", fontWeight: 800, fontSize: 13,
                   }}>⏹ Nie wznawiaj</button>
                 )}
-                {!running ? (
+                {elsewhere ? (
+                  <div data-testid="view-only" style={{ flex: 1, padding: "10px 14px", borderRadius: 10, border: "1px solid #1a2d4a", background: "#0d1526", color: "#94a3b8", fontSize: 13, lineHeight: 1.5 }}>
+                    👁 Podgląd: skaner działa {placeOf(elsewhere)} od {new Date(elsewhere.since).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}{remote ? "" : ", a jego stan pojawi się tu za chwilę"}. Żeby skanować w tej karcie, zatrzymaj go tam.
+                    {remote && logs.length > 0 && <button onClick={() => setOwnLog(v => !v)} style={{ marginLeft: 8, padding: "2px 10px", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#7c8aa0", fontSize: 11 }}>{ownLog ? "Pokaż dziennik skanera" : "Pokaż dziennik tej karty"}</button>}
+                  </div>
+                ) : !running ? (
                   <button onClick={startLoop} style={{
                     flex: 1, padding: "14px 0", borderRadius: 10, border: "none",
                     fontWeight: 800, fontSize: 15,
@@ -8111,14 +8288,14 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 height: 520, overflowY: "auto", padding: 14,
                 fontFamily: "monospace", fontSize: 12, lineHeight: 1.7,
               }}>
-                {logs.length === 0 && (
+                {shownLogs.length === 0 && (
                   <div style={{ color: "#475569", textAlign: "center", marginTop: 120 }}>
                     Kliknij Start, żeby zacząć…
                   </div>
                 )}
-                {logs.map((l, i) => (
+                {shownLogs.map((l, i) => (
                   <div key={i} style={{ color: logColors[l.type] || "#475569" }}>
-                    <span style={{ color: "#334155" }}>{l.time} </span>{l.msg}
+                    <span style={{ color: "#334155" }}>{l.time || new Date(l.at).toLocaleTimeString("pl-PL")} </span>{l.msg}
                   </div>
                 ))}
               </div>
@@ -8214,15 +8391,21 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 <div className="card-title" style={{ fontSize: 14, marginBottom: 6 }}>📊 Status</div>
                 <div className="side-group">Skaner</div>
                 {[
-                  ["Stan", running ? `działa · cykl #${cycleNum}` : "zatrzymany", running ? "#22c55e" : "#94a3b8"],
-                  ["W kolejce do analizy", queueInfo.pending, queueInfo.pending > 0 ? "#f59e0b" : "#94a3b8"],
-                  ["Do wysłania (Discord)", queueInfo.outbox, queueInfo.outbox > 0 ? "#f87171" : "#94a3b8"],
-                  ["Widzianych ogłoszeń", seenIdsRef.current.size, "#94a3b8"],
-                  ["Aktywne wyszukiwania", `${selectedBikes.length}/${BIKE_MODELS.length}`, "#f59e0b"],
+                  ["Stan", remote ? `działa ${elsewhere.kind === "tlo" ? "w tle" : "w innym oknie"} · cykl #${remote.cycle}` : running ? `działa · cykl #${cycleNum}` : "zatrzymany", remote || running ? "#22c55e" : "#94a3b8"],
+                  ["W kolejce do analizy", (remote || queueInfo).pending, (remote || queueInfo).pending > 0 ? "#f59e0b" : "#94a3b8"],
+                  ["Do wysłania (Discord)", (remote || queueInfo).outbox, (remote || queueInfo).outbox > 0 ? "#f87171" : "#94a3b8"],
+                  ["Widzianych ogłoszeń", remote ? remote.seen : seenIdsRef.current.size, "#94a3b8"],
+                  ["Aktywne wyszukiwania", (remote?.searches || [selectedBikes.length, BIKE_MODELS.length]).join("/"), "#f59e0b"],
                 ].map(([k, v, c]) => (
                   <div key={k} className="side-row"><span style={{ color: "#7c8aa0" }}>{k}</span><span style={{ color: c }}>{v}</span></div>
                 ))}
-                {queueInfo.pending > 0 && (
+                {remote?.jobs?.length > 0 && (
+                  <details data-testid="remote-jobs" style={{ fontSize: 11, color: "#7c8aa0", padding: "6px 0" }}>
+                    <summary style={{ cursor: "pointer" }}>Co czeka na analizę</summary>
+                    {remote.jobs.map((j, i) => <div key={i} style={{ padding: "3px 0", borderBottom: "1px solid #0f1f36" }}><a href={j.href} target="_blank" rel="noopener noreferrer" style={{ color: "#94a3b8" }}>{j.title}</a>{j.price != null ? ` · ${j.price} €` : ""}</div>)}
+                  </details>
+                )}
+                {!remote && queueInfo.pending > 0 && (
                   <button onClick={() => { if (!confirmClearQueue) { setConfirmClearQueue(true); setTimeout(() => setConfirmClearQueue(false), 5000); return; } setConfirmClearQueue(false); clearPendingQueue(); }}
                     style={{ width: "100%", marginTop: 8, padding: "6px 0", borderRadius: 8, fontSize: 12, fontWeight: 600,
                       border: `1px solid ${confirmClearQueue ? "#ef4444" : "#1e293b"}`, background: confirmClearQueue ? "#2a0f14" : "#0f172a", color: confirmClearQueue ? "#f87171" : "#94a3b8" }}>
@@ -8230,23 +8413,20 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   </button>
                 )}
                 <div className="side-group">AI</div>
-                {relayOrder.map(p => {
-                  const has = !!relayKeyOf(p);
-                  const paused = has && p !== "anthropic" && Date.now() < (relayPauseUntilRef.current[RELAY_INFO[p].label] || 0);
+                {(remote?.relays || relayRows()).map(({ name, has, paused, an, ver }) => {
                   const short = (m) => m ? ({ "gpt-6.1-terra": "Terra", "gpt-6.2-sol": "Sol", "qwen3.8-max": "Qwen", "claude-haiku-5-5": "Haiku", "claude-sonnet-5-5": "Sonnet" }[m] || m) : "—";
-                  const an = relayModels[p]?.an, ver = relayModels[p]?.ver;
                   return (
-                    <div key={p} className="side-row" title={paused ? "Przerwa po awarii — zapytania idą do następnego dostawcy" : ""}>
-                      <span style={{ color: has ? "#cbd5e1" : "#64748b" }}>{!has ? "⚪" : paused ? "🟡" : "🟢"} {RELAY_INFO[p].label}</span>
+                    <div key={name} className="side-row" title={paused ? "Przerwa po awarii — zapytania idą do następnego dostawcy" : ""}>
+                      <span style={{ color: has ? "#cbd5e1" : "#64748b" }}>{!has ? "⚪" : paused ? "🟡" : "🟢"} {name}</span>
                       <span style={{ color: has ? "#94a3b8" : "#475569", fontWeight: 500 }}>{has ? (an || ver ? `${short(an)} / ${short(ver)}` : "nieużywany") : "bez klucza"}</span>
                     </div>
                   );
                 })}
                 {(() => {
-                  const pln = aiSpend.usd * USD_PLN_RATE, pct = Math.min(100, aiBudgetPln > 0 ? pln / aiBudgetPln * 100 : 100);
+                  const pln = remote ? remote.spend : aiSpend.usd * USD_PLN_RATE, budget = remote ? remote.budget : aiBudgetPln, pct = Math.min(100, budget > 0 ? pln / budget * 100 : 100);
                   return (
                     <div style={{ padding: "8px 0 4px" }}>
-                      <div className="side-row" style={{ borderBottom: "none", padding: "0 0 5px" }}><span style={{ color: "#7c8aa0" }}>Wydatki w miesiącu</span><span style={{ color: pct >= 100 ? "#f87171" : "#e2e8f0" }}>{pln.toFixed(pln < 10 ? 2 : 0)} / {aiBudgetPln} zł</span></div>
+                      <div className="side-row" style={{ borderBottom: "none", padding: "0 0 5px" }}><span style={{ color: "#7c8aa0" }}>Wydatki w miesiącu</span><span style={{ color: pct >= 100 ? "#f87171" : "#e2e8f0" }}>{pln.toFixed(pln < 10 ? 2 : 0)} / {budget} zł</span></div>
                       <div style={{ height: 6, borderRadius: 3, background: "#111d33", overflow: "hidden" }}>
                         <div style={{ width: `${pct}%`, height: "100%", background: pct >= 100 ? "#ef4444" : pct >= 85 ? "#f59e0b" : "#22c55e" }} />
                       </div>
@@ -8254,26 +8434,21 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   );
                 })()}
                 <div className="side-group">Discord</div>
-                {[
-                  ["Okazje", discordWebhook, true],
-                  ["Niepewne", uncertainWebhook, false],
-                  ["Na granicy", nearWebhook, false],
-                  ["Problemy", statusWebhook, false],
-                ].map(([k, v, req]) => (
-                  <div key={k} className="side-row"><span style={{ color: "#7c8aa0" }}>{k}</span><span style={{ color: v ? "#22c55e" : req ? "#f87171" : "#64748b" }}>{v ? "✓" : req ? "brak!" : "—"}</span></div>
+                {(remote?.discord || discordRows()).map(({ name, on, need }) => (
+                  <div key={name} className="side-row"><span style={{ color: "#7c8aa0" }}>{name}</span><span style={{ color: on ? "#22c55e" : need ? "#f87171" : "#64748b" }}>{on ? "✓" : need ? "brak!" : "—"}</span></div>
                 ))}
               <button onClick={() => setShowEvents(v => !v)} style={{
                 width: "100%", marginTop: 10, padding: "7px 0", borderRadius: 8,
                 border: "1px solid #1e293b", background: "transparent", color: "#94a3b8", fontSize: 11, fontWeight: 600,
-              }}>📒 Dziennik zdarzeń ({events.length}){showEvents ? " ▲" : " ▼"}</button>
+              }}>📒 Dziennik zdarzeń ({(remote?.events || events).length}){showEvents ? " ▲" : " ▼"}</button>
               {showEvents && (
                 <div style={{ marginTop: 8 }}>
                   <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-                    <button onClick={() => { try { navigator.clipboard.writeText(events.map(e => `${e.t} ${e.msg}`).join("\n")); addLog("📋 Dziennik skopiowany do schowka", "info"); } catch {} }} style={{ flex: 1, padding: "5px 0", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#64748b", fontSize: 11 }}>📋 Kopiuj</button>
-                    <button onClick={() => { setEvents([]); try { localStorage.removeItem("ddf_events"); } catch {} }} style={{ flex: 1, padding: "5px 0", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#64748b", fontSize: 11 }}>🗑 Wyczyść</button>
+                    <button onClick={() => { try { navigator.clipboard.writeText((remote?.events || events).map(e => `${e.t} ${e.msg}`).join("\n")); addLog("📋 Dziennik skopiowany do schowka", "info"); } catch {} }} style={{ flex: 1, padding: "5px 0", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#64748b", fontSize: 11 }}>📋 Kopiuj</button>
+                    {!remote && <button onClick={() => { setEvents([]); try { localStorage.removeItem("ddf_events"); } catch {} }} style={{ flex: 1, padding: "5px 0", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#64748b", fontSize: 11 }}>🗑 Wyczyść</button>}
                   </div>
                   <div style={{ maxHeight: 260, overflowY: "auto", fontSize: 11, lineHeight: 1.5 }}>
-                    {events.length === 0 ? <div style={{ color: "#334155" }}>Brak zdarzeń.</div> : [...events].reverse().slice(0, 150).map((e, i) => (
+                    {(remote?.events || events).length === 0 ? <div style={{ color: "#334155" }}>Brak zdarzeń.</div> : [...(remote?.events || events)].reverse().slice(0, 150).map((e, i) => (
                       <div key={i} style={{ color: e.type === "error" ? "#f87171" : "#94a3b8", borderBottom: "1px solid #0f1f36", padding: "3px 0" }}>
                         <span style={{ color: "#475569" }}>{e.t}</span> {e.msg}
                       </div>
@@ -8281,7 +8456,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   </div>
                 </div>
               )}
-              <button onClick={resetFromZero} disabled={running || otherTabActive} title={running ? "Najpierw zatrzymaj skanowanie" : otherTabActive ? "Skanuje inna karta — zatrzymaj ją najpierw" : "Zapomnij widziane ogłoszenia i kolejkę — następny start zapamięta istniejące oferty bez analizy"} style={{
+              <button onClick={resetFromZero} disabled={running || otherTabActive || Boolean(elsewhere)} title={running ? "Najpierw zatrzymaj skanowanie" : otherTabActive || elsewhere ? "Skanuje inna karta — zatrzymaj ją najpierw" : "Zapomnij widziane ogłoszenia i kolejkę — następny start zapamięta istniejące oferty bez analizy"} style={{
                 width: "100%", marginTop: 10, padding: "7px 0", borderRadius: 8,
                 border: "1px solid #1e293b", background: "transparent",
                 color: "#475569", fontSize: 11, fontWeight: 600, opacity: running ? 0.5 : 1,
@@ -8323,8 +8498,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         {tab === "results" && (
           <div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>Wyniki ({results.length})</div>
-              {results.length > 0 && (
+              <div style={{ fontSize: 16, fontWeight: 700 }}>Wyniki ({shownResults.length}){remote ? " — z działającego skanera" : ""}</div>
+              {!remote && results.length > 0 && (
                 <button onClick={() => setResults([])} style={{
                   padding: "6px 14px", borderRadius: 8, border: "1px solid #ef444433",
                   background: "#ef444411", color: "#f87171", fontSize: 12, fontWeight: 600,
@@ -8332,13 +8507,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               )}
             </div>
 
-            {results.length === 0 ? (
+            {shownResults.length === 0 ? (
               <div style={{ background: "#0d1526", border: "1px dashed #1a2d4a", borderRadius: 16,
                 padding: 60, textAlign: "center", color: "#1e293b" }}>
                 <div style={{ fontSize: 48, marginBottom: 12 }}>🚲</div>
                 Uruchom skanowanie — wyniki pojawią się tutaj.
               </div>
-            ) : results.map(r => (
+            ) : shownResults.map(r => (
               <div key={r.id} style={{
                 background: "#0d1526",
                 border: `1px solid ${r.status === "sent" ? "#3b82f633" : r.status === "deal" ? "#22c55e33" : "#1a2d4a"}`,
@@ -8570,6 +8745,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               <div className="nav-note">Zmiany zapisują się same chwilę po edycji.</div>
             </nav>
             <div className="settings-main">
+              {!running && (otherTabActive || elsewhere) && (
+                <div data-testid="view-settings" className="card" style={{ borderColor: "#f59e0b55", color: "#f59e0b", fontSize: 13, lineHeight: 1.5 }}>
+                  ⚠️ Skaner działa {elsewhere ? placeOf(elsewhere) : "w innej karcie tej przeglądarki"} i ma własne ustawienia. Zmiany zrobione tutaj zadziałają dopiero, gdy skanowanie ruszy w tej karcie.
+                </div>
+              )}
               <section id="s-ai" className="card">
                 <div className="card-title">🔀 Dostawcy AI</div>
                 <div className="card-sub">Klucze i modele u każdego dostawcy. Najedź na ⓘ, żeby zobaczyć szczegóły.</div>

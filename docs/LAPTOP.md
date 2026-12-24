@@ -11,6 +11,12 @@ Od 15.12.2026 skaner działa na laptopie właściciela zamiast na Vercelu (Verce
 - `zatrzymaj.bat` — zatrzymuje serwer.
 - Log: `logs/server.log` (także pod `http://localhost:8069/api/log?lines=200` — do podglądu z karty skanera). Dane serwera: `data/` (wersja, przeniesiona pamięć, `kopie/` — codzienna kopia pamięci skanera).
 
+## Tylko jedno okno skanuje (od v6.75)
+Serwer pilnuje, żeby skanowało jedno okno na całym laptopie, także gdy skaner jest otwarty w dwóch przeglądarkach. Drugie okno pokazuje dziennik, kolejkę i wyniki pierwszego. Żeby przenieść skanowanie, zatrzymaj je w pierwszym oknie i kliknij Start w drugim.
+- Stan z telefonu: `/skaner` na Discordzie.
+- Dziennik skanera zostaje na dysku: `logs/skaner.log` (`http://localhost:8069/api/log?co=skaner&lines=500`), bez kluczy.
+- Kto skanuje: `http://localhost:8069/api/skaner`. Okno, które zniknęło bez zamknięcia, blokuje skanowanie w innej przeglądarce najwyżej 3 minuty.
+
 ## Instalacja (jednorazowo)
 1. Zainstaluj **Node.js LTS** z https://nodejs.org (domyślne opcje).
 2. Na GitHubie (`barteksz138-prog/bikefinder-69`) → **Code → Download ZIP**, rozpakuj, folder `bikefinder-69-main` przenieś jako **`C:\bikefinder`**.
