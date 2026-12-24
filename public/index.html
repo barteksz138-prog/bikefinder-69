@@ -1854,7 +1854,7 @@ const fmtFork = (w) => !w ? null : w.sztywny ? "sztywny (bez amortyzacji)"
   : w.model ? `${w.model} (${w.bezModelu ? "model nierozpoznany — liczone jak słabszy" : FORK_SOURCE_LABELS[w.zrodlo] || w.zrodlo})` : "nie rozpoznano";
 const forkField = (a) => a?.widelec && (a.typ_roweru === "dirt" || a.widelec.model) ? [{ name: "🔧 Widelec", value: String(fmtFork(a.widelec)).slice(0, 200), inline: true }] : [];
 // v6.78: DROGI WIDELEC W DIRCIE MUSI MIEĆ DOWÓD. Pike DJ, Bomber DJ, Fox 36 831 albo Circus Pro to ok. 1500 zł w wycenie, a AI wpisywała je
-// z samego wyglądu czarnych goleni. Dowodem jest nazwa w ogłoszeniu, czytelny napis albo łuk goleni widoczny z przodu.
+// z samego wyglądu czarnych goleni. Dowodem jest nazwa w ogłoszeniu (v6.80; wcześniej też napis i łuk goleni odczytane przez AI).
 const forkCore = (model) => String(model || "").replace(/\([^)]*(?:\)|$)/g, " ").replace(/\s+/g, " ").trim(); // „Bomber Z1 (nie dirtowy Pike DJ)” → „Bomber Z1”
 const FORK_TRAIL_BOMBER_RE = /\bz\s?[12]\b/i;
 const FORK_OLD_BOMBER_RE = /\bdj\s*-?\s*[123]\b|\bdirt\s*jumper\b|\bz\s?3\b|\b(?:44|55|66|888)\b/i; // „Bomber” to też stara rodzina widelców Marzocchi
@@ -1869,57 +1869,27 @@ const isHighDirtFork = (model) => {
 const FORK_AD_NEG_RE = /(?<!\p{L})(?:kein\p{L}*|nicht|ohne|statt|anstatt)\s+(?:\p{L}+\s+){0,2}(?:pike|bomber|marzoc+h?i|fox|circus|pro)\b(?:\s+dj\b)?/giu;
 const forkNamedIn = (model, adText) => {
   const m = forkCore(model), t = String(adText || "").replace(FORK_AD_NEG_RE, " ");
-  return /\bpike\b/i.test(m) ? /\bpike\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? /\b831\b|\bfox\b[^.\n]{0,15}\b36\b/i.test(t)
+  return /\bpike\b/i.test(m) ? /\bpikes?(?:-?dj)?\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? /\b831\b|\bfox\s?36(?:er)?\b|\bfox\b[^.,;\n\d]{0,25}\b36(?:er)?\b|\b36(?:er)?\s+fox\b/i.test(t)
     : /\bcircus\b/i.test(m) ? /circus[^.\n]{0,20}\bpro\b/i.test(t)
     : /\bbomber\b(?!\s*(?:z\s?\d|\d|dj\s*-?\s*[123]\b))|marzoc+h?i[^.\n]{0,15}\bdj\b(?!\s*-?\s*[123]\b)/i.test(t);
 };
 // Sprzedawca pisze, że widelec był wymieniony → seryjny już nic nie mówi
 const FORK_SWAP_RE = /gabel[^.\n]{0,40}(?:getauscht|gewechselt|ersetzt|upge?gradet|upgrade|umgebaut|nachger(?:ü|ue)stet)|(?:neue[rnsm]?|andere[rnsm]?|bessere[rnsm]?|upgrade)\s+(?:\p{L}+\s+)?(?:feder)?gabel/iu;
-// Krótkie pytanie samymi zdjęciami do modelu weryfikacji (jak o tylny amortyzator w v6.60): bez nazwy roweru i bez wcześniejszej oceny
-const forkQuestion = (n) => `${n === 1 ? "Na zdjęciu" : `Na zdjęciach (${n})`} jest rower z ogłoszenia. Odpowiedz tylko o jego PRZEDNIM WIDELCU.
-1. ŁUK GOLENI to poprzeczka, która łączy obie golenie (dolne, grubsze rury widelca) tuż nad oponą. Znajdź ją na zdjęciu, na którym widać rower z boku, i sprawdź, po której stronie widelca jest:
-• "przod" — po stronie zewnętrznej, dalej od ramy;
-• "tyl" — po stronie ramy, między widelcem a dolną rurą;
-• "nie_widac" — widelec jest za daleko, zasłonięty, w cieniu albo pod takim kątem, że tego nie widać. Nie zgaduj.
-2. NAPIS: przepisz litery, które naprawdę widać na goleniach, lagach albo koronie widelca. Nie widać liter → null.
-NIE wnioskuj z modelu roweru, z koloru widelca ani z napisów na ramie.
-Odpowiedz samym JSON-em: {"luk": "przod" | "tyl" | "nie_widac", "napis": "litery z widelca albo null", "gdzie": "max 15 słów po polsku, bez podwójnych cudzysłowów: numer zdjęcia i po czym to widać"}`;
-const ARCH_LABELS = { przod: "łuk goleni z przodu", tyl: "łuk goleni z tyłu (Manitou)", nie_widac: "łuku goleni nie widać" };
-const normalizeForkAsk = (v) => {
-  const o = v && typeof v === "object" ? v : {};
-  const txt = (x, n) => typeof x === "string" && x.trim() && !/^(null|brak|none|-|\?|nie\s+wida[ćc].*|nieczyteln.*)$/i.test(x.trim()) ? x.trim().replace(/\s+/g, " ").slice(0, n) : null;
-  const gdzie = txt(o.gdzie, 120), luk = archOf(o.luk) || "nie_widac";
-  return { luk: gdzie ? luk : "nie_widac", napis: txt(o.napis, 40), gdzie }; // bez wskazania zdjęcia to domysł
-};
-// Napis odczytany z widelca wobec modelu wpisanego przez AI → "tak" | "marka" (sama marka) | "manitou" | "slabszy" | null (nic nie wnosi)
-const forkLettering = (model, napis) => {
-  const n = String(napis || ""), m = forkCore(model);
-  if (/manitou|circus|\bexpert\b/i.test(n)) return /\bcircus\b/i.test(m) && /\bpro\b/i.test(n) ? "tak" : "manitou";
-  if (/\brst\b|suntour|x-?fusion|\bzoom\b|bolany|spinner|argyle|sektor|recon|judy|\bxc\s?(?:28|30|32)\b|u-?turn/i.test(n) || FORK_OLD_BOMBER_RE.test(n) || FORK_TRAIL_BOMBER_RE.test(n)) return "slabszy";
-  const [full, brand] = /\bpike\b/i.test(m) ? [/pike/i, /rock\s*shox/i] : /\bfox\b/i.test(m) ? [/831|\b36\b/, /fox/i] : /\bcircus\b/i.test(m) ? [/(?!)/, /(?!)/] : [/bomber|\bdj\b/i, /marzoc/i];
-  return full.test(n) ? "tak" : brand.test(n) ? "marka" : null;
-};
-// → null (dowód jest albo widelec i tak tani) | { id, cut, why, model?, zrodlo? }; cut: licz jak ze słabszym widelcem; bez cut: nie wiadomo.
-// ask = odpowiedź na krótkie pytanie; final = weryfikacja (ostatnie słowo). W pierwszej analizie sprzeczność zostaje do rozstrzygnięcia.
-const dirtForkDoubt = (w, { weak = null, stock = null, ask = null, adText = "", final = false } = {}) => {
+// → null (dowód jest albo widelec i tak tani) | { id, cut, why, model?, zrodlo? }; cut: licz jak ze słabszym widelcem; bez cut: niech obejrzy człowiek.
+// v6.80: dowodem jest TYLKO tekst ogłoszenia albo model, który ma taki widelec z fabryki. Próba na żywo 24.12.2026 (12 rowerów o znanym widelcu, 5 wersji
+// pytania, Qwen3.8 Max i GPT-6.2 Sol): AI nie odróżnia pewnie łuku goleni z przodu od łuku z tyłu. Czarnego Manitou brała za RockShoxa nawet tam, gdzie łuk
+// od strony ramy widać wyraźnie, prawdziwego Pike DJ za Manitou, a napisy zmyślała. Jej „widelec.luk” to tylko wskazówka, niczego sama nie obcina.
+const dirtForkDoubt = (w, { weak = null, stock = null, adText = "" } = {}) => {
   if (!w?.model || w.sztywny || !isHighDirtFork(w.model)) return null;
-  const core = forkCore(w.model), byText = w.zrodlo === "napis";
+  const core = forkCore(w.model), byText = w.zrodlo === "napis", swapped = FORK_SWAP_RE.test(adText);
   const unsure = (why) => ({ id: "niepewny", cut: false, why });
   const weaker = (id, why, model, zrodlo) => ({ id, cut: true, why, ...(model ? { model, zrodlo } : {}) });
   if (FORK_TRAIL_BOMBER_RE.test(core)) return weaker("z1", "Bomber Z1 / Z2 to widelec do trailu, a nie dirtowy Bomber DJ");
   if (forkNamedIn(core, adText)) return null;
-  // v6.79: napis sam niczego nie przesądza. W próbie na żywo (24.12.2026) model przeczytał „ROCKSHOX” na gołym Manitou, a „PIKE DJ” jako „SID”,
-  // więc drogi widelec przechodzi tylko z łukiem widocznym z przodu, a napis przeciw niemu daje najwyżej „nie wiadomo”.
-  const read = forkLettering(core, ask?.napis), luk = ask ? ask.luk : w.luk;
-  if (/\bcircus\b/i.test(core)) return read === "tak" ? null : byText && !ask ? unsure("napis PRO trzeba potwierdzić na zdjęciu") : weaker("pro", "napisu PRO nie widać, a zwykły Circus wygląda tak samo", "Manitou Circus (bez napisu PRO)", "wyglad");
-  if (luk === "tyl") { const why = "łuk goleni jest z tyłu, a tak ma tylko Manitou"; return final && !byText ? weaker("luk", why, "Manitou Circus", "wyglad") : unsure(why); }
-  if (read === "manitou" || read === "slabszy") return unsure(`na widelcu widać chyba napis „${ask.napis}”`);
-  if (weak && !FORK_SWAP_RE.test(adText)) {
-    const why = `${weak.name} ma seryjnie ${weak.fork}`;
-    if (read === "tak" && luk === "przod") return null;
-    return read || luk === "przod" && ask || byText && !ask ? unsure(why) : weaker("seryjny", why, weak.fork, "seryjny");
-  }
-  return stock || luk === "przod" ? null : unsure("na zdjęciach nie widać, czy łuk goleni jest z przodu"); // stock: ten model ma drogi widelec seryjnie (decyzja właściciela 15.11.2026)
+  if (/\bcircus\b/i.test(core)) return byText ? unsure("napis PRO widzi tylko ona") : weaker("pro", "napisu PRO nie widać, a zwykły Circus wygląda tak samo", "Manitou Circus (bez napisu PRO)", "wyglad");
+  if (weak && !swapped) { const why = `${weak.name} ma seryjnie ${weak.fork}`; return byText ? unsure(why) : weaker("seryjny", why, weak.fork, "seryjny"); }
+  if (w.luk === "tyl") return unsure("łuk goleni jest chyba z tyłu, a tak ma tylko Manitou");
+  return stock && !swapped ? null : unsure("sprzedawca go nie podaje"); // stock: decyzja właściciela 15.11.2026
 };
 // Cena z pasma „Pike DJ / Bomber DJ” → ze słabszym widelcem (zł z bazy dirtów). AI policzyła już tanio → bez zmian, żeby nie odjąć dwa razy.
 const DIRT_FORK_WEAK = { znana: { top: 3300, cut: 1500, min: 2300 }, nieznana: { top: 1800, cut: 1900, min: 1500 } };
@@ -2536,7 +2506,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.79 (2026-12-24)";
+const APP_VERSION = "v6.80 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -4310,7 +4280,11 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
   // v6.55 (sprawdzone na żywo 21.12.2026): usunięte ogłoszenie Kleinanzeigen dalej oddaje w całości (status 200, tytuł, cena, opis) —
   // jedyny ślad to showDeletedVeil: true w skrypcie strony (napis „Gelöscht” na zdjęciu). Z 20 rowerów uznanych w nocy za aktywne
   // 14 było usuniętych, a licznik „usuniętych” pokazywał 0.
-  const AD_DELETED_RE = /\bshowDeletedVeil["']?\s*:\s*true\b/;
+  // v6.80 (sprawdzone na żywo 24.12.2026): Kleinanzeigen wprowadza nową stronę ogłoszenia (Astro). Na razie dostają ją przeglądarki z ciasteczkami,
+  // skaner jeszcze starą, ale listę wyników zmienili we wrześniu bez zapowiedzi. W nowej nie ma showDeletedVeil ani galerii w HTML-u:
+  // wszystko jest w danych „wyspy” ze zdjęciem (props: adStatus, imageDetails.imageList) — bez tego zostałoby 1 zdjęcie, a skasowane wyglądałoby na aktywne.
+  // Szukamy tylko w adStatus: polecane oferty na tej samej stronie mają własne „paused”.
+  const AD_DELETED_RE = /\bshowDeletedVeil["']?\s*:\s*true\b|\badStatus(?:&quot;|")\s*:\s*\[0,\s*\{[^{}]*?\bdeletedOrExpiredAd(?:&quot;|")\s*:\s*\[0,\s*true\]/;
   // v6.55: słowa blokady jako całe słowa — samo „robot” pasowało do „Mähroboter” / „Saugroboter” w ofertach na stronie głównej
   const BLOCK_PAGE_RE = /captcha|\brobots?\b|kein(?:e)?\s+roboter|zugriff verweigert|access denied/i;
   const fetchListingDetails = async (listing) => {
@@ -4395,6 +4369,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       fullLength: desc.length,
       price: priceFromDetailDoc(doc),
       images: extractListingImages(doc),
+      newPage: !!doc.querySelector("astro-island[props]"), // v6.80: do logu — od kiedy skaner dostaje nową stronę
       // v6.1: tytuł ze strony (porównanie zaległych okazji) i numer sprzedawcy (wykrywanie duplikatów)
       title: (doc.querySelector("#viewad-title")?.textContent || "").replace(/\s+/g, " ").trim(),
       sellerId: sellerIdFromDoc(doc),
@@ -4426,6 +4401,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       const url = `${m[0]}?rule=${LISTING_IMG_RULE}`;
       if (!out.includes(url)) out.push(url);
     };
+    const island = doc.querySelector("#viewad-image")?.closest("astro-island[props]"); // v6.80: nowa strona ogłoszenia
     const fromImg = (img) => { add(img.getAttribute("src")); add(img.getAttribute("data-imgsrc")); add(img.getAttribute("data-src")); };
     add(doc.querySelector('meta[property="og:image"]')?.getAttribute("content"));
     // Tylko kontenery galerii TEGO ogłoszenia — nigdy wszystkie <img> ze strony (polecane oferty, reklamy).
@@ -4433,6 +4409,12 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       ".galleryimage-element img", "#viewad-image", "#viewad-thumbnail-list img", ".galleryimage-large img",
       "#viewad-gallery img", "[data-testid*='gallery'] img", "[class*='gallery'] img", "[id*='gallery'] img",
     ].join(", ")).forEach(img => { if (!img.closest("[class*='recommend'], [class*='similar'], [id*='recommend'], aside, article.aditem")) fromImg(img); });
+    if (island) {
+      let list = [];
+      try { list = JSON.parse(island.getAttribute("props")).data[1].imageDetails[1].imageList[1].map(x => Object.values(x?.[1] || {}).map(v => String(v?.[1])).find(u => IMG_RE.test(u))).filter(Boolean); } catch {}
+      if (list.length) list.forEach(add);
+      else island.querySelectorAll("img").forEach(fromImg); // danych nie da się odczytać → choć zdjęcia widoczne w HTML-u
+    }
     return out.slice(0, MAX_PHOTOS_ALL);
   };
 
@@ -5073,11 +5055,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             }
             if (parsed.bez_wartosci !== true) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "stary widelec RockShox U-Turn"; }
           }
-          // v6.78: drogi widelec bez dowodu. „cut” — to na pewno słabszy, wycenę obniżamy niżej; bez „cut” — nie wiadomo, rozstrzyga krótkie pytanie i weryfikacja
+          // v6.78: drogi widelec bez dowodu. „cut” — to na pewno słabszy, wycenę obniżamy niżej; bez „cut” — nie wiadomo, zdjęcia obejrzy człowiek
           const adTxt = `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`;
           const forkSaid = forkCore(parsed.widelec.model);
-          const forkDoubt = typ === "dirt" && !oldFork.uturn ? dirtForkDoubt(parsed.widelec, { weak: weakFork, stock: stockFork, ask: opts.verify ? opts.forkAsk : null, adText: adTxt, final: !!opts.verify }) : null;
-          parsed._forkAsk = typ === "dirt" && !oldFork.uturn && !forkDoubt?.cut && isHighDirtFork(parsed.widelec.model) && !forkNamedIn(parsed.widelec.model, adTxt);
+          const forkDoubt = typ === "dirt" && !oldFork.uturn ? dirtForkDoubt(parsed.widelec, { weak: weakFork, stock: stockFork, adText: adTxt }) : null;
           if (forkDoubt?.cut) {
             addLog(`🔧 Widelec: ${aiName(data?._decisionModel || modelForCall || geminiModel)} wpisał „${forkSaid}”, ale ${forkDoubt.why} — liczę słabszy — ${listing.title}`, "info");
             if (forkDoubt.model) parsed.widelec = { ...parsed.widelec, model: forkDoubt.model, zrodlo: forkDoubt.zrodlo || parsed.widelec.zrodlo };
@@ -5372,15 +5353,15 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
               parsed.decyzja = "nie";
             }
           }
-          // v6.78: cały zysk stoi na widelcu, którego nie widać — okazji nie wysyłamy, człowiek obejrzy zdjęcia; „na granicy” też nie idzie
+          // v6.78: cały zysk stoi na widelcu, którego nikt nie potwierdza — zamiast okazji „niepewne”, człowiek obejrzy zdjęcia; „na granicy” też nie idzie
           if (forkDoubt && !forkDoubt.cut && forkDrop > 0 && !parsed.odrzucenie && cenaNum > 0 && zyskLiczony != null) {
             const zyskWeak = Math.round(zyskLiczony - forkDrop);
             if (opts.verify && parsed.decyzja === "tak" && (zyskWeak / cenaNum) * 100 < progZysku) {
               addLog(`ℹ️ Widelec „${forkSaid}” bez dowodu (${forkDoubt.why}); ze słabszym zysk ~${zyskWeak}€ — „tak” zmieniam na „niepewne” — ${listing.title}`, "info");
-              markUncertain("inne", `obejrzyj widelec: „${forkSaid}” tylko z wyglądu, ${forkDoubt.why}; ze słabszym zysk ~${zyskWeak}€`.slice(0, 220));
+              markUncertain("inne", `obejrzyj widelec: „${forkSaid}” rozpoznała AI, ale ${forkDoubt.why}; ze słabszym zysk ~${zyskWeak}€ (łuk goleni od strony ramy = Manitou)`.slice(0, 220));
             } else if (parsed.decyzja === "nie" && parsed.bez_wartosci !== true) {
               parsed.bez_wartosci = true; // bez „na granicy”
-              parsed.bez_wartosci_powod = `widelec „${forkSaid}” tylko z wyglądu`;
+              parsed.bez_wartosci_powod = `widelec „${forkSaid}” rozpoznała tylko AI`;
             }
           }
           // v6.65: sprzedawca sam nazywa rower zepsutym, a wycena nie liczy żadnej usterki. Gdy nie pisze, co się stało, to nie jest okazja, tylko „niepewne”.
@@ -5711,7 +5692,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         krotki_opis: `${UNCERTAIN_LABELS.za_malo_opisu} — wyglądało na okazję, ale pełny opis był niedostępny (ocena z fragmentu): ${current.krotki_opis}` };
     }
 
-    // Krótkie pytanie samymi zdjęciami do modelu weryfikacji (myślenie „low”): w długim poleceniu model widzi to, co pasuje do nazwy roweru
+    // Krótkie pytanie samymi zdjęciami do modelu weryfikacji: w długim poleceniu model widzi to, co pasuje do nazwy roweru
     const askPhotosOnly = async (question, stage) => {
       const [askOv, askOpts] = stepConfig({ ...plan.ver, level: "low" });
       const askPhotos = allPhotos.length > SHOCK_PHOTOS_MAX ? [...allPhotos.slice(0, SHOCK_PHOTOS_MAX - 1), allPhotos[allPhotos.length - 1]] : allPhotos;
@@ -5738,20 +5719,6 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       if (!runningRef.current) return { _aborted: true, _first: current };
     }
 
-    // ── v6.78: krótkie pytanie o widelec dirta ── okazja stoi na drogim widelcu, którego sprzedawca nie nazywa. Brak odpowiedzi niczego nie blokuje.
-    let forkAsk = null;
-    if (!road && allPhotos.length > 0 && current.typ_roweru === "dirt" && current._forkAsk) {
-      try {
-        const { ans, model } = await askPhotosOnly(forkQuestion, "widelec");
-        if (ans) forkAsk = normalizeForkAsk(ans);
-        if (forkAsk) addLog(`🔩 Widelec — krótkie pytanie do ${aiName(model)}: ${ARCH_LABELS[forkAsk.luk]}${forkAsk.napis ? `, napis „${forkAsk.napis}”` : ""}${forkAsk.gdzie ? ` (${forkAsk.gdzie})` : ""} — ${listing.title}`, "info");
-      } catch (e) {
-        if (!runningRef.current) return { _aborted: true, _first: current };
-        addLog(`⚠️ Krótkie pytanie o widelec bez wyniku (${String(e?.message || e).slice(0, 80)}) — rozstrzygnie sama weryfikacja — ${listing.title}`, "info");
-      }
-      if (!runningRef.current) return { _aborted: true, _first: current };
-    }
-
     // ── Weryfikacja okazji — "adwokat diabła" ─────────────────────────────────────────────
     // Ponowne zadanie TEGO SAMEGO pytania zwykle powtarza ten sam błąd. Dlatego weryfikator dostaje
     // INNE zadanie: szukać powodów, dla których to NIE jest okazja, i wycenić rower od nowa.
@@ -5771,14 +5738,14 @@ Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — t
 7. BAZA CEN — czy szacunek mieści się w paśmie z bazy dla TEGO modelu i generacji (sekcja wpisów dla ogłoszenia)? Czy wybrano właściwą generację / wersję (rozpoznaj ją po ramie${genSheet ? " — ŚCIĄGA GENERACJI niżej" : ""}) i półkę cenową (zasady PÓŁKI CENOWE; półki nie da się ustalić → słaba)? Rocznik tylko oszacowany albo skąpy opis → dolna granica pasma.${genSheet ? `\nŚCIĄGA GENERACJI — ${genSheet.name} (cechy ramy; koła i osprzęt mogą być wymienione, więc to tylko dodatkowa wskazówka; gdy cechy ramy pasują do kilku generacji — starsza):\n${genSheet.text}` : ""}
 7a. MATERIAŁ RAMY — alu czy karbon (zasady z sekcji MATERIAŁ RAMY)? ${frameText.material ? `Tekst ogłoszenia podaje: ${frameText.material} — wyceniaj tę wersję.` : `Tekst ogłoszenia go nie podaje — szukaj napisu na ramie i spoin przy suporcie na zbliżeniach. Karbon tylko z wyglądu podawaj z konkretnym dowodem (numer zdjęcia) i z "rama.sprzedaz_alu_eur".`}${dirtGuide ? `
 7b. WIDELEC W DIRCIE — naklejka to nie dowód. Gdy wcześniejsza analiza przyjęła Pike DJ, porównaj naklejkę z lagami, koroną i osią na zbliżeniach (STARY WIDELEC Z NOWĄ NAKLEJKĄ w ściądze widelców). Napis „U-TURN” na ladze, lagi inne niż czarne albo oś 20 mm = stary widelec: pasmo „słabszy widelec”, a nie „Pike DJ”. W "widelec.lagi" wpisz, co widzisz.
-7c. ŁUK GOLENI WIDELCA — ${forkAsk ? `osobne sprawdzenie samych zdjęć: ${ARCH_LABELS[forkAsk.luk]}${forkAsk.napis ? `, napis „${forkAsk.napis}”` : ""}${forkAsk.gdzie ? ` (${forkAsk.gdzie})` : ""} — uwzględnij to` : "sprawdź, po której stronie widelca jest poprzeczka łącząca golenie nad oponą"}. Z tyłu, od strony ramy = Manitou Circus: pasmo „słabszy widelec”. Drogi widelec (Pike DJ, Bomber DJ, Fox 36 831, Circus Pro) zostaje tylko z nazwą w opisie, z czytelnym napisem albo z łukiem goleni widocznym z przodu. Wpisz "widelec.luk".` : ""}${allPhotos.length > 0 ? `
+7c. ŁUK GOLENI WIDELCA — sprawdź, po której stronie widelca jest poprzeczka łącząca golenie nad oponą. Z tyłu, od strony ramy = Manitou Circus: pasmo „słabszy widelec”. Drogiego widelca (Pike DJ, Bomber DJ, Fox 36 831, Circus Pro), którego sprzedawca nie podaje, nie zgaduj z nazwy roweru. Wpisz "widelec.luk".` : ""}${allPhotos.length > 0 ? `
 8. ZDJĘCIA — dołączono wszystkie zdjęcia z ogłoszenia (${allPhotos.length}). Czy pokazują TEN rower z opisu (model, generacja, karbon/alu, osprzęt), bez widocznych uszkodzeń (sprawdź też dalsze zdjęcia i zbliżenia)? Zdjęcia katalogowe zamiast prawdziwych → tylko wpis w "ostrzezenia", nie zmiana decyzji.` : ""}${typeConflictNote ? `
 9. TYP ROWERU — ${typeConflictNote}. Rozstrzygnij typ na podstawie zdjęć i opisu i napisz w "powod_decyzji", co o tym przesądza. Jeśli nie da się tego jednoznacznie ustalić — decyzja "niepewne".` : ""}
 Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej analizy. Decyzja "tak" tylko wtedy, gdy żaden punkt nie podważa okazji. Odpowiedz w tym samym formacie JSON co wyżej (z polem "fakty").`;
     addLog(`🕵️ Weryfikacja okazji — adwokat diabła (${stepLabel(plan.ver)}${allPhotos.length > 0 ? `, wszystkie zdjęcia: ${allPhotos.length}` : ""}${typeConflictNote ? ", do rozstrzygnięcia: sprzeczny typ" : ""}) — ${listing.title}`, "info");
     const [verOv, verOpts] = stepConfig(plan.ver);
     const verT0 = Date.now();
-    const verified = await attemptAnalysis(verOv, { ...verOpts, extra: verifyNote, images: allPhotos.length > 0 ? allPhotos : null, verify: true, shockAsk, forkAsk, stage: "weryfikacja" });
+    const verified = await attemptAnalysis(verOv, { ...verOpts, extra: verifyNote, images: allPhotos.length > 0 ? allPhotos : null, verify: true, shockAsk, stage: "weryfikacja" });
     if (verified?._aborted || verified?._fatal) return { ...verified, _first: current }; // v5.14: wznowimy od weryfikacji
     if (!verified?._budget) logVerification(listing, current, verified, Date.now() - verT0); // v6.67
     if (verified?._budget) {
@@ -6756,7 +6723,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 continue;
               }
             }
-            addLog(`📄 Pełny opis (${det.fullLength} znaków${det.truncated ? `, przycięty do ${DESC_MAX_CHARS}` : ""}, zdjęć: ${listing.images.length}) — ${listing.title}`, "info");
+            addLog(`📄 Pełny opis (${det.fullLength} znaków${det.truncated ? `, przycięty do ${DESC_MAX_CHARS}` : ""}, zdjęć: ${listing.images.length}${det.newPage ? ", nowa strona" : ""}) — ${listing.title}`, "info");
             // v5.14: strona ogłoszenia nie pokazała ceny — nie ufamy cenie z listy wyników. Za pierwszym razem czekamy na
             // ponowne pobranie (następny cykl); za drugim analizujemy, ale ewentualna okazja idzie do niepewnych.
             if (det.price == null) {
@@ -7917,14 +7884,14 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       let reply = null;
       if (job.kind === "zdjecia") { // v6.78: POST /api/proba — krótkie pytanie na zdjęciach z ogłoszenia, ten sam model i myślenie co przed weryfikacją okazji
         // v6.79: { tekst } = własne pytanie (odpowiedź bez obróbki), { poziom } = myślenie, { rola: "an" } = model analizy — do porównywania wersji pytania
-        const t0 = Date.now(), images = job.images.slice(0, SHOCK_PHOTOS_MAX), [question, read] = job.pytanie === "amortyzator" ? [shockQuestion, normalizeShock] : [forkQuestion, normalizeForkAsk];
+        const t0 = Date.now(), images = job.images.slice(0, SHOCK_PHOTOS_MAX), question = shockQuestion;
         const role = job.rola === "an" ? "an" : "ver", m = role === "ver" ? strongModel : geminiModel, lvl = ["medium", "high"].includes(job.poziom) ? job.poziom : "low";
         const data = await callGemini(job.tekst || question(images.length), { ...(isGptModel(m) ? { reasoningEffort: lvl } : { claudeEffort: lvl }), maxOutputTokens: { low: 8000, medium: 16000, high: 32000 }[lvl] }, null, m !== geminiModel ? m : null, images, null, false, job.pytanie || "próba", { role, session: false });
         if (data?.error) throw new Error(data.error.message || "błąd modelu");
         const raw = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join("");
         let ans = null; try { ans = JSON.parse(repairJsonText(raw.match(/\{[\s\S]*\}/)?.[0] || "")); } catch {}
         model = data._decisionModel || m;
-        reply = { ans: job.tekst ? ans : read(ans), raw: raw.slice(0, job.tekst ? 3000 : 600), model, zdjec: Number(data.imagesAttached) || 0, sekundy: Math.round((Date.now() - t0) / 1000) };
+        reply = { ans: job.tekst ? ans : normalizeShock(ans), raw: raw.slice(0, job.tekst ? 3000 : 600), model, zdjec: Number(data.imagesAttached) || 0, sekundy: Math.round((Date.now() - t0) / 1000) };
       } else if (!olx) reply = await ask(replyPrompt(job), "rozmowa", a => a.sens || a.odpowiedz_de);
       else {
         const texts = [job.title, job.ad, job.desc].filter(Boolean);

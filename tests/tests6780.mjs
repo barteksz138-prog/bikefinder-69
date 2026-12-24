@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
-const F = new Function(`${cut("// ==FORK_START==", "// ==FORK_END==")}\nreturn { normalizeFork, archOf, forkCore, isHighDirtFork, forkNamedIn, dirtWeakStockFork, dirtStockFork, dirtForkDoubt, dirtForkWeakSale, normalizeForkAsk, forkQuestion, forkLettering };`)();
+const F = new Function(`${cut("// ==FORK_START==", "// ==FORK_END==")}\nreturn { normalizeFork, archOf, forkCore, isHighDirtFork, forkNamedIn, dirtWeakStockFork, dirtStockFork, dirtForkDoubt, dirtForkWeakSale };`)();
 const R = new Function(`const EUR_PLN_RATE = 4.35;\n${cut("// ==ROAD_START==", "// ==ROAD_END==")}\nreturn { KB_ROAD, roadSaleCapPln, normalizeDrivetrain, roadVerifyNote, buildRoadStaticPrefix };`)();
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 500)}`); } }
@@ -24,6 +24,8 @@ await test("wysoka półka w dircie: Pike DJ, Bomber, Fox 36 831, Circus Pro; ni
   assert.equal(F.forkNamedIn("RockShox Pike DJ", "Verkaufe Dirtbike, Gabel top"), false);
   assert.equal(F.forkNamedIn("Marzocchi Bomber DJ", "Gabel: Marzochi DJ 26"), true, "częsta literówka");
   for (const [m, t] of [["Marzocchi Bomber DJ", "Gabel: Marzocchi Dirt Jumper 3"], ["Marzocchi Bomber DJ", "Marzocchi Bomber Z1"], ["Marzocchi Bomber DJ", "Marzocchi DJ 2"], ["Fox 36 831", "Fox Griffe, Gabel Fox 32"], ["RockShox Pike DJ", "kein Pike DJ, sondern Manitou"], ["RockShox Pike DJ", "alte Rock Shox Pike 409"], ["Manitou Circus Pro", "Manitou Circus Expert (nicht Pro)"]]) assert.equal(F.forkNamedIn(m, t), false, t);
+  for (const [m, t] of [["RockShox Pike DJ", "Gabel: PikeDJ 100mm"], ["RockShox Pike DJ", "Rock Shox Pikes"], ["RockShox Pike DJ", "Pike-DJ"], ["Fox 36 831", "Fox36 Gabel"], ["Fox 36 831", "36er Fox"], ["Fox 36 831", "Fox 36er Talas"]]) assert.equal(F.forkNamedIn(m, t), true, `${m}: ${t}`); // v6.80: nazwa w ogłoszeniu to jedyny dowód
+  assert.equal(F.forkNamedIn("RockShox Pike DJ", "alte Pikes 409"), false); assert.equal(F.forkNamedIn("Fox 36 831", "Fox 32, Rahmen 36 cm"), false);
   assert.equal(F.forkNamedIn("Fox 36 831", "Fox Float 36 Gabel"), true); assert.equal(F.forkNamedIn("RockShox Pike DJ", "Gabel nicht original, Pike DJ von 2022"), true);
   assert.equal(F.forkNamedIn("Manitou Circus Pro", "Manitou Circus Expert"), false);
   assert.equal(F.forkNamedIn("Manitou Circus Pro", "Gabel Manitou Circus Comp Pro 100 mm"), true);
@@ -40,54 +42,31 @@ await test("modele z seryjnie słabszym widelcem: Bruce 1 i Dirt Love Core 1; Br
 });
 
 // ── 2. Czy jest dowód ──
-await test("dowód na drogi widelec: nazwa w ogłoszeniu, napis albo łuk goleni z przodu; z tyłu = Manitou; Z1 / Z2 i Circus bez „PRO” = słabszy", async () => {
+await test("dowód na drogi widelec: tylko nazwa w ogłoszeniu albo model, który ma go z fabryki; napis i łuk goleni odczytane przez AI to za mało", async () => {
   const weak = F.dirtWeakStockFork("Rose The Bruce 1"), stock = F.dirtStockFork("Rose The Bruce 2", "");
   const w = (model, zrodlo, luk) => F.normalizeFork({ model, zrodlo, luk });
-  const d = (fork, o = {}) => { const r = F.dirtForkDoubt(fork, { final: true, ...o }); return r ? `${r.id}${r.cut ? "!" : "?"}` : null; };
+  const d = (fork, o = {}) => { const r = F.dirtForkDoubt(fork, o); return r ? `${r.id}${r.cut ? "!" : "?"}` : null; };
   const P = "RockShox Pike DJ";
-  // zwykły dirt
-  assert.equal(d(w(P, "wyglad", "przod")), null); assert.equal(d(w(P, "wyglad", "tył")), "luk!"); assert.equal(d(w(P, "wyglad", "nie_widac")), "niepewny?"); assert.equal(d(w(P, "wyglad")), "niepewny?");
-  assert.equal(d(w(P, "wyglad", "tyl"), { final: false }), "niepewny?", "w pierwszej analizie rozstrzygnie pytanie");
-  assert.equal(d(w(P, "napis")), "niepewny?", "v6.79: sam napis odczytany przez AI to za mało"); assert.equal(d(w(P, "napis", "przod")), null); assert.equal(d(w(P, "opis")), "niepewny?", "AI pisze „z opisu”, a w ogłoszeniu tego nie ma");
-  assert.equal(d(w(P, "opis"), { adText: "mit Pike DJ" }), null); assert.equal(d(w(P, "wyglad", "tyl"), { adText: "mit Pike DJ" }), null, "sprzedawca podaje widelec");
+  // zwykły dirt: v6.80 — próba na żywo pokazała, że AI myli przód z tyłem, więc nic nie przechodzi i nic nie spada tylko dlatego, że tak napisała
+  for (const z of ["wyglad", "napis", "opis", "seryjny"]) for (const luk of ["przod", "tył", "nie_widac", undefined]) assert.equal(d(w(P, z, luk)), "niepewny?", `${z} ${luk}`);
+  assert.match(F.dirtForkDoubt(w(P, "wyglad", "przod")).why, /^sprzedawca go nie podaje$/); assert.match(F.dirtForkDoubt(w(P, "wyglad", "tył")).why, /łuk goleni jest chyba z tyłu, a tak ma tylko Manitou/);
+  for (const luk of ["przod", "tyl", undefined]) assert.equal(d(w(P, "wyglad", luk), { adText: "mit Pike DJ" }), null, "sprzedawca podaje widelec");
   assert.equal(d(w("Manitou Circus Expert", "wyglad", "tyl")), null, "to i tak słabszy");
-  // krótkie pytanie wygrywa z długim poleceniem
-  const ask = (o) => ({ ask: F.normalizeForkAsk({ gdzie: "zdj. 2, łuk nad oponą", ...o }) });
-  assert.equal(d(w(P, "wyglad", "przod"), ask({ luk: "tyl" })), "luk!"); assert.equal(d(w(P, "wyglad", "tyl"), ask({ luk: "przod" })), null);
-  assert.equal(d(w(P, "wyglad", "przod"), ask({ luk: "nie_widac" })), "niepewny?"); assert.equal(d(w(P, "wyglad", "przod"), ask({ luk: "przod", napis: "CIRCUS" })), "niepewny?");
-  assert.equal(d(w(P, "napis"), ask({ luk: "tyl" })), "niepewny?", "napis Pike i łuk z tyłu — sprzeczne");
-  // napis odczytany w krótkim pytaniu bywa zmyślony (próba na żywo: „ROCKSHOX” na gołym Manitou), więc nigdy nie jest dowodem; przeciwny daje „nie wiadomo”
-  for (const n of ["RST Dirt", "SR SUNTOUR", "ARGYLE", "MARZOCCHI Z1", "Dirt Jumper 3", "EXPERT", "Manitou"]) assert.equal(d(w(P, "napis"), ask({ luk: "przod", napis: n })), "niepewny?", n);
-  for (const n of ["PIKE", "RockShox", "26"]) { assert.equal(d(w(P, "wyglad"), ask({ luk: "nie_widac", napis: n })), "niepewny?", n); assert.equal(d(w(P, "wyglad"), ask({ luk: "przod", napis: n })), null, n); }
-  assert.equal(d(w(P, "napis"), ask({ luk: "nie_widac" })), "niepewny?", "drugie spojrzenie napisu nie widzi"); assert.equal(d(w(P, "napis"), ask({ luk: "przod" })), null);
-  assert.match(F.dirtForkDoubt(w(P, "wyglad"), { final: true, ...ask({ luk: "przod", napis: "RST Dirt" }) }).why, /widać chyba napis „RST Dirt”/);
   // model z seryjnym Circusem
-  for (const m of ["przod", "nie_widac", undefined]) assert.equal(d(w(P, "wyglad", m), { weak }), "seryjny!");
-  assert.equal(d(w(P, "wyglad", "przod"), { weak, final: false }), "seryjny!", "bez czekania na weryfikację");
-  assert.equal(d(w(P, "napis"), { weak, final: false }), "niepewny?"); assert.equal(d(w(P, "napis"), { weak, ...ask({ luk: "przod", napis: "PIKE" }) }), null);
-  assert.equal(d(w(P, "napis"), { weak, ...ask({ luk: "przod" }) }), "niepewny?"); assert.equal(d(w(P, "napis"), { weak, ...ask({ luk: "nie_widac" }) }), "seryjny!");
-  assert.equal(d(w(P, "opis"), { weak, adText: "Bruce 1 mit neuer Pike DJ" }), null);
-  assert.equal(d(w(P, "wyglad"), { weak, ...ask({ luk: "przod", napis: "PIKE DJ" }) }), null, "napis z krótkiego pytania"); assert.equal(d(w(P, "wyglad"), { weak, ...ask({ luk: "przod", napis: "ROCKSHOX" }) }), "niepewny?");
-  for (const adText of ["Rose The Bruce 1, Gabel wurde getauscht", "Bruce 1 mit neuer Federgabel", "Gabel upgegradet"]) { assert.equal(d(w(P, "wyglad"), { weak, adText, final: false }), "niepewny?", adText); assert.equal(d(w(P, "wyglad", "przod"), { weak, adText }), null, adText); }
+  for (const luk of ["przod", "nie_widac", undefined]) assert.equal(d(w(P, "wyglad", luk), { weak }), "seryjny!");
+  assert.equal(d(w(P, "napis", "przod"), { weak }), "niepewny?", "naklejkę obejrzy człowiek"); assert.equal(d(w(P, "opis"), { weak, adText: "Bruce 1 mit neuer Pike DJ" }), null);
+  for (const adText of ["Rose The Bruce 1, Gabel wurde getauscht", "Bruce 1 mit neuer Federgabel", "Gabel upgegradet"]) assert.equal(d(w(P, "wyglad", "przod"), { weak, adText }), "niepewny?", adText);
   assert.equal(d(w(P, "wyglad"), { weak, adText: "Gabel und Bremsen gewartet, neue Kette" }), "seryjny!", "serwis to nie wymiana");
-  // model z seryjnym Pike DJ (decyzja właściciela 15.11.2026) zostaje, chyba że widać łuk z tyłu
-  assert.equal(d(w(P, "seryjny"), { stock }), null); assert.equal(d(w(P, "seryjny", "tyl"), { stock }), "luk!"); assert.equal(d(w(P, "seryjny")), "niepewny?"); assert.equal(d(w(P, "wyglad"), { stock, ...ask({ luk: "nie_widac" }) }), null, "to jego seryjny widelec");
+  // model z seryjnym Pike DJ (decyzja właściciela 15.11.2026) zostaje; łuk z tyłu albo wymieniony widelec obejrzy człowiek
+  for (const [z, luk] of [["seryjny"], ["wyglad", "nie_widac"], ["wyglad", "przod"], ["napis"]]) assert.equal(d(w(P, z, luk), { stock }), null, `${z} ${luk}`);
+  assert.equal(d(w(P, "seryjny", "tyl"), { stock }), "niepewny?"); assert.equal(d(w(P, "wyglad"), { stock, adText: "Bruce 2, Gabel wurde gewechselt" }), "niepewny?");
   // trailowy Bomber i Circus Pro
   assert.equal(d(w("Marzocchi Bomber Z1 (nie dirtowy Pike DJ)", "wyglad", "przod")), "z1!"); assert.equal(d(w("Marzocchi Bomber Z2", "opis"), { adText: "Marzocchi Bomber Z2" }), "z1!");
-  assert.equal(d(w("Manitou Circus Pro", "wyglad", "tyl")), "pro!"); assert.equal(d(w("Manitou Circus Pro", "napis")), "niepewny?"); assert.equal(d(w("Manitou Circus Pro", "napis"), ask({ luk: "tyl", napis: "CIRCUS PRO" })), null); assert.equal(d(w("Manitou Circus Pro", "napis"), ask({ luk: "tyl", napis: "CIRCUS" })), "pro!"); assert.equal(d(w("Manitou Circus Pro", "napis"), ask({ luk: "tyl" })), "pro!");
+  assert.equal(d(w("Manitou Circus Pro", "wyglad", "tyl")), "pro!"); assert.equal(d(w("Manitou Circus Pro", "napis")), "niepewny?", "napis PRO obejrzy człowiek"); assert.equal(d(w("Manitou Circus Pro", "opis"), { adText: "Manitou Circus Pro 100 mm" }), null);
   assert.equal(d({ ...w(P, "wyglad"), sztywny: true }), null);
-  const s = F.dirtForkDoubt(w(P, "wyglad"), { weak, final: true });
+  const s = F.dirtForkDoubt(w(P, "wyglad"), { weak });
   assert.equal(s.model, "Manitou Circus Expert"); assert.equal(s.zrodlo, "seryjny"); assert.match(s.why, /Bruce 1 ma seryjnie Manitou Circus Expert/);
-});
-
-await test("łuk goleni: pisownia z ogonkami, domysł bez wskazania zdjęcia = „nie widać”; pytanie nie zdradza roweru ani oceny", async () => {
   assert.deepEqual(["przód", "PRZOD", "tył", "tyl", "nie widać", "nie_widac", "bok", null].map(F.archOf), ["przod", "przod", "tyl", "tyl", "nie_widac", "nie_widac", null, null]);
-  assert.deepEqual(F.normalizeForkAsk({ luk: "tył", napis: "null", gdzie: "zdj. 1" }), { luk: "tyl", napis: null, gdzie: "zdj. 1" });
-  assert.deepEqual(F.normalizeForkAsk({ luk: "przod", napis: "PIKE" }), { luk: "nie_widac", napis: "PIKE", gdzie: null });
-  assert.deepEqual(F.normalizeForkAsk("bzdura"), { luk: "nie_widac", napis: null, gdzie: null });
-  const q = F.forkQuestion(3);
-  assert.match(q, /^Na zdjęciach \(3\) jest rower/); assert.match(F.forkQuestion(1), /^Na zdjęciu jest rower/);
-  assert.ok(!/manitou|pike|marzocchi|circus|fox|dirt/i.test(q), "bez podpowiadania marki"); assert.ok(!/mostek/i.test(q), "„mostek” to u rowerzystów mostek kierownicy");
   assert.equal(F.normalizeFork({ model: null, luk: "tyl" }).luk, undefined);
 });
 
@@ -151,7 +130,6 @@ await test("baza MTB: Enduro X-Wing sprzed 2017 i „rama rozstrzyga” także b
 // ── 5. Aplikacja ──
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
 const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI");
-const isAsk = (b) => promptOf(b).includes("Odpowiedz tylko o jego PRZEDNIM WIDELCU");
 const genReqs = (st) => st.aiReqs.filter(b => !b.action);
 const ofTitle = (b, t) => promptOf(b).includes(`Tytuł: ${t}`);
 const deals = (st) => st.discord.filter(d => d.payload?.embeds && /OKAZJA/.test(d.payload.embeds[0].title));
@@ -175,7 +153,7 @@ const resOf = async (app, id) => {
 };
 const nears = (st) => st.discord.filter(d => d.payload?.embeds && /granicy/i.test(JSON.stringify(d.payload.embeds[0])));
 
-await test("Dirt Love Core 1 z „Bomberem Z1” z wyglądu: 965 € → 620 €, „nie”, bez weryfikacji i bez pytania o widelec", async () => {
+await test("Dirt Love Core 1 z „Bomberem Z1” z wyglądu: 965 € → 620 €, „nie”, bez weryfikacji", async () => {
   const C = { id: "6780000011", title: "YT Dirt Love Core 1 L", price: 550 };
   await twoPhase({ cards: [C], world: { ai: () => dirt(550, 965, { model: "Marzocchi Bomber Z1 (full-sus 150 mm, nie dirtowy Pike DJ)", zrodlo: "wyglad", sztywny: false }) } }, async (app) => {
     const r = await resOf(app, C.id), g = genReqs(app.st).filter(b => !ofTitle(b, A.title));
@@ -187,7 +165,7 @@ await test("Dirt Love Core 1 z „Bomberem Z1” z wyglądu: 965 € → 620 €
   });
 });
 
-await test("Bruce 1 z „Pike DJ” z wyglądu: liczony Circus Expert, bez „na granicy”; Pike podany w opisie → okazja bez pytania", async () => {
+await test("Bruce 1 z „Pike DJ” z wyglądu: liczony Circus Expert, bez „na granicy”; Pike podany w opisie → okazja", async () => {
   const C = { id: "6780000021", title: "Rose The Bruce 1 silber", price: 480 }, D = { id: "6780000022", title: "Rose The Bruce 1 Umbau", price: 400 };
   await twoPhase({ cards: [C, D], world: { detail: (id) => ({ desc: id === D.id ? `${DESC} Gabel: RockShox Pike DJ.` : DESC, images: 3 }),
     ai: (b) => ofTitle(b, C.title) ? dirt(480, 700 + 160, { model: "RockShox Pike DJ", zrodlo: "wyglad", luk: "przod" }, { decyzja: "nie" }) : dirt(400, 860, { model: "RockShox Pike DJ", zrodlo: "opis" }) } }, async (app) => {
@@ -196,64 +174,43 @@ await test("Bruce 1 z „Pike DJ” z wyglądu: liczony Circus Expert, bez „na
     assert.match(r.ostrzezenia, /^widelec policzony jako słabszy: Rose \(The\) Bruce 1 ma seryjnie Manitou Circus Expert/);
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja z Pike w opisie");
     assert.match(deals(app.st)[0].payload.embeds[0].title, /Umbau/); assert.equal(nears(app.st).length, 0);
-    assert.equal(genReqs(app.st).filter(isAsk).length, 0);
   });
 });
 
-await test("zwykły dirt z „Pike DJ” z wyglądu: jedno krótkie pytanie przed weryfikacją — łuk goleni z przodu → okazja, z tyłu → „nie”, nie widać → „niepewne”", async () => {
-  const run = (n, ask, check) => {
-    const C = { id: `678000003${n}`, title: `NS Decade 26 Dirt ${n}`, price: 500 };
-    return twoPhase({ cards: [C], world: { ai: (b) => isAsk(b) ? ask : dirt(500, 980, { model: "RockShox Pike DJ", zrodlo: "wyglad", luk: "przod" }) } }, async (app) => {
+await test("zwykły dirt z „Pike DJ”, którego sprzedawca nie podaje: „niepewne” ze wskazówką dla człowieka; podany w opisie albo zysk także ze słabszym → okazja", async () => {
+  const run = (n, price, widelec, check, desc = DESC) => {
+    const C = { id: `678000003${n}`, title: `NS Decade 26 Dirt ${n}`, price };
+    return twoPhase({ cards: [C], world: { detail: () => ({ desc, images: 3 }), ai: () => dirt(price, 980, { model: "RockShox Pike DJ", ...widelec }) } }, async (app) => {
       const r = await resOf(app, C.id), g = genReqs(app.st).filter(b => !ofTitle(b, A.title));
-      assert.equal(g.filter(isAsk).length, 1); assert.equal(g.filter(isVer).length, 1);
-      assert.equal(g.findIndex(isAsk) < g.findIndex(isVer), true, "pytanie przed weryfikacją");
-      await check(app, r, promptOf(g.find(isVer)), g.find(isAsk));
+      assert.equal(g.length, 2, "analiza i weryfikacja, bez osobnego pytania"); assert.match(promptOf(g.find(isVer)), /7c\. ŁUK GOLENI WIDELCA — sprawdź, po której stronie/);
+      await check(app, r);
     });
   };
-  await run(1, ASK({ luk: "przod", napis: null, gdzie: "zdj. 1, łuk przed oponą od zewnątrz" }), async (app, r, ver, q) => {
-    assert.equal(r.decyzja, "tak"); assert.equal(deals(app.st).length, 1);
-    assert.match(ver, /7c\. ŁUK GOLENI WIDELCA — osobne sprawdzenie samych zdjęć: łuk goleni z przodu \(zdj\. 1, łuk przed oponą od zewnątrz\)/);
-    assert.ok(!promptOf(q).includes("NS Decade"), "pytanie bez nazwy roweru"); assert.equal((q.images || q.imageUrls || []).length > 0 || JSON.stringify(q).includes("img.kleinanzeigen.de"), true);
-    await app.waitLog(/🔩 Widelec — krótkie pytanie do .*: łuk goleni z przodu \(zdj\. 1/);
-    assert.ok(JSON.parse(await app.ls("ddf_events")).some(e => /^🔩 Widelec/.test(e.msg)), "zostaje w dzienniku");
-  });
-  await run(2, ASK({ luk: "tyl", napis: "CIRCUS", gdzie: "zdj. 2, łuk przy ramie" }), async (app, r) => {
-    assert.equal(r.decyzja, "nie"); assert.equal(deals(app.st).length, 0); assert.equal(r.szacowana_sprzedaz_eur, 635); assert.equal(r.widelec.model, "Manitou Circus");
-    await app.waitLog(/🔧 Widelec: .* wpisał „RockShox Pike DJ”, ale łuk goleni jest z tyłu, a tak ma tylko Manitou — liczę słabszy/);
-  });
-  await run(3, ASK({ luk: "nie_widac", napis: null, gdzie: null }), async (app, r) => {
+  for (const [n, w] of [[1, { zrodlo: "wyglad", luk: "przod" }], [2, { zrodlo: "napis", luk: "przod" }], [3, { zrodlo: "wyglad", luk: "tyl" }]]) await run(n, 500, w, async (app, r) => {
     assert.equal(r.decyzja, "niepewne"); assert.equal(deals(app.st).length, 0); assert.equal(r.szacowana_sprzedaz_eur, 980, "wycena bez zmian, decyduje człowiek");
-    assert.match(r.powod_decyzji, /obejrzyj widelec: „RockShox Pike DJ” tylko z wyglądu, na zdjęciach nie widać, czy łuk goleni jest z przodu; ze słabszym zysk ~65€/);
+    assert.match(r.powod_decyzji, n === 3 ? /obejrzyj widelec: „RockShox Pike DJ” rozpoznała AI, ale łuk goleni jest chyba z tyłu, a tak ma tylko Manitou; ze słabszym zysk ~65€/ : /obejrzyj widelec: „RockShox Pike DJ” rozpoznała AI, ale sprzedawca go nie podaje; ze słabszym zysk ~65€ \(łuk goleni od strony ramy = Manitou\)/);
   });
+  await run(4, 500, { zrodlo: "opis", luk: "tyl" }, async (app, r) => { assert.equal(r.decyzja, "tak"); assert.equal(deals(app.st).length, 1); }, `${DESC} Gabel: RockShox Pike DJ.`);
+  await run(5, 300, { zrodlo: "wyglad", luk: "nie_widac" }, async (app, r) => { assert.equal(r.decyzja, "tak", "zysk 265 € także ze słabszym widelcem"); assert.match(r.ostrzezenia, /sprawdź widelec \(RockShox Pike DJ rozpoznany tylko z wyglądu\)/); });
 });
 
-await test("krótkie pytanie bez odpowiedzi: rozstrzyga pole „luk” z weryfikacji; zysk trzyma się też ze słabszym widelcem → okazja", async () => {
-  const run = (n, price, luk, check) => {
-    const C = { id: `678000004${n}`, title: `NS Decade Dirtbike ${n}`, price };
-    return twoPhase({ cards: [C], world: { ai: (b) => isAsk(b) ? geminiResp("nie wiem", { imagesAttached: 3 }) : dirt(price, 980, { model: "RockShox Pike DJ", zrodlo: "wyglad", luk: isVer(b) ? luk : "nie_widac" }) } }, async (app) => check(app, await resOf(app, C.id)));
-  };
-  await run(1, 500, "tył", async (app, r) => { assert.equal(r.decyzja, "nie"); assert.equal(r.szacowana_sprzedaz_eur, 635); await app.waitLog(/⚠️ Krótkie pytanie o widelec bez wyniku/); });
-  await run(2, 500, "przód", async (app, r) => { assert.equal(r.decyzja, "tak"); assert.equal(deals(app.st).length, 1); });
-  await run(3, 300, "nie_widac", async (app, r) => { assert.equal(r.decyzja, "tak", "zysk 265 € także ze słabszym widelcem"); assert.match(r.ostrzezenia, /sprawdź widelec \(RockShox Pike DJ rozpoznany tylko z wyglądu\)/); });
-});
-
-await test("„na granicy” z drogim widelcem tylko z wyglądu i bez widocznego łuku goleni nie idzie na Discorda; z widocznym — idzie", async () => {
+await test("„na granicy” z drogim widelcem, którego sprzedawca nie podaje, nie idzie na Discorda; z podanym — idzie", async () => {
   const H = { id: "6780000051", title: "NS Decade Dirt schwarz", price: 620 }, V = { id: "6780000052", title: "NS Decade Dirt blau", price: 620 };
-  await twoPhase({ cards: [H, V], world: { ai: (b) => dirt(620, 890, { model: "RockShox Pike DJ", zrodlo: "wyglad", luk: ofTitle(b, V.title) ? "przod" : "nie_widac" }, { decyzja: "nie" }) } }, async (app) => {
+  await twoPhase({ cards: [H, V], world: { detail: (id) => ({ desc: id === V.id ? `${DESC} Gabel: RockShox Pike DJ.` : DESC, images: 3 }), ai: () => dirt(620, 890, { model: "RockShox Pike DJ", zrodlo: "wyglad", luk: "przod" }, { decyzja: "nie" }) } }, async (app) => {
     await resOf(app, H.id); await resOf(app, V.id);
     await app.waitUntil(() => nears(app.st).length === 1, 20000, "jedna „na granicy”");
     assert.match(JSON.stringify(nears(app.st)[0].payload), /blau/);
-    await app.waitLog(/🚫 Bez „na granicy”: widelec „RockShox Pike DJ” tylko z wyglądu — NS Decade Dirt schwarz/);
+    await app.waitLog(/🚫 Bez „na granicy”: widelec „RockShox Pike DJ” rozpoznała tylko AI — NS Decade Dirt schwarz/);
   });
 });
 
-await test("próba z /api/proba: to samo krótkie pytanie, model weryfikacji i zdjęcia; wynik wraca do serwera, a oceny się nie zmieniają", async () => {
+await test("próba z /api/proba: krótkie pytanie o amortyzator albo własne, model weryfikacji i zdjęcia; wynik wraca do serwera, a oceny się nie zmieniają", async () => {
   const BOT = { on: true, token: "x".repeat(60), guild: "123456789012345678", deal: "123456789012345679", near: "123456789012345670" }, images = [1, 2].map(n => `https://img.kleinanzeigen.de/api/v1/prod-ads/images/0${n}/0${n}aa?rule=$_59.AUTO`);
-  const bridge = (b) => b.action === "config" ? { ok: true, channels: { near: true, uncertain: true }, connected: true } : { ok: true, status: 200 }, jobs = [["widelec", images], ["amortyzator", images.slice(0, 1)], ["próba", images, { tekst: "Własne pytanie o widelec", poziom: "high", rola: "an" }]].map(([pytanie, i, o], n) => ({ id: `1111111${n}-2222-3333-4444-555555555555`, lease: "66666666-7777-8888-9999-000000000000", kind: "zdjecia", pytanie, images: i, ...o }));
-  const app = await openApp({ cfg: { discordBot: BOT }, world: { search: () => [], discord: bridge, replyJob: (n) => jobs[n - 1] || null, ai: (b) => isAsk(b) ? ASK({ luk: "tył", napis: "MANITOU", gdzie: "zdj. 1, łuk przy ramie" }) : /Własne pytanie/.test(promptOf(b)) ? ASK({ cokolwiek: [1, 2] }) : geminiResp("nie wiem", { imagesAttached: 1 }) } });
+  const bridge = (b) => b.action === "config" ? { ok: true, channels: { near: true, uncertain: true }, connected: true } : { ok: true, status: 200 }, jobs = [["amortyzator", images], ["amortyzator", images.slice(0, 1)], ["próba", images, { tekst: "Własne pytanie o widelec", poziom: "high", rola: "an" }]].map(([pytanie, i, o], n) => ({ id: `1111111${n}-2222-3333-4444-555555555555`, lease: "66666666-7777-8888-9999-000000000000", kind: "zdjecia", pytanie, images: i, ...o }));
+  const app = await openApp({ cfg: { discordBot: BOT }, world: { search: () => [], discord: bridge, replyJob: (n) => jobs[n - 1] || null, ai: (b) => /Własne pytanie/.test(promptOf(b)) ? ASK({ cokolwiek: [1, 2] }) : b.imageUrls.length === 2 ? ASK({ jest: "nie", gdzie: "zdj. 1: rurki przy rurze podsiodłowej" }) : geminiResp("nie wiem", { imagesAttached: 1 }) } });
   try {
     const done = () => app.st.discord.filter(b => b.action === "reply-done"); await app.waitUntil(() => done().length === 3, 20000, "wszystkie wyniki");
-    const [a, b, z] = done(); assert.deepEqual(z.reply.ans, { cokolwiek: [1, 2] }, "własne pytanie: odpowiedź bez obróbki"); assert.deepEqual(a.reply.ans, { luk: "tyl", napis: "MANITOU", gdzie: "zdj. 1, łuk przy ramie" }); assert.equal(a.reply.zdjec, 3); assert.equal(b.reply.ans, null); assert.equal(b.reply.raw, "nie wiem");
+    const [a, b, z] = done(); assert.deepEqual(z.reply.ans, { cokolwiek: [1, 2] }, "własne pytanie: odpowiedź bez obróbki"); assert.equal(a.reply.ans.jest, "nie"); assert.equal(a.reply.zdjec, 3); assert.equal(b.reply.ans, null); assert.equal(b.reply.raw, "nie wiem");
     const [q1, q2, q3] = genReqs(app.st); assert.equal(promptOf(q3), "Własne pytanie o widelec"); assert.equal(q3.generationConfig.claudeEffort || q3.generationConfig.reasoningEffort, "high"); assert.equal(q3.generationConfig.maxOutputTokens, 32000); assert.deepEqual(q1.imageUrls, images); assert.equal(q1.generationConfig.claudeEffort || q1.generationConfig.reasoningEffort, "low"); assert.match(promptOf(q2), /TYLNY AMORTYZATOR \(damper\)/);
     await app.waitLog(/🔤 Discord „Próba pytania o zdjęcia”: gotowe/); assert.equal(await app.ls("ddf_results"), null, "nic nie trafia do wyników");
   } finally { await app.close(); }

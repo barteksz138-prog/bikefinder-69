@@ -109,6 +109,7 @@ const DIRT = { id: "5500000051", title: "Giant dirtbike 27,5zoll", price: 350 };
 const dirtAi = (widelec, o = {}) => (b) => b.action ? {} : !ofTitle(b, DIRT.title) ? NO() : geminiResp(analysisJson({ typ_roweru: "dirt", decyzja: "tak", cena_zakupu_eur: 350, szacowana_sprzedaz_eur: 805, przewidywany_zysk: 385,
   fakty: { rocznik: 2017, rocznik_zrodlo: "oszacowany", rocznik_zakres: "2017–2019", e_bike: false, sprzedawca: "prywatny", stan: "uzywany", cena_nowego_eur: null, kompletny_rower: true },
   dirt: { marka: "znana", wyglada_staro: false }, bez_wartosci: false, widelec, zdjecia: "Kompletny dirt Giant, rama alu", ...o }));
+const PIKE_AD = (id) => ({ desc: id === DIRT.id ? "Giant Dirtbike mit RockShox Pike DJ Gabel, alles funktioniert, guter Zustand, Abholung." : GOOD, images: 3 }); // v6.80: drogi widelec liczy się, gdy podaje go sprzedawca
 const dirtRun = (ai, check, detail) => twoPhase({ cards: [DIRT], cfg: { nearWebhook: "https://discord.com/api/webhooks/3/near" }, world: { ai, groq: (b) => groqResp(/dirtbike/i.test(JSON.stringify(b)) ? "dirt" : "full"), ...(detail ? { detail } : {}) } }, check);
 
 await test("Dirt: naklejka „Pike DJ”, na ladze „U-TURN” → stary widelec, wycena −1500 zł, bez okazji i bez „na granicy”", async () => {
@@ -127,22 +128,22 @@ await test("Dirt: „U-Turn” tylko w opisie sprzedawcy → to samo; prawdziwy 
   await dirtRun(dirtAi({ model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false, lagi: null }), async (app) => {
     await app.waitLog(/📐 Stary widelec U-Turn zamiast Pike DJ/, 20000);
   }, (id) => ({ desc: id === DIRT.id ? "Giant Dirtbike mit RockShox Pike U-Turn Gabel, alles funktioniert, guter Zustand, Abholung." : GOOD }));
-  await dirtRun(dirtAi({ model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false, lagi: "czarne, bez napisu U-TURN", luk: "przod" }), async (app) => {
+  await dirtRun(dirtAi({ model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false, lagi: "czarne, bez napisu U-TURN" }), async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 20000, "okazja");
     const f = fieldsOf(deals(app.st)[0]);
     assert.equal(f["📈 Szac. sprzedaż PL"], "805€ (≈ 3462 zł)");
     assert.ok(!/naklejk|U-Turn/i.test(f["⚠️ Do sprawdzenia"] || ""), f["⚠️ Do sprawdzenia"]);
-  });
+  }, PIKE_AD);
 });
 
 await test("Dirt: naklejka Pike DJ, lagi szampańskie (bez napisu) → okazja z ostrzeżeniem; polecenie i weryfikacja każą sprawdzić lagi", async () => {
-  await dirtRun(dirtAi({ model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false, lagi: "szampańskie, napis nieczytelny", luk: "przod" }), async (app) => {
+  await dirtRun(dirtAi({ model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false, lagi: "szampańskie, napis nieczytelny" }), async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 20000, "okazja");
     assert.match(fieldsOf(deals(app.st)[0])["⚠️ Do sprawdzenia"], /^naklejka RockShox Pike DJ, a lagi: szampańskie.*Pike DJ ma czarne; sprawdź, czy to nie stary widelec/);
     const reqs = genReqs(app.st), dirt = reqs.filter(b => ofTitle(b, DIRT.title));
     assert.ok(dirt.every(b => promptOf(b).includes("STARY WIDELEC Z NOWĄ NAKLEJKĄ")), "ściąga przy dircie");
     assert.ok(dirt.filter(isVer).every(b => promptOf(b).includes("7b. WIDELEC W DIRCIE")) && dirt.some(isVer), "punkt weryfikacji");
-  });
+  }, PIKE_AD);
 });
 
 await test("Full: polecenie bez ściągi o naklejkach, „Pike” z szarymi lagami nic nie zmienia", async () => {
