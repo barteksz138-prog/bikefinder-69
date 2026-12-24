@@ -145,6 +145,7 @@ r = await fetch(`${BASE}/api/wzorce`); assert.deepEqual(await r.json(), { ok: tr
   asked = look({ pytanie: "widelec", images: ["https://evil.example/a.jpg", ...pics] }); job = await card({ reply: { ans: { luk: "tyl", napis: null, gdzie: "zdj. 1" }, model: "qwen3.8-max", zdjec: 8, sekundy: 12 } }); r = await (await asked).json();
   assert.deepEqual([job.kind, job.pytanie, job.images], ["zdjecia", "widelec", pics.slice(0, 8)]); assert.deepEqual([r.ok, r.ans.luk, r.model, r.zdjec], [true, "tyl", "qwen3.8-max", 8]);
   asked = look({ pytanie: "amortyzator", images: [pic(1)] }); await card({ error: "AI nie odpowiedziała." }); assert.equal((await asked).status, 502);
+  asked = look({ tekst: " Własne pytanie ", poziom: "high", rola: "an", images: [pic(1)] }); job = await card({ reply: { ans: null, raw: "x" } }); assert.equal((await asked).status, 200); assert.deepEqual([job.pytanie, job.tekst, job.poziom, job.rola, job.images.length], ["próba", "Własne pytanie", "high", "an", 1]);
   for (const z of [{ pytanie: "rama", images: pics }, { pytanie: "widelec", images: ["https://evil.example/a.jpg", "https://img.kleinanzeigen.de.evil.example/api/v1/prod-ads/images/00/x"] }, { pytanie: "widelec" }]) { r = await look(z); assert.equal(r.status, 502, JSON.stringify(z).slice(0, 60)); assert.match((await r.json()).error, /Podaj rower albo wiadomość/); }
 }
 
