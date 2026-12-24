@@ -77,7 +77,7 @@ await test("„Kupiłem” zakłada wpis: cena, wycena z alertu, usterki; transp
     assert.deepEqual([w.bike(LID).costs, w.bike(LID).waiting], [450, true]); assert.equal(costPln(w.bike(LID)), 5290);
     const open = await w.click(`mag:open:${LID}`, { priv: false });
     assert.equal(open.type, 4); assert.equal(open.data.flags, 64); assert.match(open.data.content, /kupiony dziś za 1100 € \+ 450 zł · 🚚 w drodze\nWycena z alertu: 7000 zł/); assert.equal(b.ad, "Specialized Enduro 2021");
-    assert.deepEqual(ids(open.data), [[`mag:ready:${LID}`, `mag:ask:${LID}`, `mag:sell:${LID}`, `mag:edit:${LID}`], [`mag:del:${LID}`, "mag:list"]]);
+    assert.deepEqual(ids(open.data), [[`mag:ready:${LID}`, `mag:ask:${LID}`, `mag:sell:${LID}`, `mag:edit:${LID}`], [`mag:olx:${LID}`, `mag:del:${LID}`, "mag:list"]]);
   } finally { w.svc.stop(); }
 });
 
@@ -203,7 +203,7 @@ await test("Przypomnienie „stoi”: po 14 dniach, bez kwot, tylko za dnia, pot
     await w.click(`mag:later:${LID}`, { priv: false }); noon(8); await s.tick(); await s.tick(); noon(8); await s.tick(); assert.equal(news().length, 5, "„Za tydzień” pod ostatnim daje jeszcze jedno, a nie całą serię"); news().pop();
     r = await w.submit(`mag:ask-save:${LID}`, { ask: "6900", day: "" }, { priv: false }); assert.equal(r.type, 7); assert.equal(r.data.content, "📦 **Specialized Enduro 2021**: wystawiony."); assert.deepEqual(r.data.components, []);
     assert.equal(r.more.length, 1); assert.equal(r.more[0].body.flags, 64); assert.match(r.more[0].body.content, /za 6900 zł/, "kwoty tylko w prywatnej wiadomości");
-    const listed = w.t; w.t = listed + 59 * DAY; await s.tick(); assert.equal(news().length, 5); w.t = listed + 60 * DAY; await s.tick(); assert.equal(news().length, 6); assert.match(news()[5].body.content, /wisi od 60 dni\. Może pora zejść z ceny/);
+    await w.click(`mag:olxauto:${LID}`, { priv: false }); const listed = w.t; w.t = listed + 59 * DAY; await s.tick(); assert.equal(news().length, 5); w.t = listed + 60 * DAY; await s.tick(); assert.equal(news().length, 6); assert.match(news()[5].body.content, /wisi od 60 dni\. Może pora zejść z ceny/);
     await w.submit(`mag:ask-save:${LID}`, { ask: "6500" }, { priv: false }); await s.tick(); w.t += 5 * DAY; await w.submit(`mag:edit-save:${LID}`, { title: "Enduro 6500 zł", buy: "1100 €", day: "23.12.2026", costs: "", note: "umyty" }); w.t += 24 * DAY; await s.tick(); assert.equal(news().length, 6, "po obniżce miesiąc spokoju, także po zwykłej poprawce"); w.t += DAY; await s.tick(); assert.equal(news().length, 7); assert.ok(!/zł/.test(news()[6].body.content), "nazwa z ogłoszenia, nie ta wpisana prywatnie");
     await w.submit(`mag:sell-save:${LID}`, { sold: "6400" }); w.t += 90 * DAY; await s.tick(); assert.equal(news().length, 7, "o sprzedanym nie przypominam");
   } finally { w.svc.stop(); }
