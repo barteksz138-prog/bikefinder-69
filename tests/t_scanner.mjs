@@ -6,6 +6,7 @@ import path from "node:path";
 import { LEASE_MS, createScanner, hideSecrets } from "../lib/scanner.mjs";
 import { homeText, logPage, scannerInteraction } from "../lib/scanner-interactions.mjs";
 import { alertKey, createSent } from "../lib/sent.mjs";
+import { createHours } from "../lib/hours.mjs";
 
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 600)}`); } }
@@ -120,6 +121,14 @@ await test("Teksty: przerwa, nocne sprawdzanie, pusty dziennik, jedna długa lin
   const v = (status) => homeText({ now: T0, stateAt: T0, holder: { kind: "tlo", since: T0 }, state: { ...STATE, status, ai: [] }, logs: [] });
   assert.match(v({ phase: "pause", until: T0 + 5000 }), /okno w tle.*\n\*\*Teraz:\*\* przerwa do następnego przeglądu/); assert.match(v({ phase: "night", i: 3, n: 900 }), /nocne sprawdzanie cen 3 z 900/); assert.match(v({ phase: "search", i: 2, n: 44, label: "Trek Slash" }), /wyszukiwanie 2 z 44: Trek Slash/); assert.match(v({ phase: "idle" }), /przegląd ogłoszeń/); assert.match(v({}), /\*\*Błędy:\*\* brak/); assert.match(homeText({ now: T0, holder: { kind: "karta", browser: "Edge", since: T0, doubt: true }, state: null, logs: [] }), /🟡 \*\*Czekam na znak od skanera\*\* \(karta w Edge\)/);
   assert.deepEqual(logPage([], 0), { text: "", pages: 0 }); assert.equal(logPage([line(1, "x".repeat(5000))], 0).pages, 1); assert.ok(logPage([line(1, "x".repeat(5000))], 0).text.length < 300);
+});
+
+await test("v6.76: strony, błędy i przerwy na godzinę — do porównania nocy; przeżywają restart serwera, a trwająca przerwa też się liczy", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-godz-")), H = 60 * MIN; let t = new Date(2026, 11, 24, 22, 0).getTime(); const from = t; let h = createHours({ dataDir: dir, now: () => t });
+  const work = (min, status = () => 200) => { for (let i = 0; i < min * 2; i++) { t += 30000; h.mark(status(i)); } }; assert.deepEqual(h.sum(from), { n: 0, bad: 0, gap: 0, gapAt: null, since: null });
+  work(120, (i) => (i % 40 === 0 ? 503 : i % 40 === 1 ? 404 : 200)); let s = h.sum(from); assert.deepEqual([s.n, s.bad, s.gap], [234, 6, 60000], "404 to zwykłe usunięte ogłoszenie, 503 to błąd"); const stop = t; t += 7 * MIN; h = createHours({ dataDir: dir, now: () => t }); s = h.sum(from); assert.ok(s.gap >= 7 * MIN && s.gap <= 8 * MIN && s.n >= 230, "restart i trwająca przerwa"); work(60); s = h.sum(from); assert.ok(s.gap >= 7 * MIN && s.gap <= 8 * MIN + 30000); assert.ok(Math.abs(s.gapAt - stop) <= MIN + 30000);
+  assert.equal(Object.keys(h.rows()).length, 4); assert.ok(h.sum(from, from + 2 * H).gap <= MIN, "poprzednie dwie godziny bez przerwy"); const night = h.sum(from + 3 * H).n; assert.ok(night > 0 && night < 60); t += 10 * 24 * H; h.mark(200); assert.equal(Object.keys(h.rows()).length, 1, "stare godziny znikają"); fs.writeFileSync(path.join(dir, "godziny.json"), "{zły"); assert.equal(createHours({ dataDir: dir, now: () => t }).sum(from).n, 0);
+  const day = (o) => homeText({ now: T0, stateAt: T0, holder: { kind: "tlo", since: T0 }, state: { stats: {} }, logs: [] }, { on: true, running: true }, { n: 7012, bad: 3, gap: 42 * MIN, gapAt: T0, since: Date.now() - 24 * H, ...o }); assert.match(day(), /\*\*Ostatnie 24 godziny:\*\* 7012 stron, 3 błędy, najdłuższa przerwa 42 min \(<t:\d+:t>\)/); assert.match(day({ since: Date.now() - 2 * H, bad: 1, gap: MIN, n: 22 }), /\*\*Od <t:\d+:f>:\*\* 22 strony, 1 błąd, bez przerw/); assert.match(day({ gap: 5 * H, bad: 0 }), /0 błędów, najdłuższa przerwa 5 h/); assert.doesNotMatch(day({ n: 0 }), /stron,/);
 });
 
 console.log(results.join("\n"));

@@ -7,7 +7,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { aiReply, getBrowser, newState, pageApi, pageHtml, scrapeReply, testCfg } from "./harness.mjs";
+import { aiReply, chromePath, getBrowser, newState, pageApi, pageHtml, scrapeReply, testCfg } from "./harness.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE = (name) => `export default async (req, res) => {
@@ -34,9 +34,10 @@ export async function openLaptop({ world, test = {}, env = {} } = {}) {
   const base = `http://localhost:${port}`, wait = async (fn, ms = 15000, label = "warunek") => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const x = await Promise.resolve().then(fn).catch(() => null); if (x) return x; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`czekam na: ${label}\n${out.slice(-1500)}`); };
   const lap = {
     dir, port, base, st, wait, setPage,
-    get proc() { return proc; }, out: () => out, file: (...p) => path.join(dir, ...p),
+    env, get proc() { return proc; }, out: () => out, file: (...p) => path.join(dir, ...p),
     async start() {
-      proc = spawn(process.execPath, ["server.mjs"], { cwd: dir, env: { ...process.env, DDF_PORT: String(port), DDF_DATA_DIR: "", DDF_LOG_DIR: "", DDF_NO_UPDATE: "1", DDF_TEST_CTL: `http://127.0.0.1:${ctl.address().port}`, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+      proc = spawn(process.execPath, ["server.mjs"], { cwd: dir, env: { ...process.env, DDF_PORT: String(port), DDF_DATA_DIR: "", DDF_LOG_DIR: "", DDF_NO_UPDATE: "1", DDF_TEST_CTL: `http://127.0.0.1:${ctl.address().port}`,
+        DDF_CHROME: chromePath(), DDF_CHROME_ARGS: "--no-sandbox", DDF_OKNO_DIR: path.join(dir, "okno"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
       const p = proc; for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { out += d; }); p.on("exit", () => { if (proc === p) proc = null; });
       await wait(async () => (await fetch(`${base}/api/version`)).ok, 15000, "start serwera"); return lap;
     },
@@ -49,7 +50,9 @@ export async function openLaptop({ world, test = {}, env = {} } = {}) {
       if (!keep) await page.addInitScript(({ c, extra }) => { if (sessionStorage.getItem("__init")) return; sessionStorage.setItem("__init", "1"); localStorage.clear(); localStorage.setItem("ddf_cfg", JSON.stringify(c)); for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v)); }, { c: testCfg(cfg), extra: ls });
       await page.goto(base + "/"); await page.waitForTimeout(300); return pageApi({ page, st, ctx: c });
     },
-    async close() { await lap.stop(); await new Promise((r) => ctl.close(r)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); },
+    // Procesy ukrytego Chrome tego laptopa (po folderze profilu)
+    chromes: () => fs.readdirSync("/proc").filter((d) => /^\d+$/.test(d)).filter((d) => { try { const a = fs.readFileSync(`/proc/${d}/cmdline`, "utf8"); return a.includes(path.join(dir, "okno")) && !a.includes("--type="); } catch { return false; } }).map(Number),
+    async close() { await lap.stop(); await wait(() => !lap.chromes().length, 8000, "zamknięcie ukrytego Chrome").catch(() => {}); await new Promise((r) => ctl.close(r)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); },
   };
   return lap.start();
 }

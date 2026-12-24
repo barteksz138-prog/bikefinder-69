@@ -35,6 +35,7 @@ const shim = fs.readFileSync(path.join(HERE, "react-shim.js"), "utf8");
 let browser;
 // v6.2: adres app.localhost jest „bezpieczny” dla przeglądarki (jak https) — potrzebne do Web Locks (blokada jednej karty)
 export const getBrowser = async () => (browser ||= await chromium.launch());
+export const chromePath = () => chromium.executablePath(); // v6.76: ten sam Chromium do ukrytego okna
 export const closeBrowser = async () => { if (browser) await browser.close(); };
 
 // Odpowiedzi „świata” na zapytania skanera — wspólne dla openApp i tests/laptop.mjs (v6.75)

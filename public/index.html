@@ -2408,7 +2408,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.75 (2026-12-24)";
+const APP_VERSION = "v6.76 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3338,7 +3338,12 @@ function App() {
   // v6.39: kopia pamięci skanera (wszystkie klucze ddf_* z localStorage) — zapis do pliku i wczytanie z pliku
   const [backupMsg, setBackupMsg] = useState("");
   const [pendingImport, setPendingImport] = useState(null);
+  const notHere = () => { // v6.76: skaner działa w innym oknie i to ono ma aktualną pamięć — kopia stąd byłaby stara, a wczytana tutaj nic by nie zmieniła
+    if (foreignRef.current) setBackupMsg("Aktualną pamięć ma teraz okno, które skanuje. Gdy skaner działa w tle, kliknij najpierw „Skanuj w tej karcie” na stronie Skaner.");
+    return foreignRef.current;
+  };
   const exportBackup = () => {
+    if (notHere()) return;
     const data = {};
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^ddf_/.test(k)) data[k] = localStorage.getItem(k); }
     const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
@@ -3366,6 +3371,7 @@ function App() {
   const applyBackup = () => {
     if (!pendingImport) return;
     if (running) { setBackupMsg("Najpierw zatrzymaj skaner (Stop)"); return; }
+    if (notHere()) return;
     const data = { ...pendingImport, ddf_cfg: withCurrentSecrets(pendingImport.ddf_cfg, localStorage.getItem("ddf_cfg")) }; // v6.55
     for (const k of Object.keys(localStorage)) if (/^ddf_/.test(k)) localStorage.removeItem(k);
     for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v);
@@ -7788,7 +7794,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     scannerChainRef.current = p.catch(() => {});
     return p;
   };
-  const whoAmI = { profile: profileId, kind: "karta", browser: browserName() };
+  const inBackground = typeof window !== "undefined" && Boolean(window.__DDF_TLO); // v6.76: to jest ukryte okno (znacznik wstawia serwer, zanim ruszy strona)
+  const whoAmI = { profile: profileId, kind: inBackground ? "tlo" : "karta", browser: browserName() };
   const placeOf = (h) => h.kind === "tlo" ? "w tle" : h.sameBrowser ? "w innej karcie tej przeglądarki" : h.browser && h.browser !== browserName() ? `w przeglądarce ${h.browser}` : `w innym profilu ${h.browser || "przeglądarki"}`;
   const takeServerLock = async (still = () => true) => { // restart serwera po aktualizacji trwa kilka sekund — trzy próby, chyba że w międzyczasie ktoś kliknął STOP
     for (let i = 1; ; i++) {
@@ -7872,7 +7879,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Podgląd: gdy skanuje inne okno, ta karta pokazuje jego dziennik, kolejkę i wyniki
-  const [view, setView] = useState(null); // { holder, state, logs }
+  const [view, setView] = useState(null); // { holder, state, logs } — skanuje inne okno; { tlo } — v6.76: skaner w tle (włączony albo do włączenia)
   const viewRevRef = useRef(0);
   // Czy od wczytania tej strony skanowała inna karta tej przeglądarki. Wtedy wyniki, liczniki i ustawienia w tej karcie są stare. Znacznik zostawia każde skanujące okno.
   const loadedAtRef = useRef(Date.now());
@@ -7885,10 +7892,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       j = r.ok ? await r.json() : null;
     } catch {}
     if (!j?.ok) return null;
-    const other = !runningRef.current && j.holder && !j.holder.mine ? j.holder : null;
-    viewingRef.current = Boolean(other); foreignRef.current = Boolean(other && !other.sameBrowser);
-    viewRevRef.current = other ? j.rev : 0;
-    setView(v => other ? { holder: other, ...("state" in j ? { state: j.state, logs: j.logs || [] } : { state: v?.state || null, logs: v?.logs || [] }) } : null);
+    const other = !runningRef.current && j.holder && !j.holder.mine ? j.holder : null, tlo = !inBackground && j.tlo ? j.tlo : null;
+    viewingRef.current = Boolean(other || tlo?.on); foreignRef.current = Boolean((other && !other.sameBrowser) || tlo?.on);
+    const show = Boolean(other || tlo?.on); // skaner w tle ma tu podgląd także wtedy, gdy dopiero wstaje albo jest zatrzymany
+    viewRevRef.current = show ? j.rev : 0;
+    setView(v => show || tlo ? { holder: other, tlo, ...(!show ? { state: null, logs: [] } : "logs" in j ? { state: j.state, logs: j.logs || [] } : { state: v?.state || null, logs: v?.logs || [] }) } : null);
     return other;
   };
   const firstLookRef = useRef(null);
@@ -7906,9 +7914,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", back); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const elsewhere = !running && view ? view.holder : null; // kto skanuje, gdy nie ta karta
+  const tlo = view?.tlo || null, behind = !running && tlo?.on ? tlo : null; // v6.76: tlo = co serwer wie o ukrytym oknie; behind = skaner jest w tle, a ta karta to podgląd
   const [ownLog, setOwnLog] = useState(false);             // w podglądzie: dziennik tej karty zamiast skanera
   const remote = elsewhere ? view.state : null;
-  const shownLogs = elsewhere && !ownLog && view.logs.length ? view.logs : logs, shownResults = remote ? remote.results || [] : results;
+  const shownLogs = (elsewhere || behind) && !ownLog && view.logs.length ? view.logs : logs, shownResults = remote ? remote.results || [] : results;
   useLayoutEffect(() => { const el = logBoxRef.current; if (el && logAtBottomRef.current) el.scrollTop = el.scrollHeight; }, [shownLogs]); // v6.36
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.locks?.query) return;
@@ -7974,6 +7983,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // serwer, jaką wersję strony poda. Gdy inną niż jej własna: wykonawcy AI kończą zaczęte oferty (nowych nie biorą), stan idzie do pamięci,
   // karta się odświeża, a autostart wznawia skanowanie. Przy zatrzymanym skanerze to samo robi zegar co 2 min (skaner zostaje zatrzymany).
   const drainRef = useRef(false);    // true = wykonawcy AI nie biorą następnych ofert
+  const loopRef = useRef(false);     // v6.76: pętla skanera jeszcze żyje (od startu do ostatniego zapisu; po STOP runningRef gaśnie od razu, a pętla kończy zaczęty krok)
   const closingRef = useRef(false);  // v6.71: pętla skanera się kończy (oddaje oferty do kolejki i zapisuje stan)
   const lastTouchRef = useRef(0);    // ostatnie kliknięcie, klawisz albo przewinięcie w tej karcie
   const inUse = () => Date.now() - lastTouchRef.current < testOverride("updateQuietMs", UPDATE_QUIET_MS);
@@ -8017,7 +8027,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => {
     const touch = () => { lastTouchRef.current = Date.now(); }, kinds = ["pointerdown", "keydown", "wheel"];
     for (const k of kinds) window.addEventListener(k, touch, { capture: true, passive: true });
-    const idle = () => !runningRef.current && !startingRef.current && !closingRef.current && !inUse(); // skaner zatrzymany albo dopiero czeka na wznowienie
+    const idle = () => !runningRef.current && !startingRef.current && !closingRef.current && !movingRef.current && !inUse(); // skaner zatrzymany albo dopiero czeka na wznowienie
     const t = setInterval(async () => {
       if (!idle() || workLeft()) return;
       const next = await newerVersion();
@@ -8068,11 +8078,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       const h = srv.holder;
       // Okno, które przed chwilą padło, wygląda jeszcze przez 3 min na działające. Przy wznawianiu rezygnujemy więc dopiero, gdy tamto po naszym pierwszym pytaniu odnowiło blokadę.
       const asked = askedHolderRef.current, lives = asked?.since === h.since && !h.doubt && Date.now() - h.quiet > asked.at;
-      if (resume && !lives) {
+      if (resume && !lives && !h.reserved) { // reserved = miejsce skanera w tle: tu nie ma na co czekać
         if (asked?.since !== h.since) { askedHolderRef.current = { since: h.since, at: Date.now() }; addLog(`⏳ Skaner działa ${placeOf(h)} albo właśnie się tam zamknął — sprawdzę za minutę`, "info"); }
         quit(); return later();
       }
-      return refuse(`${placeOf(h)}, więc tu nie uruchamiam — każda okazja przyszłaby dwa razy. Ta karta jest tylko podglądem. Żeby skanować tutaj, zatrzymaj go tam.`);
+      return refuse(`${placeOf(h)}, więc tu nie uruchamiam — każda okazja przyszłaby dwa razy. Ta karta jest tylko podglądem. Żeby skanować tutaj, ${h.kind === "tlo" ? "kliknij „Skanuj w tej karcie”" : "zatrzymaj go tam"}.`);
     }
     if (srv.offline) {
       quit(); addLog(`❌ Program na laptopie nie ${srv.error ? `pozwala skanować (${srv.error})` : "odpowiada"}, więc nie uruchamiam skanowania${resume ? " — spróbuję za minutę" : ". Sprawdź, czy działa (start-ukryty.vbs w folderze bikefinder)"}`, "error");
@@ -8097,11 +8107,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       bridgeChannelsRef.current = bridge.channels;
     }
     startingRef.current = false;
-    setOtherTabActive(false); setView(null); viewingRef.current = foreignRef.current = false;
+    setOtherTabActive(false); setView(v => v?.tlo ? { holder: null, state: null, logs: [], tlo: v.tlo } : null); viewingRef.current = foreignRef.current = false;
     reloadPersistedState(); // v6.4 (B4): karta mogła być otwarta wcześniej (podgląd) — skanujemy na AKTUALNYM stanie
 
     sessionAbortRef.current = typeof AbortController !== "undefined" ? new AbortController() : null;
-    runningRef.current = true;
+    runningRef.current = loopRef.current = true;
     setResume(0);
     try { localStorage.setItem("ddf_autorun", "1"); } catch {} // v5.12: po odświeżeniu strony skaner wznowi się sam
     setRunning(true);
@@ -8165,7 +8175,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
           }
         }
-      } finally { closingRef.current = pausedRef.current = false; }
+      } finally { closingRef.current = loopRef.current = pausedRef.current = false; }
     }
   };
 
@@ -8192,6 +8202,83 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // v5.12: autostart — jeśli skaner działał przed odświeżeniem/zamknięciem karty, wznawiamy go po 5 s
   const startLoopRef = useRef(null);
   startLoopRef.current = startLoop;
+
+  // ── v6.76 (skaner w tle, kroki 3 i 4 planu): PRZENOSZENIE MIĘDZY KARTĄ A UKRYTYM OKNEM ──
+  // Ukryte okno otwiera i pilnuje serwer (lib/background.mjs). Pamięć skanera jest w przeglądarce, więc przy każdym przeniesieniu idzie w całości, razem z kluczami:
+  // karta → serwer (tylko w pamięci programu) → ukryte okno, i tak samo z powrotem. Najpierw zawsze STOP i zapis, dopiero potem pamięć, a potem start po drugiej stronie.
+  const allMemory = () => { saveResultsRef.current?.(); const data = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^ddf_/.test(k)) data[k] = localStorage.getItem(k); } return data; };
+  const settled = () => !loopRef.current && !startingRef.current;
+  const haltRef = useRef(null);
+  haltRef.current = async (limit = 45000) => { // STOP i czekanie, aż zaczęte oferty wrócą do kolejki, a stan trafi do pamięci
+    const was = runningRef.current || startingRef.current || pausedRef.current || resumeSinceRef.current > 0;
+    if (was) stopLoop();
+    for (const t0 = Date.now(); !settled() && Date.now() - t0 < limit;) await new Promise(r => setTimeout(r, 100));
+    await scannerChainRef.current; // blokada oddana serwerowi
+    return { was, done: settled() };
+  };
+  useEffect(() => {
+    if (!inBackground) return;
+    const goOn = () => { try { localStorage.setItem("ddf_autorun", "1"); } catch {} };
+    window.__DDF_TLO_API = {
+      ping: () => ({ app: APP_VERSION, running: runningRef.current, starting: startingRef.current, closing: loopRef.current && !runningRef.current, autorun: autorunOn(), waiting: resumeSinceRef.current || 0, activityAt: lastActivityRef.current || null,
+        said: withoutKeys([...logRingRef.current].reverse().find(l => l.type === "error")?.msg || "", secretsRef.current).slice(0, 200) }),
+      start: () => { if (settled()) void startLoopRef.current?.(); return true; },
+      stop: () => { stopLoopRef.current?.(); return true; },
+      give: async () => { const { was, done } = await haltRef.current(); if (!done) throw new Error("skaner nie skończył zaczętego kroku"); return JSON.stringify({ ...allMemory(), ...(was ? { ddf_autorun: "1" } : {}) }); },
+      pause: async () => { const { was } = await haltRef.current(10000); saveResultsRef.current?.(); if (was) goOn(); return true; }, // przed restartem serwera: po powrocie skanuje dalej
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const stopLoopRef = useRef(null);
+  stopLoopRef.current = stopLoop;
+  const [moving, setMoving] = useState("");     // co się właśnie dzieje przy przenoszeniu
+  const [askMove, setAskMove] = useState(false); // pierwsze kliknięcie pokazuje, co się stanie
+  const movingRef = useRef(false);
+  const callBackground = async (action, data = {}, ms = 20000) => {
+    try {
+      const r = await fetch("/api/tlo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...data }), signal: AbortSignal.timeout(ms) });
+      return await r.json();
+    } catch { return { ok: false, lost: true, error: "Program na laptopie nie odpowiedział." }; }
+  };
+  const moveStep = async (first, work) => { if (movingRef.current) return; movingRef.current = true; setAskMove(false); setMoving(first); try { await work(); } catch (e) { addLog(`❌ Przenoszenie skanera: ${e?.message || e}`, "error"); } finally { movingRef.current = false; setMoving(""); void lookAtServer(true); } };
+  const moveToBackground = () => moveStep("Zatrzymuję skanowanie w tej karcie…", async () => {
+    const { was, done } = await haltRef.current();
+    const stay = (why) => { addLog(`❌ Skaner nie przeszedł w tło: ${why}${was ? " Skanuję dalej w tej karcie." : ""}`, "error"); if (was) { try { localStorage.setItem("ddf_autorun", "1"); } catch {} planResume(0); } }; // jak przy wznawianiu: gdy program jeszcze nie odpowiada, karta próbuje co minutę
+    if (!done) return stay("ta karta nie skończyła zaczętego kroku. Spróbuj za chwilę.");
+    setMoving("Uruchamiam ukryte okno i przenoszę do niego pamięć skanera. To trwa do 2 minut, nie zamykaj tej karty…");
+    let r = await callBackground("start", { memory: allMemory() }, 4 * 60 * 1000);
+    for (let i = 0; r.lost && i < 30; i++) { // serwer w międzyczasie się zrestartował: pytamy, czy okno działa, zamiast ruszać obok niego
+      await new Promise(res => setTimeout(res, testOverride("scannerRetryMs", 3000)));
+      const s = await fetch("/api/tlo", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then(x => x.json()).catch(() => null);
+      if (s?.ok && s.phase !== "starting") r = s.on ? { ok: true } : { ok: false, error: "program na laptopie uruchomił się w trakcie od nowa." };
+    }
+    if (!r.ok) return stay(r.error || "nieznany powód.");
+    addLog("🌙 Skaner działa teraz w tle, w ukrytym oknie. Tę kartę możesz zamknąć — skanowanie idzie dalej, dopóki laptop jest włączony.", "success");
+  });
+  const moveHere = () => moveStep("Ukryte okno kończy zaczęty krok i oddaje pamięć. To trwa do minuty…", async () => {
+    if (runningRef.current) return;
+    const r = await callBackground("stop", {}, 3 * 60 * 1000);
+    if (!r.ok || !r.memory?.ddf_cfg) { addLog(`❌ Skanowanie nie wróciło do karty: ${r.error || "brak pamięci w odpowiedzi"}`, "error"); return; }
+    const mine = allMemory(), put = (data) => { for (const k of Object.keys(localStorage)) if (/^ddf_/.test(k)) localStorage.removeItem(k); for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v); };
+    try { put({ ...r.memory, ddf_autorun: "1" }); sessionStorage.setItem("okno_przejete", "1"); }
+    catch (e) { put(mine); const u = await callBackground("undo", {}, 60000); addLog(`❌ Pamięć skanera nie zmieściła się w tej przeglądarce (${e?.name || e}).${u.ok ? " Skaner działa dalej w tle." : ` ${u.error}`}`, "error"); return; }
+    reloadingRef.current = true; location.reload(); // od razu: stary stan tej karty nie może się już zapisać na wczytanej pamięci
+    await new Promise(() => {});
+  });
+  const runBackground = (on) => moveStep(on ? "Uruchamiam skanowanie w tle…" : "Zatrzymuję skanowanie w tle…", async () => { const r = await callBackground("run", { on }, 90000); if (!r.ok) addLog(`❌ ${r.error}`, "error"); });
+  useEffect(() => { // pamięć z ukrytego okna już wczytana i karta wstała — kopię w ukrytym profilu można skasować
+    try { if (sessionStorage.getItem("okno_przejete") !== "1") return; } catch { return; }
+    void (async () => {
+      for (let i = 0; i < 60; i++) {
+        const r = await callBackground("received");
+        if (!r.lost) {
+          sessionStorage.removeItem("okno_przejete");
+          if (r.ok) { setView(v => v?.tlo ? { ...v, tlo: { ...v.tlo, left: false } } : v); addLog("↩️ Skanowanie wróciło do tej karty razem z całą pamięcią", "success"); }
+          return;
+        }
+        await new Promise(res => setTimeout(res, 10000)); // serwer się akurat restartuje
+      }
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!autorunOn()) return;
     addLog("🔁 Autostart: skaner działał przed odświeżeniem strony — wznawiam za 5 s", "info");
@@ -8251,7 +8338,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               <div style={{ fontSize: 10, color: "#475569", textTransform: "uppercase" }}>{lbl}</div>
             </div>
           ))}
-          {!running && (otherTabActive || elsewhere) && (
+          {!running && (otherTabActive || (elsewhere && !behind)) && (
             <div data-testid="other-tab" style={{ background: "#1a1408", border: "1px solid #f59e0b55", borderRadius: 8, padding: "6px 14px", fontSize: 11, color: "#f59e0b", maxWidth: 260 }}>
               ⚠️ Skaner działa {elsewhere ? placeOf(elsewhere) : "w innej karcie tej przeglądarki"} — ta karta jest tylko podglądem
             </div>
@@ -8301,10 +8388,19 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     color: "#f87171", fontWeight: 800, fontSize: 13,
                   }}>⏹ Nie wznawiaj</button>
                 )}
-                {elsewhere ? (
-                  <div data-testid="view-only" style={{ flex: 1, padding: "10px 14px", borderRadius: 10, border: "1px solid #1a2d4a", background: "#0d1526", color: "#94a3b8", fontSize: 13, lineHeight: 1.5 }}>
-                    👁 Podgląd: skaner działa {placeOf(elsewhere)} od {new Date(elsewhere.since).toLocaleString("pl-PL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}{remote ? "" : ", a jego stan pojawi się tu za chwilę"}. Żeby skanować w tej karcie, zatrzymaj go tam.
-                    {view.logs.length > 0 && logs.length > 0 && <button onClick={() => setOwnLog(v => !v)} style={{ marginLeft: 8, padding: "2px 10px", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#7c8aa0", fontSize: 11 }}>{ownLog ? "Pokaż dziennik skanera" : "Pokaż dziennik tej karty"}</button>}
+                {moving || behind || elsewhere ? (
+                  <div data-testid="view-only" style={{ flex: 1, padding: "10px 14px", borderRadius: 10, border: "1px solid #1a2d4a", background: "#0d1526", color: "#94a3b8", fontSize: 13, lineHeight: 1.6 }}>
+                    {moving ? `⏳ ${moving}`
+                      : behind ? (behind.running ? `🌙 Skaner działa w tle od ${fmtWhen(behind.since)}. Tę kartę możesz zamknąć.` : behind.stopped ? "🌙 Skaner w tle jest zatrzymany." : `🌙 Skaner w tle się uruchamia${behind.error ? ` (ostatnio: ${behind.error})` : ""}…`)
+                      : `👁 Podgląd: skaner działa ${placeOf(elsewhere)} od ${fmtWhen(elsewhere.since)}${remote ? "" : ", a jego stan pojawi się tu za chwilę"}. Żeby skanować w tej karcie, zatrzymaj go tam.`}
+                    {!moving && (
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: behind || (view.logs.length > 0 && logs.length > 0) ? 8 : 0 }}>
+                        {behind?.running && <button onClick={() => runBackground(false)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #ef444466", background: "#ef444418", color: "#f87171", fontWeight: 700, fontSize: 12 }}>⏹ Zatrzymaj</button>}
+                        {behind?.stopped && <button onClick={() => runBackground(true)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #22c55e66", background: "#22c55e18", color: "#22c55e", fontWeight: 700, fontSize: 12 }}>▶ Uruchom w tle</button>}
+                        {behind && <button onClick={moveHere} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #1e3352", background: "transparent", color: "#cbd5e1", fontWeight: 600, fontSize: 12 }}>↩️ Skanuj w tej karcie</button>}
+                        {view.logs.length > 0 && logs.length > 0 && <button onClick={() => setOwnLog(v => !v)} style={{ padding: "2px 10px", borderRadius: 6, border: "1px solid #1e293b", background: "transparent", color: "#7c8aa0", fontSize: 11 }}>{ownLog ? "Pokaż dziennik skanera" : "Pokaż dziennik tej karty"}</button>}
+                      </div>
+                    )}
                   </div>
                 ) : !running ? (
                   <button onClick={startLoop} style={{
@@ -8321,6 +8417,21 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   }}>{stopping ? "⏳ Zatrzymuję — kończę bieżący krok…" : "⏹ Stop"}</button>
                 )}
               </div>
+              {/* v6.76: skaner w ukrytym oknie */}
+              {tlo && !tlo.on && !elsewhere && !moving && !inBackground && (
+                <div data-testid="to-background" style={{ fontSize: 12, color: "#7c8aa0", lineHeight: 1.6 }}>
+                  {tlo.left && !running ? <>⚠️ W ukrytym oknie została pamięć skanera, której żadna karta nie wczytała. <button onClick={moveHere} style={{ marginLeft: 6, padding: "4px 12px", borderRadius: 8, border: "1px solid #f59e0b55", background: "transparent", color: "#f59e0b", fontSize: 12, fontWeight: 600 }}>Wczytaj ją tutaj i skanuj</button></>
+                    : !tlo.chrome ? "🌙 Skanowanie w tle wymaga Chrome albo Edge na tym laptopie, a program ich nie widzi."
+                    : !askMove ? <button onClick={() => setAskMove(true)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #1e3352", background: "transparent", color: "#94a3b8", fontSize: 12, fontWeight: 600 }}>🌙 Przenieś skanowanie w tło</button>
+                    : <div style={{ background: "#0d1526", border: "1px solid #1a2d4a", borderRadius: 10, padding: "10px 14px", color: "#94a3b8" }}>
+                        Program otworzy ukryte okno Chrome i przeniesie do niego pamięć skanera razem z kluczami. Skanowanie pójdzie dalej bez tej karty, także po ponownym uruchomieniu laptopa. Wrócisz tu przyciskiem „Skanuj w tej karcie”.
+                        <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                          <button onClick={moveToBackground} style={{ padding: "6px 14px", borderRadius: 8, border: "none", background: "#f59e0b", color: "#080d18", fontWeight: 800, fontSize: 12 }}>Przenieś</button>
+                          <button onClick={() => setAskMove(false)} style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid #1e293b", background: "transparent", color: "#7c8aa0", fontSize: 12 }}>Nie teraz</button>
+                        </div>
+                      </div>}
+                </div>
+              )}
 
               {/* Log */}
               <div ref={logBoxRef} data-testid="log-box"
@@ -8433,7 +8544,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                 <div className="card-title" style={{ fontSize: 14, marginBottom: 6 }}>📊 Status</div>
                 <div className="side-group">Skaner</div>
                 {[
-                  ["Stan", remote ? `działa ${elsewhere.kind === "tlo" ? "w tle" : "w innym oknie"} · cykl #${remote.cycle}` : running ? `działa · cykl #${cycleNum}` : "zatrzymany", remote || running ? "#22c55e" : "#94a3b8"],
+                  ["Stan", remote ? `działa ${elsewhere.kind === "tlo" ? "w tle" : "w innym oknie"} · cykl #${remote.cycle}` : behind ? (behind.stopped ? "w tle, zatrzymany" : "w tle, uruchamia się") : running ? `działa · cykl #${cycleNum}` : "zatrzymany", remote || running ? "#22c55e" : "#94a3b8"],
                   ["W kolejce do analizy", (remote || queueInfo).pending, (remote || queueInfo).pending > 0 ? "#f59e0b" : "#94a3b8"],
                   ["Do wysłania (Discord)", (remote || queueInfo).outbox, (remote || queueInfo).outbox > 0 ? "#f87171" : "#94a3b8"],
                   ["Widzianych ogłoszeń", remote ? remote.seen : seenIdsRef.current.size, "#94a3b8"],
@@ -8498,7 +8609,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   </div>
                 </div>
               )}
-              <button onClick={resetFromZero} disabled={running || otherTabActive || Boolean(elsewhere)} title={running ? "Najpierw zatrzymaj skanowanie" : otherTabActive || elsewhere ? "Skanuje inna karta — zatrzymaj ją najpierw" : "Zapomnij widziane ogłoszenia i kolejkę — następny start zapamięta istniejące oferty bez analizy"} style={{
+              <button onClick={resetFromZero} disabled={running || otherTabActive || Boolean(elsewhere || behind)} title={running ? "Najpierw zatrzymaj skanowanie" : otherTabActive || elsewhere || behind ? "Skanuje inna karta — zatrzymaj ją najpierw" : "Zapomnij widziane ogłoszenia i kolejkę — następny start zapamięta istniejące oferty bez analizy"} style={{
                 width: "100%", marginTop: 10, padding: "7px 0", borderRadius: 8,
                 border: "1px solid #1e293b", background: "transparent",
                 color: "#475569", fontSize: 11, fontWeight: 600, opacity: running ? 0.5 : 1,
@@ -8787,9 +8898,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
               <div className="nav-note">Zmiany zapisują się same chwilę po edycji.</div>
             </nav>
             <div className="settings-main">
-              {!running && (otherTabActive || elsewhere) && (
+              {!running && (otherTabActive || elsewhere || behind) && (
                 <div data-testid="view-settings" className="card" style={{ borderColor: "#f59e0b55", color: "#f59e0b", fontSize: 13, lineHeight: 1.5 }}>
-                  ⚠️ Skaner działa {elsewhere ? placeOf(elsewhere) : "w innej karcie tej przeglądarki"} i ma własne ustawienia. Zmiany zrobione tutaj zadziałają dopiero, gdy skanowanie ruszy w tej karcie.
+                  {behind ? "⚠️ Skaner działa w tle i ma własne ustawienia. Żeby je zmienić, kliknij na stronie Skaner „Skanuj w tej karcie”, popraw ustawienia tutaj i przenieś skanowanie z powrotem w tło. Zmiany zrobione teraz przepadną, gdy skaner wróci do tej karty."
+                    : `⚠️ Skaner działa ${elsewhere ? placeOf(elsewhere) : "w innej karcie tej przeglądarki"} i ma własne ustawienia. Zmiany zrobione tutaj zadziałają dopiero, gdy skanowanie ruszy w tej karcie.`}
                 </div>
               )}
               <section id="s-ai" className="card">
