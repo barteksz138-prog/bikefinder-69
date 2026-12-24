@@ -1898,7 +1898,8 @@ const FORK_SWAP_RE = /gabel[^.\n]{0,40}(?:getauscht|gewechselt|ersetzt|upge?grad
 // łuku dobrze 95 razy na 95 odpowiedzi (tak samo na „low” i „medium”), a napis z widelca przeczytał w 27 rowerach i ani razu go nie zmyślił; gdzie napisu
 // nie widać, pisze, że nie widać. Qwen3.8 Max i GPT-6.2 Sol na tych samych zdjęciach się mylili (v6.80). Treść pytania jest dokładnie taka jak w próbie.
 // v6.83 (właściciel: „Helium kosztuje tyle samo, a to nowszy model”): pierwszy pyta Helium, a gdy nie odpowie, drugi raz pyta Hydrogen. Wyniki w docs/NOTATKI.md.
-const FORK_ASK = { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 120000 };
+// Pojedyncze pytanie trwa 15–55 s, stąd limit 90 s na model; po awarii obu przerwa 10 min, żeby następne rowery nie czekały (właściciel: „co, gdy wywali CheapDev?”).
+const FORK_ASK = { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 90000 };
 const forkQuestion = (n) => `${n === 1 ? "Na zdjęciu" : `Na zdjęciach (${n})`} jest rower z ogłoszenia. Chodzi tylko o PRZEDNI WIDELEC i jego ŁUK GOLENI: poprzeczkę, która tuż nad przednią oponą łączy dwie dolne, grubsze rury widelca.
 Większość widelców ma ten łuk z PRZODU (po stronie, w którą rower jedzie), Manitou ma go z TYŁU (po stronie ramy).
 Przejrzyj zdjęcia po kolei. Dla każdego, na którym widać okolicę nad przednią oponą, ustal najpierw, skąd patrzy aparat, a potem, gdzie jest poprzeczka:
@@ -1914,14 +1915,20 @@ const FORK_ASK_BRANDS = [["RockShox", /rock\s*-?\s*shox/i], ["Marzocchi", /marzo
 const forkBrandOf = (t) => { const hit = FORK_ASK_BRANDS.filter(([, re]) => re.test(t || "")); return hit.length === 1 ? hit[0][0] : null; }; // dwie marki naraz = nie wiadomo
 const FORK_NOT_READ_RE = /^(?:null|none|brak(?:\s.*)?|nie\s+(?:wida[ćc]|wiem|ma|da\s).*|nie_\w+|[-?])$|nieznan|nieczyteln|nierozpozn|niewidoczn|unknown/i;
 // Odpowiedź modelu → { luk, gdzie, zdjec, napis, napisZdj, marka, model }. Łuk bez wskazanego zdjęcia albo przy sprzecznych zdjęciach = „nie widać”.
-// Napis bywa listą („["PIKE", "DJ"]”) albo liczbą (831).
-const normalizeForkAsk = (v) => {
-  const o = v && typeof v === "object" ? v : {};
+// Napis bywa listą („["PIKE", "DJ"]”) albo liczbą (831). nums (v6.83): numery wysłanych zdjęć w ogłoszeniu, bo model liczy je zawsze od 1.
+const normalizeForkAsk = (v, nums = null) => {
+  const o = v && typeof v === "object" ? v : {}, nrOf = (x) => { const n = Number(x) || null; return n && nums ? nums[n - 1] || null : n; };
   const flat = (x, n = 80) => (Array.isArray(x) ? x : [x]).filter(y => typeof y === "string" || typeof y === "number").join(" ").trim().replace(/\s+/g, " ").slice(0, n), read = (x, n) => { const t = flat(x, n); return FORK_NOT_READ_RE.test(t) ? "" : t; };
-  const seen = (Array.isArray(o.zdjecia) ? o.zdjecia : []).map(z => ({ nr: Number(z?.nr) || null, luk: archOf(z?.luk), widac: flat(z?.widac) })).filter(z => z.luk === "przod" || z.luk === "tyl");
+  const seen = (Array.isArray(o.zdjecia) ? o.zdjecia : []).map(z => ({ nr: nrOf(z?.nr), luk: archOf(z?.luk), widac: flat(z?.widac) })).filter(z => z.luk === "przod" || z.luk === "tyl");
   const luk = archOf(o.luk) || "nie_widac", ok = seen.length > 0 && seen.every(z => z.luk === luk), best = ok ? seen.find(z => z.widac && z.nr) || seen[0] : null, napis = read(o.napis, 70) || null;
   return { luk: ok ? luk : "nie_widac", gdzie: best ? [best.nr ? `zdj. ${best.nr}` : "", best.widac].filter(Boolean).join(": ") || null : null, zdjec: ok ? seen.length : 0,
-    napis, napisZdj: napis && Number(o.napis_zdj) > 0 ? Number(o.napis_zdj) : null, marka: forkBrandOf(read(o.marka, 30)), model: read(o.model, 40) || null };
+    napis, napisZdj: napis && Number(o.napis_zdj) > 0 ? nrOf(o.napis_zdj) : null, marka: forkBrandOf(read(o.marka, 30)), model: read(o.model, 40) || null };
+};
+// v6.83: odpowiedzi z dwóch porcji zdjęć tego samego roweru → jedna. Inna strona łuku albo inna marka na dalszych zdjęciach = sprzeczne, rozstrzyga człowiek
+const mergeForkAsk = (a, b) => {
+  const clash = a.sprzeczne || (a.luk !== "nie_widac" && b.luk !== "nie_widac" && a.luk !== b.luk) || (a.marka && b.marka && a.marka !== b.marka), first = a.luk !== "nie_widac" ? a : b;
+  const same = a.napis && b.napis && a.napis.toLowerCase() === b.napis.toLowerCase();
+  return { luk: first.luk, gdzie: first.gdzie, zdjec: a.zdjec + b.zdjec, napis: (same ? [b.napis] : [a.napis, b.napis]).filter(Boolean).join(", ") || null, napisZdj: b.napis ? b.napisZdj : a.napisZdj, marka: a.marka || b.marka, model: b.model || a.model, ...(clash ? { sprzeczne: true } : {}) };
 };
 const FORK_WEAK_READ_RE = /\b(?:recon|reba|sektor|argyle|revelation|judy|tora|dart|domain|psylo|duke|xc\s?(?:28|30|32)|30\s*(?:gold|silver|tk)|pike)\b/i; // „pike” dochodzi tu tylko jako stary (409, 426, 454…)
 const FORK_NOT_MANITOU_RE = /\b(?:pike|lyrik|yari|zeb|recon|reba|sektor|argyle|revelation|judy|bomber|831|u-?turn)\b/i;
@@ -1929,6 +1936,7 @@ const FORK_NOT_MANITOU_RE = /\b(?:pike|lyrik|yari|zeb|recon|reba|sektor|argyle|r
 // Wszystko, czego nie da się nazwać na pewno, to „nie_wiem”: wtedy rower ogląda człowiek, a nie znika po cichu.
 const forkAskVerdict = (ask) => {
   const { luk, napis, marka, model } = ask || {}, unknown = { rodzaj: "nie_wiem", model: null, zrodlo: null };
+  if (ask?.sprzeczne) return unknown;
   // „PIKEDJ”, „FOX36” i „CIRCUSPRO” to osobne słowa, a dopisek w nawiasie („bez PRO”) to nie napis
   const text = String(napis || "").replace(/\([^)]*\)/g, " ").replace(/(pike|bomber)(?=dj)/gi, "$1 ").replace(/(fox)(?=\d)/gi, "$1 ").replace(/(circus)(?=pro|expert|comp|sport)/gi, "$1 ").trim();
   const read = forkBrandOf(text), brand = marka || read, own = model && brand && model.toLowerCase().startsWith(brand.toLowerCase()) ? model.slice(brand.length).trim() : model;
@@ -1953,7 +1961,7 @@ const forkAskVerdict = (ask) => {
 };
 const fmtForkAsk = (ask) => {
   const v = forkAskVerdict(ask);
-  return [v.model || (ask.marka ? `${ask.marka}, modelu nie widać` : "nazwy nie widać"), ask.napis ? `napis „${ask.napis}”${ask.napisZdj ? ` na zdj. ${ask.napisZdj}` : ""}` : null, `${ARCH_LABELS[ask.luk]}${ask.gdzie ? ` (${ask.gdzie})` : ""}`].filter(Boolean).join(", ");
+  return [ask.sprzeczne ? "zdjęcia się nie zgadzają" : v.model || (ask.marka ? `${ask.marka}, modelu nie widać` : "nazwy nie widać"), ask.napis ? `napis „${ask.napis}”${ask.napisZdj ? ` na zdj. ${ask.napisZdj}` : ""}` : null, `${ARCH_LABELS[ask.luk]}${ask.gdzie ? ` (${ask.gdzie})` : ""}`].filter(Boolean).join(", ");
 };
 // Widelec odczytany ze zdjęć zamiast tego, co wpisał model wyceny (kolor lag zostaje, znacznik „model nierozpoznany” znika)
 const withSeenFork = (w, ask) => {
@@ -5815,28 +5823,53 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       const plus = forkCutPln(r.dirt?.marka === "nieznana") / EUR_PLN_RATE * (r.pekniecie?.sprzedaz_cala_eur != null ? 0.5 : 1);
       return ((r.przewidywany_zysk + plus) / r.cena_zakupu_eur) * 100 >= minProfitFor(r.cena_zakupu_eur);
     };
-    const askFork = async () => {
-      if (Date.now() < (relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0)) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
+    const forkPauseKey = `${RELAY_INFO.cheapdev.label}|widelec`;
+    const askForkPhotos = async (photos) => {
       const { models, level, timeoutMs } = FORK_ASK;
+      let outages = 0;
       for (const [n, model] of models.entries()) {
         if (!runningRef.current) return null;
         const label = RELAY_MODEL_LABELS[model], next = models[n + 1];
         try {
-          const text = forkQuestion(askPhotos.length);
-          if (!budgetAllows(estimateCallCostUsd(model, text.length, 4000, askPhotos.length))) return null; // brak budżetu zgłosi weryfikacja
-          const r = await askCheapdev({ model, level, timeoutMs: testOverride("forkAskTimeoutMs", timeoutMs), text, images: askPhotos, stage: "widelec", session: true });
+          const text = forkQuestion(photos.length);
+          if (!budgetAllows(estimateCallCostUsd(model, text.length, 4000, photos.length))) return null; // brak budżetu zgłosi weryfikacja
+          const r = await askCheapdev({ model, level, timeoutMs: testOverride("forkAskTimeoutMs", timeoutMs), text, images: photos, stage: "widelec", session: true });
           if (!r.photos || !(r.ans && (Array.isArray(r.ans.zdjecia) || archOf(r.ans.luk)))) throw new Error(r.photos ? "odpowiedź nie do odczytania" : "nie udało się pobrać zdjęć");
-          const ask = normalizeForkAsk(r.ans);
+          const ask = normalizeForkAsk(r.ans, photos.map(u => allPhotos.indexOf(u) + 1));
           addLog(`🔩 Widelec ze zdjęć (${label}): ${fmtForkAsk(ask)} — ${listing.title}`, "info");
           return ask;
         } catch (e) {
           if (!runningRef.current) return null;
           const why = e?.name === "TimeoutError" ? `brak odpowiedzi w ${Math.round(timeoutMs / 1000)} s` : String(e?.message || e).slice(0, 120);
           addLog(`⚠️ Widelec ze zdjęć (${label}): ${why} — ${next ? `pytam ${RELAY_MODEL_LABELS[next]}` : "oceniam bez tego pytania"} — ${listing.title}`, "info");
+          if (e?.name === "TimeoutError" || RELAY_OUTAGE_RE.test(why) || RELAY_NO_BALANCE_RE.test(why)) outages++;
           if (next) await sleep(testOverride("forkAskRetryMs", 3000));
         }
       }
+      if (outages === models.length) {
+        const ms = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
+        pauseRelay(forkPauseKey, ms);
+        addLog(`⏸ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} nie odpowiada — przez ${Math.round(ms / 60000)} min oceniam dirty bez tego pytania`, "error");
+      }
       return null;
+    };
+    // v6.83 (właściciel: „dodaj”): CheapDev przyjmuje 8 zdjęć, a zbliżenie widelca bywa dalej. Gdy z pierwszej porcji nie da się rozpoznać widelca i coś od tego
+    // zależy (okazja stoi na niepotwierdzonym widelcu albo „nie” zmieniłby drogi widelec), pytamy o kolejne zdjęcia, aż się skończą (najwyżej 20).
+    const askFork = async () => {
+      if (Date.now() < Math.max(relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0, relayPauseUntilRef.current[forkPauseKey] || 0)) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
+      let ask = await askForkPhotos(askPhotos);
+      const rest = allPhotos.filter(u => !askPhotos.includes(u));
+      const unread = (a) => !a.sprzeczne && forkAskVerdict(a).rodzaj === "nie_wiem" && (current.decyzja !== "tak" || !!dirtForkDoubt(current.widelec, { weak: weakFork, stock: stockFork, adText: adTxt, ask: a }));
+      for (let i = 0; ask && i < rest.length && unread(ask); i += SHOCK_PHOTOS_MAX) {
+        if (!runningRef.current) return null; // STOP przed końcem: po wznowieniu pytamy od nowa
+        const more = rest.slice(i, i + SHOCK_PHOTOS_MAX);
+        addLog(`🔩 Widelca nie da się rozpoznać na ${askPhotos.length + i} zdjęciach — pytam o kolejne (${more.length}) — ${listing.title}`, "info");
+        const next = await askForkPhotos(more);
+        if (!next && !runningRef.current) return null;
+        if (!next) break; // zostaje to, co wiadomo z pierwszych zdjęć
+        ask = mergeForkAsk(ask, next);
+      }
+      return ask;
     };
     let forkAsk = current._forkAsk || null; // STOP w trakcie: po wznowieniu odpowiedź już jest i nie płacimy za nią drugi raz
     if (!current._forkUsed && (forkAsk || forkMatters(current))) {

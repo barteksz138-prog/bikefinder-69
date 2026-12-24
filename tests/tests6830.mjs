@@ -1,0 +1,104 @@
+import { openApp, closeBrowser, analysisJson, geminiResp, groqResp } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+// v6.83 (właściciel, 24.12.2026): o widelec pyta najpierw Helium, w razie błędu Hydrogen (testy w tests6820.mjs), a gdy ogłoszenie ma ponad 8 zdjęć i na pierwszych
+// nie da się rozpoznać widelca, idzie drugie pytanie z kolejnymi zdjęciami („dodaj”). Dane w testach są zmyślone.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
+const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+const F = new Function(`${cut("// ==FORK_START==", "// ==FORK_END==")}\nreturn { normalizeForkAsk, mergeForkAsk, forkAskVerdict, fmtForkAsk };`)();
+const results = [];
+async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 500)}`); } }
+const SEEN = (luk, napis = null, marka = null, model = null, nr = 2) => ({ zdjecia: luk === "nie_widac" ? [] : [{ nr, aparat: "z boku", widac: "poprzeczka nad oponą", luk }], luk, napis, napis_zdj: napis ? nr : null, marka, model, skad: napis ? "napis" : "nie_wiem" });
+
+await test("numery zdjęć jak w ogłoszeniu, choć model liczy każdą porcję od 1", async () => {
+  const a = F.normalizeForkAsk(SEEN("przod", "PIKE DJ", "RockShox", "Pike DJ", 8), [1, 2, 3, 4, 5, 6, 7, 12]); assert.equal(a.napisZdj, 12); assert.equal(a.gdzie, "zdj. 12: poprzeczka nad oponą");
+  assert.equal(F.normalizeForkAsk(SEEN("przod", "PIKE DJ", null, null, 9), [8, 9]).napisZdj, null, "numer spoza porcji"); assert.equal(F.normalizeForkAsk(SEEN("przod", "PIKE DJ", null, null, 3)).napisZdj, 3);
+});
+
+await test("dwie porcje zdjęć: łuk z jednej, napis z drugiej; sprzeczne strony albo marki → nie wiadomo", async () => {
+  const n = F.normalizeForkAsk, v = (a, b) => { const r = F.forkAskVerdict(F.mergeForkAsk(n(a, [1, 2, 3, 4, 5, 6, 7, 12]), n(b, [8, 9, 10, 11]))); return r.model ? `${r.rodzaj}: ${r.model}` : r.rodzaj; };
+  assert.equal(v(SEEN("przod"), SEEN("nie_widac", "PIKE DJ", "RockShox", "Pike DJ")), "drogi: RockShox Pike DJ"); assert.equal(v(SEEN("przod", "ROCKSHOX", "RockShox"), SEEN("przod", "RECON", "RockShox", "Recon")), "slabszy: RockShox Recon");
+  assert.equal(v(SEEN("nie_widac"), SEEN("tyl", null, "Manitou")), "slabszy: Manitou Circus"); assert.equal(v(SEEN("nie_widac"), SEEN("nie_widac")), "nie_wiem");
+  assert.equal(v(SEEN("przod"), SEEN("tyl", null, "Manitou")), "nie_wiem", "łuk raz z przodu, raz z tyłu"); assert.equal(v(SEEN("nie_widac", "MARZOCCHI", "Marzocchi"), SEEN("nie_widac", "PIKE DJ", "RockShox", "Pike DJ")), "nie_wiem", "dwie marki");
+  const m = F.mergeForkAsk(n(SEEN("przod", "ROCKSHOX", "RockShox")), n(SEEN("przod", "rockshox", "RockShox", null, 1), [9])); assert.equal(m.napis, "rockshox", "ten sam napis raz"); assert.equal(m.zdjec, 2); assert.equal(m.napisZdj, 9);
+  assert.match(F.fmtForkAsk(F.mergeForkAsk(n(SEEN("przod")), n(SEEN("tyl")))), /^zdjęcia się nie zgadzają/);
+});
+
+// ── Aplikacja ──
+const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
+const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI"), isFork = (b) => /^gemini-4-/.test(b.model || ""), isRedo = (b) => promptOf(b).includes("WIDELEC ZE ZDJĘĆ — SPRAWDZONY OSOBNO");
+const ofTitle = (b, t) => promptOf(b).includes(`Tytuł: ${t}`), nrs = (b) => b.imageUrls.map(u => Number(u.match(/1234567(\d+)-/)[1]));
+const deals = (st) => st.discord.filter(d => d.payload?.embeds && /OKAZJA/.test(d.payload.embeds[0].title));
+const A = { id: "6830000001", title: "Canyon Torque AL alt", price: 1000 };
+const FAKTY = { rocznik: 2021, rocznik_zrodlo: "oszacowany", rocznik_zakres: "2020–2022", e_bike: false, sprzedawca: "prywatny", stan: "uzywany", cena_nowego_eur: null, kompletny_rower: true };
+const PIKE = { model: "RockShox Pike DJ", zrodlo: "wyglad", luk: "przod" };
+const dirt = (price, sale, widelec, o = {}) => geminiResp(analysisJson({ typ_roweru: "dirt", decyzja: "tak", cena_zakupu_eur: price, szacowana_sprzedaz_eur: sale, przewidywany_zysk: sale - price - 70, fakty: FAKTY, dirt: { marka: "znana", wyglada_staro: false }, widelec, ...o }));
+const LOOK = (...a) => geminiResp(JSON.stringify(SEEN(...a)), { imagesAttached: 8 });
+const DESC = "Verkaufe mein Dirtbike, wurde kaum gefahren, Rechnung ist da, kleine Kratzer am Rahmen, sonst alles top. Abholung in Berlin.";
+const run = async ({ title = "NS Decade 26 Dirt", price = 500, images = 12, desc = DESC, fork, ai = () => dirt(500, 980, PIKE) }, check) => {
+  const C = { id: "6830000011", title, price }; let phase = 1, f = 0;
+  const app = await openApp({ cfg: { cheapdevKey: "cd-test", excludeElektryk: false, nightCheckEnabled: false, profitTiers: [45, 35, 35, 35], groqClassifierKey: "gsk_test" },
+    world: { detail: (id) => ({ desc: id === C.id ? desc : DESC, images: id === C.id ? images : 2 }), groq: () => groqResp("dirt"), search: (k) => k === "torque" ? (phase >= 2 ? [A, C] : [A]) : [],
+      ai: (b) => b.action ? {} : ofTitle(b, A.title) ? geminiResp(analysisJson({ decyzja: "nie", cena_zakupu_eur: 1000, szacowana_sprzedaz_eur: 900, przewidywany_zysk: -170 })) : isFork(b) ? fork(++f, b) : ai(b) } });
+  try {
+    await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
+    await app.waitUntil(async () => JSON.parse(await app.ls("ddf_results") || "[]").some(x => x.listing?.listingId === C.id), 40000, "wynik analizy"); await app.waitQueueEmpty();
+    await check(app, JSON.parse(await app.ls("ddf_results")).find(x => x.listing.listingId === C.id).analysis, app.st.aiReqs.filter(isFork), app.st.aiReqs.filter(b => !b.action && !isFork(b) && !ofTitle(b, A.title)));
+  } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
+};
+
+await test("12 zdjęć, nazwy nie widać na pierwszych: drugie pytanie z czterema pozostałymi, napis z dziesiątego zdjęcia potwierdza Pike", async () => {
+  await run({ fork: (n) => n === 1 ? LOOK("przod") : LOOK("nie_widac", "PIKE DJ", "RockShox", "Pike DJ", 3) }, async (app, r, q, rest) => {
+    assert.deepEqual(q.map(nrs), [[1, 2, 3, 4, 5, 6, 7, 12], [8, 9, 10, 11]]); assert.match(promptOf(q[1]), /^Na zdjęciach \(4\) jest rower/);
+    assert.equal(r.decyzja, "tak"); assert.deepEqual([r.widelec.model, r.widelec.zrodlo], ["RockShox Pike DJ", "napis"]); assert.equal(deals(app.st).length, 1);
+    assert.match(promptOf(rest.find(isVer)), /7c\. WIDELEC ZE ZDJĘĆ[^\n]*RockShox Pike DJ, napis „PIKE DJ” na zdj\. 10, łuk goleni z przodu \(zdj\. 2:/);
+    await app.waitLog(/🔩 Widelca nie da się rozpoznać na 8 zdjęciach — pytam o kolejne \(4\) — NS Decade 26 Dirt/);
+  });
+});
+
+await test("20 zdjęć i nigdzie nie widać: trzy pytania (8 + 8 + 4) i „niepewne”; na dalszych zdjęciach Manitou → liczony słabszy", async () => {
+  await run({ images: 20, fork: () => LOOK("przod") }, async (app, r, q) => {
+    assert.deepEqual(q.map(b => b.imageUrls.length), [8, 8, 4]); assert.equal(new Set(q.flatMap(nrs)).size, 20, "każde zdjęcie raz"); assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /a na zdjęciach nie widać nazwy/);
+  });
+  await run({ fork: (n) => n === 1 ? LOOK("nie_widac") : LOOK("tyl", null, "Manitou"), ai: (b) => isRedo(b) ? dirt(500, 640, { model: "Manitou Circus", zrodlo: "wyglad" }, { decyzja: "nie" }) : dirt(500, 980, PIKE) }, async (app, r, q, rest) => {
+    assert.equal(q.length, 2); assert.ok(rest.some(isRedo) && !rest.some(isVer)); assert.equal(r.decyzja, "nie"); assert.equal(r.widelec.model, "Manitou Circus"); assert.equal(deals(app.st).length, 0);
+  });
+});
+
+await test("jedno pytanie wystarcza: widelec rozpoznany od razu, sprzedawca podaje Pike, model ma go z fabryki albo zdjęć jest najwyżej 8", async () => {
+  const one = (o) => run({ fork: () => LOOK("przod"), ...o }, async (app, r, q) => { assert.equal(q.length, 1, JSON.stringify(o)); assert.equal(await app.countLogs(/pytam o kolejne/), 0); assert.equal(r.decyzja, o.want || "tak"); });
+  await one({ fork: () => LOOK("przod", "PIKE DJ", "RockShox", "Pike DJ") }); await one({ desc: `${DESC} Gabel: RockShox Pike DJ.`, ai: () => dirt(500, 980, { model: "RockShox Pike DJ", zrodlo: "opis" }) }); await one({ title: "Rose The Bruce 2" }); await one({ images: 8, want: "niepewne" });
+});
+
+await test("drugie pytanie bez odpowiedzi: zostaje wynik z pierwszych zdjęć, a rower idzie do „niepewnych”", async () => {
+  await run({ fork: (n) => n === 1 ? LOOK("przod") : { __status: 502, __json: { error: { message: "fetch failed" } } } }, async (app, r, q) => {
+    assert.deepEqual(q.map(b => b.model), ["gemini-4-helium", "gemini-4-helium", "gemini-4-hydrogen"]); assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /a na zdjęciach nie widać nazwy/);
+  });
+});
+
+await test("„nie” z nierozpoznanym widelcem: „BOMBER DJ” dopiero na dalszych zdjęciach też daje okazję", async () => {
+  await run({ price: 450, fork: (n) => n === 1 ? LOOK("nie_widac") : LOOK("przod", "BOMBER DJ", "Marzocchi", "Bomber DJ", 1), ai: (b) => isRedo(b) || isVer(b) ? dirt(450, 900, { model: "Marzocchi Bomber DJ", zrodlo: "napis" }) : dirt(450, 560, { model: "nieznany", zrodlo: "nieznany" }, { decyzja: "nie" }) }, async (app, r, q) => {
+    assert.equal(q.length, 2); assert.equal(r.decyzja, "tak"); assert.equal(deals(app.st).length, 1); await app.waitLog(/🔩 Widelec ze zdjęć \(Gemini 4 Helium\): Marzocchi Bomber DJ, napis „BOMBER DJ” na zdj\. 8/);
+  });
+});
+
+await test("CheapDev nie działa: po błędzie obu modeli następny dirt nie czeka na pytanie; zwykła wycena i weryfikacja idą dalej", async () => {
+  const D = [{ id: "6830000021", title: "NS Decade 26 Dirt rot", price: 500 }, { id: "6830000022", title: "NS Decade 26 Dirt blau", price: 510 }]; let phase = 1;
+  const app = await openApp({ cfg: { cheapdevKey: "cd-test", excludeElektryk: false, nightCheckEnabled: false, profitTiers: [45, 35, 35, 35], groqClassifierKey: "gsk_test", aiParallel: 1 },
+    world: { detail: () => ({ desc: DESC, images: 3 }), groq: () => groqResp("dirt"), search: (k) => k === "torque" ? [A, ...D.slice(0, phase - 1)] : [],
+      ai: (b) => b.action ? {} : ofTitle(b, A.title) ? geminiResp(analysisJson({ decyzja: "nie", cena_zakupu_eur: 1000, szacowana_sprzedaz_eur: 900, przewidywany_zysk: -170 })) : isFork(b) ? { __status: 503, __json: { error: { message: "CheapDev: HTTP 503 service unavailable" } } } : dirt(500, 980, PIKE) } });
+  try {
+    const got = (id) => app.waitUntil(async () => JSON.parse(await app.ls("ddf_results") || "[]").some(x => x.listing?.listingId === id), 40000, `wynik ${id}`), forks = () => app.st.aiReqs.filter(isFork).length;
+    await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2; await got(D[0].id); assert.equal(forks(), 2); await app.waitLog(/⏸ Widelec ze zdjęć: CheapDev nie odpowiada — przez 10 min oceniam dirty bez tego pytania/);
+    phase = 3; await got(D[1].id); await app.waitQueueEmpty(); assert.equal(forks(), 2, "drugi rower bez pytania"); await app.waitLog(/ℹ️ Widelec ze zdjęć: CheapDev ma przerwę — oceniam bez tego pytania — NS Decade 26 Dirt blau/);
+    for (const d of D) { const r = JSON.parse(await app.ls("ddf_results")).find(x => x.listing.listingId === d.id).analysis; assert.equal(r.decyzja, "niepewne", d.title); assert.match(r.powod_decyzji, /^obejrzyj widelec: „RockShox Pike DJ” rozpoznała AI, ale sprzedawca go nie podaje/); }
+    assert.equal(app.st.aiReqs.filter(isVer).length, 2, "weryfikacja obu rowerów");
+  } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
+});
+
+await closeBrowser();
+console.log(results.join("\n"));
+if (results.some(r => r.startsWith("❌"))) process.exit(1);
