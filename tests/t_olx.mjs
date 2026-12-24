@@ -72,9 +72,11 @@ await test("Cena: pasmo z cennika, realna cena w paśmie, w ogłoszeniu 5% więc
   assert.deepEqual(pick(check({ price: { od: 6020, do: 6030, cena: 6025 } })), [6020, 6030, 6030, 6400, "cennik"], "zaokrąglenie nie wychodzi poza pasmo"); assert.deepEqual(pick(check({ price: { od: 5800, do: 5800, cena: 5800 } })), [5800, 5800, 5800, 6100, "cennik"]); assert.match(bandLine({ od: 5800, up: 5800, source: "cennik" }), /^Cennik: 5 ?800 zł$/);
 });
 
-await test("Rama z opisów pisanych ręką (90 przypadków, 51 ułożył ChatGPT): pęknięta, naprawiana, wymieniona, znowu pęknięta, pęknięte inne części, bez polskich znaków", () => {
-  const cases = JSON.parse(fs.readFileSync(new URL("./dane/rama-opisy.json", import.meta.url), "utf8")); assert.equal(cases.length, 90);
+await test("Rama z opisów pisanych ręką (96 przypadków, 51 ułożył ChatGPT): pęknięta, naprawiana, wymieniona, znowu pęknięta, pęknięte inne części, bez polskich znaków", () => {
+  const cases = JSON.parse(fs.readFileSync(new URL("./dane/rama-opisy.json", import.meta.url), "utf8")); assert.equal(cases.length, 96);
   const wrong = cases.filter((c) => frameOf(c.ai || null, { title: "Trek Slash 8", ...c }) !== c.oczekiwane); assert.deepEqual(wrong, []);
+  // 60 trudnych zdań od ChatGPT (v6.73): bez pomocy AI programowi nie wychodzi siedem, z tego dwa ostrożnie (rama z gwarancji uznana za pękniętą)
+  const hard = JSON.parse(fs.readFileSync(new URL("./dane/rama-zdania.json", import.meta.url), "utf8")); assert.equal(hard.length, 60); assert.deepEqual(hard.filter((c) => frameOf(null, { title: "Trek Slash 8", extra: c.z }) !== c.stan).map((c) => c.z.slice(0, 22)), ["Karbon robiony w serwi", "Nie będę pisał że rama", "Stara rama pękła, dost", "Wahacz wymieniony na n", "Mocowanie dampera bylo", "Byla ryska okazalo sie", "Przy myciu wyszło że p"]);
 });
 
 await test("Rama w ogłoszeniu: pęknięta liczy się za połowę, dla naprawianej nie ma ceny; przemilczany stan program dopisuje do opisu, a sprzeczny wytyka", () => {

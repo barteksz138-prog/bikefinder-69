@@ -88,5 +88,11 @@
  {"flaws": "klamka hamulca pęknięta, rama bez zarzutu", "oczekiwane": "cała"},
  {"flaws": "pęknięty błotnik i rysy na ramie", "oczekiwane": "cała"},
  {"extra": "rama z karbonu, nigdy nie klejona", "oczekiwane": "cała"},
- {"flaws": "pęknięcie przy przelotce linki na ramie", "oczekiwane": "pęknięta"}
+ {"flaws": "pęknięcie przy przelotce linki na ramie", "oczekiwane": "pęknięta"},
+ {"flaws": "bez luzów, skrzywień, pęknięć itp.", "oczekiwane": "cała"},
+ {"extra": "zero wgnieceń, zero pęknięć", "oczekiwane": "cała"},
+ {"flaws": "ramka bez rys, wgnieceń, pęknięć i spękań", "oczekiwane": "cała"},
+ {"extra": "rama wolna od pęknięć", "oczekiwane": "cała"},
+ {"flaws": "mikro pęknięcie na główce sterowej", "oczekiwane": "pęknięta"},
+ {"flaws": "bez pedałów, pęknięcie na główce ramy", "oczekiwane": "pęknięta"}
 ]
