@@ -1908,17 +1908,18 @@ const dirtForkDoubt = (w, { weak = null, stock = null, ask = null, adText = "", 
   const weaker = (id, why, model, zrodlo) => ({ id, cut: true, why, ...(model ? { model, zrodlo } : {}) });
   if (FORK_TRAIL_BOMBER_RE.test(core)) return weaker("z1", "Bomber Z1 / Z2 to widelec do trailu, a nie dirtowy Bomber DJ");
   if (forkNamedIn(core, adText)) return null;
+  // v6.79: napis sam niczego nie przesądza. W próbie na żywo (24.12.2026) model przeczytał „ROCKSHOX” na gołym Manitou, a „PIKE DJ” jako „SID”,
+  // więc drogi widelec przechodzi tylko z łukiem widocznym z przodu, a napis przeciw niemu daje najwyżej „nie wiadomo”.
   const read = forkLettering(core, ask?.napis), luk = ask ? ask.luk : w.luk;
-  if (read === "tak") return null;
-  if (read === "manitou" || read === "slabszy") return weaker("napis", `na widelcu jest napis „${ask.napis}”`, read === "manitou" ? "Manitou Circus" : ask.napis, "napis");
-  if (/\bcircus\b/i.test(core)) return byText && !ask ? unsure("napis PRO trzeba potwierdzić na zdjęciu") : weaker("pro", "napisu PRO nie widać, a zwykły Circus wygląda tak samo", "Manitou Circus (bez napisu PRO)", "wyglad");
+  if (/\bcircus\b/i.test(core)) return read === "tak" ? null : byText && !ask ? unsure("napis PRO trzeba potwierdzić na zdjęciu") : weaker("pro", "napisu PRO nie widać, a zwykły Circus wygląda tak samo", "Manitou Circus (bez napisu PRO)", "wyglad");
   if (luk === "tyl") { const why = "łuk goleni jest z tyłu, a tak ma tylko Manitou"; return final && !byText ? weaker("luk", why, "Manitou Circus", "wyglad") : unsure(why); }
+  if (read === "manitou" || read === "slabszy") return unsure(`na widelcu widać chyba napis „${ask.napis}”`);
   if (weak && !FORK_SWAP_RE.test(adText)) {
     const why = `${weak.name} ma seryjnie ${weak.fork}`;
-    return ask ? (read === "marka" || luk === "przod" ? unsure(`${why}, a modelu widelca nie widać`) : weaker("seryjny", why, weak.fork, "seryjny")) : byText ? unsure(why) : weaker("seryjny", why, weak.fork, "seryjny");
+    if (read === "tak" && luk === "przod") return null;
+    return read || luk === "przod" && ask || byText && !ask ? unsure(why) : weaker("seryjny", why, weak.fork, "seryjny");
   }
-  if (stock || luk === "przod" || read === "marka" || (byText && !ask)) return null; // stock: ten model ma drogi widelec seryjnie (decyzja właściciela 15.11.2026)
-  return unsure("na zdjęciach nie widać ani napisu, ani łuku goleni");
+  return stock || luk === "przod" ? null : unsure("na zdjęciach nie widać, czy łuk goleni jest z przodu"); // stock: ten model ma drogi widelec seryjnie (decyzja właściciela 15.11.2026)
 };
 // Cena z pasma „Pike DJ / Bomber DJ” → ze słabszym widelcem (zł z bazy dirtów). AI policzyła już tanio → bez zmian, żeby nie odjąć dwa razy.
 const DIRT_FORK_WEAK = { znana: { top: 3300, cut: 1500, min: 2300 }, nieznana: { top: 1800, cut: 1900, min: 1500 } };
@@ -2535,7 +2536,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.78 (2026-12-24)";
+const APP_VERSION = "v6.79 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -7915,13 +7916,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       };
       let reply = null;
       if (job.kind === "zdjecia") { // v6.78: POST /api/proba — krótkie pytanie na zdjęciach z ogłoszenia, ten sam model i myślenie co przed weryfikacją okazji
+        // v6.79: { tekst } = własne pytanie (odpowiedź bez obróbki), { poziom } = myślenie, { rola: "an" } = model analizy — do porównywania wersji pytania
         const t0 = Date.now(), images = job.images.slice(0, SHOCK_PHOTOS_MAX), [question, read] = job.pytanie === "amortyzator" ? [shockQuestion, normalizeShock] : [forkQuestion, normalizeForkAsk];
-        const data = await callGemini(question(images.length), { ...(isGptModel(strongModel) ? { reasoningEffort: "low" } : { claudeEffort: "low" }), maxOutputTokens: 8000 }, null, strongModel !== geminiModel ? strongModel : null, images, null, false, job.pytanie, { role: "ver", session: false });
+        const role = job.rola === "an" ? "an" : "ver", m = role === "ver" ? strongModel : geminiModel, lvl = ["medium", "high"].includes(job.poziom) ? job.poziom : "low";
+        const data = await callGemini(job.tekst || question(images.length), { ...(isGptModel(m) ? { reasoningEffort: lvl } : { claudeEffort: lvl }), maxOutputTokens: { low: 8000, medium: 16000, high: 32000 }[lvl] }, null, m !== geminiModel ? m : null, images, null, false, job.pytanie || "próba", { role, session: false });
         if (data?.error) throw new Error(data.error.message || "błąd modelu");
         const raw = (data?.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join("");
         let ans = null; try { ans = JSON.parse(repairJsonText(raw.match(/\{[\s\S]*\}/)?.[0] || "")); } catch {}
-        model = data._decisionModel || strongModel;
-        reply = { ans: read(ans), raw: raw.slice(0, 600), model, zdjec: Number(data.imagesAttached) || 0, sekundy: Math.round((Date.now() - t0) / 1000) };
+        model = data._decisionModel || m;
+        reply = { ans: job.tekst ? ans : read(ans), raw: raw.slice(0, job.tekst ? 3000 : 600), model, zdjec: Number(data.imagesAttached) || 0, sekundy: Math.round((Date.now() - t0) / 1000) };
       } else if (!olx) reply = await ask(replyPrompt(job), "rozmowa", a => a.sens || a.odpowiedz_de);
       else {
         const texts = [job.title, job.ad, job.desc].filter(Boolean);
