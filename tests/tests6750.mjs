@@ -45,9 +45,9 @@ await test("Autostart w drugiej przeglądarce nie rusza obok działającego skan
   const w = mk(), a = await w.open(); let b = null;
   try {
     await a.start(); await a.waitLog(/Cykl #1 zakończony/); b = await w.open({ cfg: { discordBot: BOT }, ls: { ddf_autorun: "1" }, test: { ...FAST, viewEveryMs: 60000 } });
-    await b.page.waitForTimeout(6500); assert.equal((b.st.scannerCalls || []).filter(c => c.action === "take").length, 1, "jedna próba"); assert.equal(Object.keys(b.st.searchCalls).length, 0); assert.equal(b.st.discord.length, 0, "okno, które nie dostało blokady, nie wysyła ustawień bota");
+    await b.page.waitForTimeout(6500); const takes = () => (b.st.scannerCalls || []).filter(c => c.action === "take").length; await b.waitUntil(() => takes() === 2, 4000, "druga próba sprawdza, czy tamto okno żyje"); await b.page.waitForTimeout(2200); assert.equal(takes(), 2, "żyje, więc koniec prób"); assert.equal(Object.keys(b.st.searchCalls).length, 0); assert.equal(b.st.discord.length, 0, "okno, które nie dostało blokady, nie wysyła ustawień bota");
     await b.page.getByRole("button", { name: "Pokaż dziennik tej karty" }).click(); await b.waitLog(/⛔ Skaner już działa w innym profilu Chrome, więc tu nie uruchamiam/); assert.equal(await b.countLogs(/⛔ Skaner już działa/), 1); assert.equal(await b.ls("ddf_autorun"), "1", "po zamknięciu tamtego okna i odświeżeniu ruszy");
-    assert.equal((b.st.heartbeats || []).filter(h => h.running).length <= 1, true); assert.ok((b.st.heartbeats || []).every(h => /^[\w-]{8,64}$/.test(h.okno)));
+    assert.equal((b.st.heartbeats || []).filter(h => h.running).length <= 2, true); assert.equal((b.st.heartbeats || []).at(-1).running, true); assert.ok((b.st.heartbeats || []).every(h => /^[\w-]{8,64}$/.test(h.okno)));
   } finally { await close(a, ...(b ? [b] : [])); }
 });
 
@@ -70,9 +70,9 @@ await test("Bot: alert idzie z numerem okna; gdy serwer odpowie, że skanuje inn
 });
 
 await test("Wznowienie, gdy tamto okno zniknęło bez pożegnania: karta czeka i rusza, gdy blokada wygaśnie", async () => {
-  const w = mk(); w.scanner.take({ id: "okno-padniete", kind: "karta", browser: "Edge" }); const tick = (n) => { for (let i = 0; i < n; i++) { w.t += 10000; w.scanner.beat(); } }; tick(10); const a = await w.open({ ls: { ddf_autorun: "1" } });
+  const w = mk(); w.scanner.take({ id: "okno-padniete", kind: "karta", browser: "Edge" }); const tick = (n) => { for (let i = 0; i < n; i++) { w.t += 10000; w.scanner.beat(); } }; tick(2); const a = await w.open({ ls: { ddf_autorun: "1" } }); // padło przed chwilą, więc wygląda jeszcze na żywe
   try {
-    await a.waitUntil(async () => JSON.parse((await a.ls("ddf_autorun")) || "0") === 1 && (await a.page.getByRole("button", { name: /Nie wznawiaj/ }).count()) + (await seen(a, "view-only").count()) > 0, 5000, "podgląd"); await a.page.waitForTimeout(6000); assert.equal(Object.keys(a.st.searchCalls).length, 0); tick(9);
+    await a.waitUntil(async () => JSON.parse((await a.ls("ddf_autorun")) || "0") === 1 && (await a.page.getByRole("button", { name: /Nie wznawiaj/ }).count()) + (await seen(a, "view-only").count()) > 0, 5000, "podgląd"); await a.page.waitForTimeout(6000); assert.equal(Object.keys(a.st.searchCalls).length, 0); await a.waitUntil(() => (a.st.scannerCalls || []).filter(c => c.action === "take").length >= 3, 4000, "próbuje dalej"); assert.equal(await a.countLogs(/⛔/), 0); tick(17);
     await a.waitUntil(() => (a.st.searchCalls.torque || 0) > 0, 8000, "skanowanie po wygaśnięciu"); assert.equal(w.scanner.holder().browser, "Chrome");
   } finally { await close(a); }
 });
@@ -119,12 +119,31 @@ await test("Serwer nie odpowiada: ręczny start mówi dlaczego, wznowienie prób
   } finally { await close(a); }
 });
 
+await test("Blokada bez potwierdzenia od ponad 2 minut: okno robi przerwę i samo wraca; STOP w trakcie odzyskiwania blokady zostawia ją wolną", async () => {
+  const w = mk(); let broken = (b) => false; const a = await w.open({ test: { ...FAST, scannerUnsureMs: 800 }, world: { scannerFail: (b) => broken(b) } });
+  try {
+    await a.start(); await a.waitLog(/Cykl #1 zakończony/); broken = () => true; await a.waitLog(/⏸️ Program na laptopie od ponad 2 minut nie potwierdza, że to okno może skanować \(Moduł blokady niedostępny\.\)/, 8000); await a.waitLog(/nie pozwala skanować .* — spróbuję za minutę/, 8000); const n = a.st.searchCalls.torque; await a.page.waitForTimeout(1500); assert.equal(a.st.searchCalls.torque, n, "bez zgody nie skanuje"); assert.equal(await a.ls("ddf_autorun"), "1");
+    broken = () => false; await a.waitUntil(async () => (await a.countLogs(/Uruchamiam skanowanie/)) >= 2, 8000, "wraca samo"); await a.waitUntil(() => a.st.searchCalls.torque > n, 8000, "skanuje"); assert.equal(await a.countLogs(/⛔/), 0);
+    broken = (b) => b?.action === "take"; w.scanner.free({ id: a.st.scannerCalls.at(-1).id }); await a.page.waitForTimeout(500); await a.stop(); broken = () => false; await a.waitStopped(); await a.page.waitForTimeout(600); assert.equal(w.scanner.holder(), null, "zatrzymana karta nie trzyma blokady"); assert.equal(w.scanner.take({ id: "nastepne-okno", kind: "karta" }).ok, true); w.scanner.free({ id: "nastepne-okno" });
+  } finally { await close(a); }
+});
+
+await test("Wyniki zostają przy szybkim STOP i przejęciu przez drugą kartę oraz przy zamknięciu karty między odnowieniami", async () => {
+  const N2 = { id: "2000000676", title: "Canyon Torque CF Okno B", price: 950 }, w = mk(); w.world.search = (k) => k === "torque" ? [A, ...(w.phase >= 2 ? [N] : []), ...(w.phase >= 3 ? [N2] : [])] : []; w.world.detail = (id) => ({ desc: `${GOOD} ${id}`, images: 4, imgSet: id.slice(-2), seller: id });
+  const lap = await openLaptop({ world: w.world, test: { ...FAST, scannerKeepMs: 60000, scannerWatchedMs: 60000 } }), ids = async (x) => JSON.parse((await x.ls("ddf_results")) || "[]").map(r => r.listing.listingId);
+  try {
+    const a = await lap.tab(), b = await lap.tab({ ctx: a.ctx, keep: true }); await a.start(); await a.waitLog(/Cykl #1 zakończony/); w.phase = 2; await a.waitLog(/Wysłano na Discord: Canyon Torque CF Okno/, 20000); await a.stop(); await a.waitStopped(); await b.page.evaluate(() => [...document.querySelectorAll("button")].find(x => /Start — skanuj/.test(x.textContent))?.click()); await b.start().catch(() => {}); await b.waitLog(/Cykl #1 zakończony/, 25000); await b.page.waitForTimeout(1300); assert.ok((await ids(b)).includes(N.id), "szybki STOP");
+    const c = await lap.tab({ ctx: a.ctx, keep: true }); await c.page.waitForTimeout(1200); w.phase = 3; await b.waitLog(/Wysłano na Discord: Canyon Torque CF Okno B/, 20000); await b.page.waitForTimeout(1300); await b.page.close(); await lap.wait(async () => (await lap.get("/api/skaner")).holder === null, 3000, "blokada wolna"); await a.page.close();
+    await c.page.getByRole("button", { name: /Start — skanuj/ }).waitFor({ timeout: 65000 }).catch(() => {}); if (await c.page.getByRole("button", { name: /Start — skanuj/ }).count()) await c.start(); await c.waitLog(/Cykl #1 zakończony/, 25000); await c.page.waitForTimeout(1300); assert.deepEqual((await ids(c)).filter(x => x !== A.id).sort(), [N.id, N2.id], "zamknięcie między odnowieniami"); assert.equal(deals(lap.st).length, 2);
+  } finally { await lap.close(); }
+});
+
 await test("Stan dla podglądu nie zawiera kluczy, webhooków ani tokenu, nawet gdy błąd AI wypisze klucz", async () => {
   const w = mk(), keys = { claudeKey: "tajny-klucz-anthropic-0001", cheapdevKey: "cd.0002~klucz+z/dziwnymi=znakami", groqClassifierKey: "groqA-klucz-0003,groqB-klucz-0004", discordWebhook: "https://discord.com/api/webhooks/123/ABCdef-0005", statusWebhook: "https://discord.com/api/webhooks/124/ABCdef-0006" };
-  const a = await w.open({ cfg: { ...keys, discordBot: { on: false, token: "token-bota-klucz-0007", guild: "1" } }, world: { groq: () => ({ choices: [{ message: { content: "powód\nfull" }, finish_reason: "stop" }] }), ai: (b) => b.action ? {} : { __status: 401, __json: { error: { message: `Incorrect API key provided: ${b.apiKey || keys.claudeKey}` } } } } });
+  const a = await w.open({ cfg: { ...keys, discordBot: { on: false, token: "token-bota-klucz-0007", guild: "1" } }, world: { groq: () => ({ choices: [{ message: { content: "powód\nfull" }, finish_reason: "stop" }] }), ai: (b) => b.action ? {} : { __status: 401, __json: { error: { message: `Incorrect API key provided: ${b.apiKey || keys.claudeKey}. ${"x".repeat(125)} ${b.apiKey || keys.claudeKey}` } } } } });
   try {
     await a.start(); await a.waitLog(/Cykl #1 zakończony/); w.phase = 2; await a.waitLog(/Incorrect API key provided/, 20000); await a.page.waitForTimeout(1200);
-    const sent = JSON.stringify(a.st.scannerCalls), kept = JSON.stringify(w.scanner.view()); assert.match(kept, /Incorrect API key provided: \[klucz\]/);
+    const sent = JSON.stringify(a.st.scannerCalls), kept = JSON.stringify(w.scanner.view()); assert.match(kept, /Incorrect API key provided: \[klucz\]/); assert.ok(!kept.includes(keys.claudeKey.slice(0, 13)) && !sent.includes(keys.claudeKey.slice(0, 13)), "klucz ucięty przy skracaniu komunikatu też znika");
     for (const x of [keys.claudeKey, keys.cheapdevKey, "groqA-klucz-0003", "groqB-klucz-0004", "ABCdef-0005", "ABCdef-0006", "token-bota-klucz-0007"]) { assert.ok(!sent.includes(x), `wysłane: ${x}`); assert.ok(!kept.includes(x), `w stanie: ${x}`); }
     const last = a.st.scannerCalls.filter(c => c.state).at(-1).state; assert.ok(last.seen >= 1 && last.app.startsWith("v6.") && last.jobs.length >= 1); const ns = a.st.scannerCalls.flatMap(c => (c.log || []).map(l => l.n)); assert.equal(new Set(ns).size, ns.length, "każda linia dziennika raz"); assert.ok(a.st.scannerCalls.filter(c => c.results).length <= 4, "wyniki tylko po zmianie");
     assert.ok(!(await a.ls("ddf_events")).includes(keys.claudeKey), "w dzienniku zdarzeń też bez klucza"); assert.ok(!JSON.stringify(a.st.discord).includes(keys.claudeKey), "ani na Discordzie"); // zmiana klucza: stary dalej jest wycinany
