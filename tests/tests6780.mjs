@@ -24,6 +24,8 @@ await test("wysoka półka w dircie: Pike DJ, Bomber, Fox 36 831, Circus Pro; ni
   assert.equal(F.forkNamedIn("RockShox Pike DJ", "Verkaufe Dirtbike, Gabel top"), false);
   assert.equal(F.forkNamedIn("Marzocchi Bomber DJ", "Gabel: Marzochi DJ 26"), true, "częsta literówka");
   for (const [m, t] of [["Marzocchi Bomber DJ", "Gabel: Marzocchi Dirt Jumper 3"], ["Marzocchi Bomber DJ", "Marzocchi Bomber Z1"], ["Marzocchi Bomber DJ", "Marzocchi DJ 2"], ["Fox 36 831", "Fox Griffe, Gabel Fox 32"], ["RockShox Pike DJ", "kein Pike DJ, sondern Manitou"], ["RockShox Pike DJ", "alte Rock Shox Pike 409"], ["Manitou Circus Pro", "Manitou Circus Expert (nicht Pro)"]]) assert.equal(F.forkNamedIn(m, t), false, t);
+  for (const [m, t] of [["RockShox Pike DJ", "Gabel: PikeDJ 100mm"], ["RockShox Pike DJ", "Rock Shox Pikes"], ["RockShox Pike DJ", "Pike-DJ"], ["Fox 36 831", "Fox36 Gabel"], ["Fox 36 831", "36er Fox"], ["Fox 36 831", "Fox 36er Talas"]]) assert.equal(F.forkNamedIn(m, t), true, `${m}: ${t}`); // v6.80: nazwa w ogłoszeniu to jedyny dowód
+  assert.equal(F.forkNamedIn("RockShox Pike DJ", "alte Pikes 409"), false); assert.equal(F.forkNamedIn("Fox 36 831", "Fox 32, Rahmen 36 cm"), false);
   assert.equal(F.forkNamedIn("Fox 36 831", "Fox Float 36 Gabel"), true); assert.equal(F.forkNamedIn("RockShox Pike DJ", "Gabel nicht original, Pike DJ von 2022"), true);
   assert.equal(F.forkNamedIn("Manitou Circus Pro", "Manitou Circus Expert"), false);
   assert.equal(F.forkNamedIn("Manitou Circus Pro", "Gabel Manitou Circus Comp Pro 100 mm"), true);

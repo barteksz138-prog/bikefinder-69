@@ -1869,7 +1869,7 @@ const isHighDirtFork = (model) => {
 const FORK_AD_NEG_RE = /(?<!\p{L})(?:kein\p{L}*|nicht|ohne|statt|anstatt)\s+(?:\p{L}+\s+){0,2}(?:pike|bomber|marzoc+h?i|fox|circus|pro)\b(?:\s+dj\b)?/giu;
 const forkNamedIn = (model, adText) => {
   const m = forkCore(model), t = String(adText || "").replace(FORK_AD_NEG_RE, " ");
-  return /\bpike\b/i.test(m) ? /\bpike\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? /\b831\b|\bfox\b[^.\n]{0,15}\b36\b/i.test(t)
+  return /\bpike\b/i.test(m) ? /\bpikes?(?:-?dj)?\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? /\b831\b|\bfox\s?36(?:er)?\b|\bfox\b[^.,;\n\d]{0,25}\b36(?:er)?\b|\b36(?:er)?\s+fox\b/i.test(t)
     : /\bcircus\b/i.test(m) ? /circus[^.\n]{0,20}\bpro\b/i.test(t)
     : /\bbomber\b(?!\s*(?:z\s?\d|\d|dj\s*-?\s*[123]\b))|marzoc+h?i[^.\n]{0,15}\bdj\b(?!\s*-?\s*[123]\b)/i.test(t);
 };
