@@ -1,6 +1,8 @@
 # Plan: ocena trafności alertów i monitor rynku PL (ustalenia 20–21.11.2026)
 
-**Status: plan — nic z tego nie jest wdrożone.** Kod dopiero po decyzjach z sekcji 4 i poleceniu właściciela („rób”), jak zawsze na osobnej gałęzi z PR.
+**Stan na 24.12.2026: oba pomysły są zrobione inaczej, niż opisuje ten plan.** Oceny zbiera bot na Discordzie (od v6.41). Monitor OLX czyta serwer na laptopie, a nie zaplanowane zadanie Claude (v6.72, `docs/NOTATKI.md`): dane w `data/rynek`, tylko MTB i e-MTB, jeden spis na dobę, włącza go właściciel. Regulamin OLX (V32, sprawdzony 24.12.2026) zabrania zbierania danych po to, żeby udostępniać je innym, a robots.txt dopuszcza strony wyników. Reszta tego pliku to zapis ustaleń z listopada.
+
+**Status z 11.2026: plan — nic z tego nie jest wdrożone.** Kod dopiero po decyzjach z sekcji 4 i poleceniu właściciela („rób”), jak zawsze na osobnej gałęzi z PR.
 
 Kolejność: (1) wyszukiwania e-MTB — v6.23, osobny PR; (2) ocena trafności alertów; (3) monitor rynku PL. Oba pomysły się łączą: alerty z oceną 💸 („wycena za wysoka”) wskazują wpisy bazy, które monitor ma sprawdzić najpierw.
 

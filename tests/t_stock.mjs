@@ -77,7 +77,7 @@ await test("„Kupiłem” zakłada wpis: cena, wycena z alertu, usterki; transp
     assert.deepEqual([w.bike(LID).costs, w.bike(LID).waiting], [450, true]); assert.equal(costPln(w.bike(LID)), 5290);
     const open = await w.click(`mag:open:${LID}`, { priv: false });
     assert.equal(open.type, 4); assert.equal(open.data.flags, 64); assert.match(open.data.content, /kupiony dziś za 1100 € \+ 450 zł · 🚚 w drodze\nWycena z alertu: 7000 zł/); assert.equal(b.ad, "Specialized Enduro 2021");
-    assert.deepEqual(ids(open.data), [[`mag:ready:${LID}`, `mag:ask:${LID}`, `mag:sell:${LID}`, `mag:edit:${LID}`], [`mag:olx:${LID}`, `mag:del:${LID}`, "mag:list"]]);
+    assert.deepEqual(ids(open.data), [[`mag:ready:${LID}`, `mag:ask:${LID}`, `mag:sell:${LID}`, `mag:edit:${LID}`], [`mag:olx:${LID}`, `mkt:bike:${LID}`, `mag:del:${LID}`, "mag:list"]]);
   } finally { w.svc.stop(); }
 });
 
@@ -184,7 +184,7 @@ await test("Kto widzi: zarządzający wszystko, dodana osoba tylko to, co sama k
     const tries = async (m) => [await w.click(`mag:open:${LID}`, { member: m, priv: false }), await w.click(`mag:del:${LID}`, { member: m, priv: false }), await w.click(`mag:later:${LID}`, { member: m, priv: false }), await w.submit(`mag:sell-save:${LID}`, { sold: "1000" }, { member: m, priv: false })];
     for (const r of [await w.command("magazyn", MATE), await w.click("mag:list", { member: MATE, priv: false }), ...await tries(MATE)]) assert.match(secret(r), /prowadzi właściciel/);
     w.svc.deals.setAllowed(MATE.user.id, true); for (const r of await tries(MATE)) assert.match(secret(r), /kupił ktoś inny/); assert.match(secret(await w.command("magazyn", MATE)), /Magazyn jest pusty/); assert.equal(w.bikes().length, 1);
-    await w.submit("mag:add-save", { title: "Rower kolegi", buy: "500 €" }, { member: MATE }); assert.match((await w.command("magazyn", MATE)).data.content, /1 rower · .*\n• \*\*Rower kolegi\*\*/); assert.match((await w.command("magazyn")).data.content, /2 rowery/);
+    const own = await w.submit("mag:add-save", { title: "Rower kolegi", buy: "500 €" }, { member: MATE }); assert.ok(!JSON.stringify(own.data.components).includes("mkt:"), "rynek OLX widzi tylko zarządzający"); assert.match((await w.command("magazyn", MATE)).data.content, /1 rower · .*\n• \*\*Rower kolegi\*\*/); assert.match((await w.command("magazyn")).data.content, /2 rowery/);
     const csv = await (await w.click("mag:csv", { member: MATE })).more[0].body.get("files[0]").text(); assert.ok(/Rower kolegi/.test(csv) && !/Specialized/.test(csv));
   } finally { w.svc.stop(); }
 });
