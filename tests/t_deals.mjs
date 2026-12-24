@@ -194,12 +194,64 @@ await test("Przewoźnicy: dodanie z wklejonego ogłoszenia, poprawka, usunięcie
   assert.match((await w.submit(`tr:edit-save:${cid}`, { name: "x", contact: "brak", de: "", back: "", note: "" })).data.content, /Nic nie zmieniłem/);
   await w.click("tr:edit:polonia-bus"); await w.submit("tr:edit-save:polonia-bus", { name: "Polonia Bus", contact: "889 541 888, poloniabus@gmail.com", de: SEED[0].cities, back: "sobota", note: "" }); assert.deepEqual(w.svc.carriers.get("polonia-bus").de, SEED[0].de, "nietknięta trasa nie gubi regionów");
   const list = await w.command({ name: "przewoznicy" }); assert.equal(list.data.flags, 64); assert.equal(list.data.components[0].components[0].options.length, 10); assert.ok(list.data.content.length <= 2000);
-  const pick = await w.click("tr:pick", OWNER, { data: { values: [cid] } }); assert.deepEqual(ids(pick.data.components[0]), [`tr:edit:${cid}`, `tr:del:${cid}`]);
+  const pick = await w.click("tr:pick", OWNER, { data: { values: [cid] } }); assert.deepEqual(ids(pick.data.components[0]), ["front", "mine", "no", "wait"].map((v) => `tr:cash-set:${cid}:${v}`), "v6.74"); assert.deepEqual(ids(pick.data.components[1]), [`tr:edit:${cid}`, `tr:del:${cid}`]);
   await w.click(`tr:del:${cid}`); assert.equal(w.svc.carriers.get(cid), null);
   const cmd = await w.command({ name: "transport", options: [{ name: "skad", value: "10115 Berlin" }, { name: "dokad", value: "Innowo" }] }, MATE2); assert.match(cmd.data.embeds[0].description, /Odbiór: 10115 Berlin\nDostawa: Innowo/); assert.ok(!JSON.stringify(cmd.data.components).includes("tr:book"));
   const city = await w.command({ name: "transport", options: [{ name: "skad", value: "Stuttgart" }] }); assert.match(city.data.embeds[0].fields[0].value, /jeździ przez: Stuttgart/);
   const fb = await w.click(`tr:fb:${LID}`); assert.match(fb.data.content, /Szukam transportu roweru z Niemiec do Polski\.\nOdbiór: 74906 Bad Rappenau/);
   assert.ok((await w.click("tr:fb:0")).data.content.includes("[kod pocztowy i miasto]"), "z komendy /transport — bez okazji też działa");
+});
+
+await test("v6.74: „Kto zapłaci gotówką?” — pytanie, odpowiedź firmy, uprawnienia, pokwitowanie", async () => {
+  const w = await setup(); await w.publish();
+  const list = await w.command({ name: "przewoznicy" }); assert.ok(JSON.stringify(list.data.components).includes('"tr:cash"'));
+  const ask = await w.click("tr:cash", MATE); assert.equal(ask.type, 4); assert.equal(ask.data.flags, 64); assert.match(ask.data.embeds[0].description, /dostawa: Testowo/);
+  const first = ask.data.components[0].components[0].options[0].value, page = ids(ask.data.components.at(-1)).find((x) => /^tr:cash-page:/.test(x));
+  const next = await w.click(page, OWNER, { message: { flags: 64 } }); assert.equal(next.type, 7, "następna strona w tej samej wiadomości"); assert.ok(!/```/.test(next.data.embeds[0].description), "pytanie tylko na pierwszej");
+  const q = await w.click("tr:cash-text"); assert.match(q.data.content, /^Dzień dobry,\nkupuję w Niemczech używane rowery/); assert.ok(!q.data.content.includes("```")); assert.match((await w.click("tr:cash-fb")).data.content, /^Szukam stałego kierowcy/);
+  const pick = await w.click("tr:cash-pick", OWNER, { data: { values: [first] } }); assert.match(pick.data.content, /Co mówi o zapłaceniu sprzedawcy gotówką\?/);
+  assert.match((await w.click(`tr:cash-set:${first}:front`, MATE)).data.content, /poprawia właściciel/); assert.equal(w.svc.carriers.get(first).cash ?? null, null);
+  const some = ask.data.components[1].components[0].options.slice(1, 4).map((o) => o.value), multi = (user) => w.click(ask.data.components[1].components[0].custom_id, user, { message: { flags: 64 }, data: { values: [...some, "nieznana"] } });
+  assert.match((await multi(MATE)).data.content, /poprawia właściciel/); const marked = await multi(OWNER); assert.equal(marked.type, 7); assert.match(marked.data.embeds[0].description, /^✅ Zapisane, zapytane: \*\*/); assert.ok(some.every((id) => w.svc.carriers.get(id).askedAt), "wszystkie zaznaczone zapisane");
+  assert.ok(!marked.data.components[0].components[0].options.some((o) => some.includes(o.value)), "zapytane zeszły z listy"); assert.ok(ids(marked.data.components.at(-1)).includes("tr:cash-wait:0"));
+  const waiting = await w.click("tr:cash-wait:0", OWNER, { message: { flags: 64 } }); assert.equal(waiting.type, 7); assert.deepEqual(waiting.data.components[0].components[0].options.map((o) => o.value).sort(), some.slice().sort());
+  const wait = await w.click(`tr:cash-set:${first}:wait`); assert.equal(wait.type, 7); assert.match(wait.data.content, /czekasz na odpowiedź/); assert.ok(w.svc.carriers.get(first).askedAt);
+  const set = await w.click(`tr:cash-set:${first}:front`); assert.match(set.data.content, /✅ Zapisane: 💶 wykłada gotówkę/); assert.match(set.data.content, /„gotówka od kierowcy”/); assert.equal(set.data.components[0].components[0].style, 1, "zaznaczona odpowiedź");
+  const t = await w.click(`tr:open:${LID}:0`), all = JSON.stringify(t.data.embeds); assert.match(decodeURIComponent(all.replace(/%(?![0-9A-F]{2})/g, "%25")), /zapłacić sprzedawcy gotówką, ok\. 1200 €/); assert.match(all, /Der Fahrer bezahlt/);
+  const r = await w.click(`tr:receipt:${LID}`); assert.match(r.data.content, /^Quittung\nFahrrad: Specialized Enduro\n/); assert.match(r.data.content, /Preis: 1200 €/); assert.match(r.data.content, /Käufer: Jan/); assert.match((await w.click("tr:receipt:0")).data.content, /Preis: _+ €/, "z komendy /transport — bez okazji");
+  assert.equal((await w.click("tr:cash-set:nieznana:front")).data.content, "Nie ma już tego przewoźnika na liście.");
+  w.restart(); assert.equal(w.svc.carriers.get(first).cash, "front", "po restarcie dalej zapisane");
+});
+
+await test("v6.74 po przeglądzie: stare menu nie kasuje odpowiedzi, obcy nie nadpisuje firmy, /transport ma następne strony, błąd dysku widać, długa lista nie gubi firm", async () => {
+  const w = await setup(), eph = { message: { flags: 64 } }, file = path.join(w.dir, "przewoznicy.json");
+  const menu = (values, user = OWNER) => w.click("tr:cash-asked:0", user, { ...eph, data: { values } }); await w.click("tr:cash-set:bolobus:front");
+  assert.match((await menu(["bolobus"])).data.content, /już odpowiedziały/); assert.equal(w.svc.carriers.get("bolobus").cash, "front"); assert.equal((await menu(["bolobus", "gptrans"])).type, 7); assert.equal(w.svc.carriers.get("bolobus").cash, "front"); assert.ok(w.svc.carriers.get("gptrans").askedAt);
+  await w.submit("tr:add-save", { ad: "889 541 888, przewóz gotówki, wracam w piątek, rower 999 zł, test@example.org", name: "" }, MATE2); assert.equal(w.svc.carriers.get("polonia-bus").email, "poloniabus@gmail.com"); assert.equal(w.svc.carriers.get("polonia-bus").back, "codziennie");
+  // /transport: ta sama trasa na następnej stronie i w poście
+  const cmd = await w.command({ name: "transport", options: [{ name: "skad", value: "10115 Berlin" }, { name: "dokad", value: "Innowo" }] }), all = cmd.data.components.flatMap((r) => ids(r)), next = all.find((x) => /^tr:open:\d{13}:\d+$/.test(x)), fb = all.find((x) => x?.startsWith("tr:fb:"));
+  const page = await w.click(next, OWNER, eph); assert.equal(page.type, 7); assert.match(page.data.embeds[0].description, /10115 Berlin.*Innowo/); assert.match(page.data.embeds[0].fields[0].name, /^7\. /); assert.match((await w.click(fb)).data.content, /Odbiór: 10115 Berlin\nDostawa: Innowo/); assert.match((await w.click(all.find((x) => x?.startsWith("tr:text:")), OWNER, { message: { flags: 64, embeds: cmd.data.embeds } })).data.content, /Odbiór: 10115 Berlin/);
+  for (const x of ["tr:open:1798000000000:6", "tr:fb:1798000000000", "tr:text:1798000000000"]) assert.match((await w.click(x, OWNER, eph)).data.content, /Wpisz `\/transport` jeszcze raz/, x);
+  // cena z kilku słów przeżywa poprawkę samej nazwy
+  const g = w.svc.carriers.get("gptrans"), form = (await w.click("tr:edit:gptrans")).data.components.map((x) => x.component || x.components?.[0]), noteValue = form.find((x) => x.custom_id === "note").value; await w.submit("tr:edit-save:gptrans", { name: "GPTrans Nowy", contact: "607 055 043, przewozy@gptrans.eu", de: g.cities, back: "", note: noteValue });
+  assert.equal(w.svc.carriers.get("gptrans").price, g.price); assert.equal(w.svc.carriers.get("gptrans").note, g.note); assert.equal(w.svc.carriers.get("gptrans").money, g.money); assert.equal(w.svc.carriers.get("gptrans").name, "GPTrans Nowy");
+  fs.mkdirSync(file + ".nowy"); assert.match((await w.click("tr:del:bolobus")).data.content, /Nie udało się usunąć/); assert.match((await w.submit("tr:edit-save:bolobus", { name: "Nowa", contact: "669 984 436", de: "Berlin", back: "", note: "" })).data.content, /Nie udało się zapisać poprawki/); assert.match((await w.click("tr:cash-set:bolobus:no")).data.content, /na dysku/); fs.rmdirSync(file + ".nowy");
+  w.restart(); assert.equal(w.svc.carriers.get("bolobus").name, "BoloBus"); assert.equal(w.svc.carriers.get("bolobus").cash, "front");
+  // sama nazwa zmieniona, więc „gotówka 120 zł” z notatki nie robi się ceną roweru
+  const kid = w.svc.carriers.add({ name: "Bus", phones: ["+48600222333"], note: "Przewóz gotówki 120 zł, Berlin", money: "120 zł" }).carrier.id, kf = (await w.click(`tr:edit:${kid}`)).data.components.map((x) => x.component || x.components?.[0]).find((x) => x.custom_id === "note").value;
+  await w.submit(`tr:edit-save:${kid}`, { name: "Bus nowy", contact: "600 222 333", de: "", back: "", note: kf }); assert.deepEqual([w.svc.carriers.get(kid).name, w.svc.carriers.get(kid).price, w.svc.carriers.get(kid).note], ["Bus nowy", null, "Przewóz gotówki 120 zł, Berlin"]);
+  // przejazd: po błędzie dysku drugie kliknięcie dopisuje go do książki, trzecie już nic
+  await w.publish(); await w.click(`deal:take:${LID}`); await w.submit(`tr:book-save:${LID}`, { who: "Vico Transport", price: "240 zł", when: "" }); fs.mkdirSync(file + ".nowy"); assert.match((await w.click(`tr:rate:${LID}:1`)).data.content, /nie udało się dopisać/); assert.equal(w.svc.carriers.trips().length, 0); fs.rmdirSync(file + ".nowy");
+  assert.match((await w.click(`tr:rate:${LID}:1`)).data.content, /Zapisane w książce: Vico Transport, 240 zł/); assert.match((await w.click(`tr:rate:${LID}:1`)).data.content, /To już zapisane/); assert.deepEqual(w.svc.carriers.trips().map((x) => [x.carrierId, x.price, x.ok]), [["vico", "240 zł", true]]);
+  // każda firma na dokładnie jednej stronie, w całości
+  for (let i = 1; i <= 12; i++) { const r = w.svc.carriers.add({ name: `Firma ${i} ${"x".repeat(45)}`, phones: [`+48700000${String(i).padStart(3, "0")}`, `+48701000${String(i).padStart(3, "0")}`, `+48702000${String(i).padStart(3, "0")}`], email: `${"e".repeat(60)}${i}@example.pl`, cities: "Stuttgart, ".repeat(18), back: "środa", price: "od 150 zł" }); w.svc.carriers.setCash(r.carrier.id, "no"); }
+  const seen = []; let m = await w.command({ name: "przewoznicy" });
+  for (let i = 0; i < 20; i++) { assert.ok(m.data.content.length <= 2000); const opts = m.data.components[0].components[0].options, lines = m.data.content.split("\n").slice(1); assert.equal(lines.length, opts.length); for (const [k, l] of lines.entries()) { const c = w.svc.carriers.get(opts[k].value); assert.ok(l.includes(c.name.slice(0, 20))); if (c.cash === "no") assert.match(l, /🚫 nie płaci sprzedawcy$/); } seen.push(...opts.map((o) => o.value));
+    const n = m.data.components.at(-1).components.find((b) => b.label === "Następne ▶"); if (!n) break; m = await w.click(n.custom_id, OWNER, eph); }
+  assert.deepEqual(seen, w.svc.carriers.list().map((c) => c.id));
+  // skrócony wpis między kliknięciami nie przesuwa następnej strony, a „Poprzednie” niczego nie pomija
+  const p1 = await w.command({ name: "przewoznicy" }), shown = p1.data.components[0].components[0].options.map((o) => o.value), nextId = p1.data.components.at(-1).components.find((b) => b.label === "Następne ▶").custom_id; w.svc.carriers.update(shown[0], { cities: "Ulm", email: null });
+  const p2 = await w.click(nextId, OWNER, eph); assert.equal(p2.data.components[0].components[0].options[0].value, seen[shown.length]); const prev = await w.click(p2.data.components.at(-1).components.find((b) => b.label === "◀ Poprzednie").custom_id, OWNER, eph); assert.ok(prev.data.components[0].components[0].options.some((o) => o.value === seen[shown.length - 1]), "żadna firma nie wypada między stronami");
 });
 
 // v6.62: lista do negocjacji
