@@ -1913,6 +1913,8 @@ Odpowiedz samym JSON-em: {"zdjecia": [{"nr": 1, "aparat": "z przodu | z boku | o
 const ARCH_LABELS = { przod: "łuk goleni z przodu", tyl: "łuk goleni z tyłu, jak w Manitou", nie_widac: "łuku goleni nie widać" };
 const FORK_ASK_BRANDS = [["RockShox", /rock\s*-?\s*shox/i], ["Marzocchi", /marzoc+h?i/i], ["Fox", /\bfox\b/i], ["Manitou", /manitou|(?<!flying[\s-]*)\bcircus/i], ["Suntour", /sun\s*tour/i], ["RST", /\brst\b/i], ["X-Fusion", /\bx[\s-]?fusion/i]];
 const forkBrandOf = (t) => { const hit = FORK_ASK_BRANDS.filter(([, re]) => re.test(t || "")); return hit.length === 1 ? hit[0][0] : null; }; // dwie marki naraz = nie wiadomo
+// Napis do porównań: „PIKEDJ”, „FOX36” i „CIRCUSPRO” to osobne słowa, dopisek w nawiasie („bez PRO”) to nie napis, a „Flying Circus” to rama Cube
+const forkText = (napis) => String(napis || "").replace(/\([^)]*\)/g, " ").replace(/\bflying[\s-]*circus(?:\s+pro)?\b/gi, " ").replace(/(pike|bomber)(?=dj)/gi, "$1 ").replace(/(fox)(?=\d)/gi, "$1 ").replace(/(circus)(?=pro|expert|comp|sport)/gi, "$1 ").trim();
 const FORK_NOT_READ_RE = /^(?:null|none|brak(?:\s.*)?|nie\s+(?:wida[ćc]|wiem|ma|da\s).*|nie_\w+|[-?])$|nieznan|nieczyteln|nierozpozn|niewidoczn|unknown/i;
 // Odpowiedź modelu → { luk, gdzie, zdjec, napis, napisZdj, marka, model }. Łuk bez wskazanego zdjęcia albo przy sprzecznych zdjęciach = „nie widać”.
 // Napis bywa listą („["PIKE", "DJ"]”) albo liczbą (831). nums (v6.83): numery wysłanych zdjęć w ogłoszeniu, bo model liczy je zawsze od 1.
@@ -1925,14 +1927,18 @@ const normalizeForkAsk = (v, nums = null) => {
   return { luk: ok ? luk : "nie_widac", ...(split ? { lukSprzeczny: true } : {}), gdzie: best ? [best.nr ? `zdj. ${best.nr}` : "", best.widac].filter(Boolean).join(": ") || null : null, zdjec: ok ? seen.length : 0,
     napis, napisZdj: napis && Number(o.napis_zdj) > 0 ? nrOf(o.napis_zdj) : null, marka: forkBrandOf(read(o.marka, 30)), model: read(o.model, 40) || null };
 };
+// Marka przeczytana z liter („PIKE” = RockShox, „BOMBER” = Marzocchi); „AIR” albo „831” marki nie mówi
+const forkReadBrand = (napis) => { const t = forkText(napis); return forkBrandOf(t) || (/\bbomber\b|\bdirt\s*jumper\b/i.test(t) ? "Marzocchi" : /\b(?:pike|lyrik|yari|zeb|recon|reba|sektor|argyle|revelation|judy|tora|u-?turn)\b/i.test(t) ? "RockShox" : null); };
+// Napis mówi jedno, a łuk (Manitou ma go z tyłu, reszta z przodu) albo podana marka drugie: dalsze zdjęcia tego nie rozstrzygną
+const forkSelfClash = (x) => { const m = forkReadBrand(x?.napis); return !!m && ((!!x.marka && x.marka !== m) || x.luk === (m === "Manitou" ? "przod" : "tyl")); };
 // v6.83: odpowiedzi z dwóch porcji zdjęć tego samego roweru → jedna. Inna strona łuku albo inna marka w napisie = sprzeczne, rozstrzyga człowiek.
-// Marka bez napisu to domysł z kształtu: ustępuje napisowi z innego zdjęcia, a gdy napisu nie ma, liczy się ta z porcji, w której widać łuk.
+// Marka i model bez napisu to domysł z kształtu: ustępują napisowi z innego zdjęcia, a łuku z tyłu nie podważają.
 const mergeForkAsk = (a, b) => {
-  const read = (x) => x.napis ? forkBrandOf(x.napis) || x.marka : null, split = a.lukSprzeczny || b.lukSprzeczny, first = a.luk !== "nie_widac" ? a : b;
-  const clash = a.sprzeczne || (a.luk !== "nie_widac" && b.luk !== "nie_widac" && a.luk !== b.luk) || (read(a) && read(b) && read(a) !== read(b));
+  const ra = forkReadBrand(a.napis), rb = forkReadBrand(b.napis), split = a.lukSprzeczny || b.lukSprzeczny, first = a.luk !== "nie_widac" ? a : b;
+  const clash = a.sprzeczne || (a.luk !== "nie_widac" && b.luk !== "nie_widac" && a.luk !== b.luk) || (ra && rb && ra !== rb) || forkSelfClash(a) || forkSelfClash(b);
   const same = a.napis && b.napis && a.napis.toLowerCase() === b.napis.toLowerCase(), both = a.napis && b.napis && !same; // dwa różne napisy są na różnych zdjęciach, więc bez numeru
   return { luk: split ? "nie_widac" : first.luk, ...(split ? { lukSprzeczny: true } : {}), gdzie: split ? null : first.gdzie, zdjec: a.zdjec + b.zdjec, napis: both ? `${a.napis}, ${b.napis}` : b.napis || a.napis,
-    napisZdj: both ? null : b.napis ? b.napisZdj || a.napisZdj : a.napisZdj, marka: read(a) || read(b) || (first.luk !== "nie_widac" ? first.marka : a.marka || b.marka),
+    napisZdj: both ? null : b.napis ? b.napisZdj || a.napisZdj : a.napisZdj, marka: ra || rb || first.marka || (first.luk === "tyl" ? null : a.marka || b.marka),
     model: ([b, a].find(x => x.napis && x.model) || [b, a].find(x => x.model))?.model || null, ...(clash ? { sprzeczne: true } : {}) };
 };
 const FORK_WEAK_READ_RE = /\b(?:recon|reba|sektor|argyle|revelation|judy|tora|dart|domain|psylo|duke|xc\s?(?:28|30|32)|30\s*(?:gold|silver|tk)|pike)\b/i; // „pike” dochodzi tu tylko jako stary (409, 426, 454…)
@@ -1941,18 +1947,16 @@ const FORK_NOT_MANITOU_RE = /\b(?:pike|lyrik|yari|zeb|recon|reba|sektor|argyle|r
 // Wszystko, czego nie da się nazwać na pewno, to „nie_wiem”: wtedy rower ogląda człowiek, a nie znika po cichu.
 const forkAskVerdict = (ask) => {
   const { luk, napis, marka, model } = ask || {}, unknown = { rodzaj: "nie_wiem", model: null, zrodlo: null };
-  if (ask?.sprzeczne) return unknown;
-  // „PIKEDJ”, „FOX36” i „CIRCUSPRO” to osobne słowa, a dopisek w nawiasie („bez PRO”) to nie napis
-  const text = String(napis || "").replace(/\([^)]*\)/g, " ").replace(/(pike|bomber)(?=dj)/gi, "$1 ").replace(/(fox)(?=\d)/gi, "$1 ").replace(/(circus)(?=pro|expert|comp|sport)/gi, "$1 ").trim();
-  const read = forkBrandOf(text), brand = marka || read, own = model && brand && model.toLowerCase().startsWith(brand.toLowerCase()) ? model.slice(brand.length).trim() : model;
+  if (ask?.sprzeczne || forkSelfClash(ask)) return unknown;
+  const text = forkText(napis), brand = marka || forkReadBrand(text), own = model && brand && model.toLowerCase().startsWith(brand.toLowerCase()) ? model.slice(brand.length).trim() : model;
   const foreign = FORK_NOT_MANITOU_RE.test(text) || (brand && brand !== "Manitou");
-  if (read && marka && read !== marka) return unknown;
   if (brand === "Manitou" ? luk === "przod" || FORK_NOT_MANITOU_RE.test(text) : luk === "tyl" && foreign) return unknown; // łuk mówi jedno, a napis drugie
   if (textHasUTurn(text)) return { rodzaj: "slabszy", model: "RockShox U-Turn (stary, nie Pike DJ)", zrodlo: "napis" };
   if (brand === "Manitou" || luk === "tyl") {
     const named = /manitou|circus/i.test(text), pro = /\bcircus\b/i.test(text) && /\bpro\b/i.test(text) && !/\b(?:bez|nie|ohne|kein\w*)\s+pro\b/i.test(text);
     if ((!named && luk !== "tyl") || /\b(?:mattoc|mezzer|markhor|machete)\b/i.test(text)) return unknown;
-    return { rodzaj: pro ? "drogi" : "slabszy", model: `Manitou ${pro ? "Circus Pro" : !/circus/i.test(own || "") ? "Circus" : /\bpro\b/i.test(own) ? "Circus (bez napisu PRO)" : own}`, zrodlo: named ? "napis" : "luk" };
+    const kind = { expert: "Expert", comp: "Comp", sport: "Sport", sp: "Sport" }[text.match(/\b(?:expert|comp|sport|sp)\b/i)?.[0].toLowerCase()];
+    return { rodzaj: pro ? "drogi" : "slabszy", model: `Manitou Circus${pro ? " Pro" : kind ? ` ${kind}` : /circus\s*pro\b/i.test(own || "") ? " (bez napisu PRO)" : ""}`, zrodlo: named ? "napis" : "luk" };
   }
   if (!text || /\b(?:lyrik|yari|zeb)\b/i.test(text)) return unknown; // sam kształt to za mało; widelce enduro wycenia człowiek
   const all = [brand, text].filter(Boolean).join(" "), bomber = brand === "Marzocchi" || /\bbomber\b/i.test(text), fox = brand === "Fox";
@@ -1961,15 +1965,17 @@ const forkAskVerdict = (ask) => {
     return { rodzaj: "drogi", model: bomber ? "Marzocchi Bomber DJ" : fox ? `Fox 36${/\b831\b/.test(text) ? " 831" : ""}` : `RockShox Pike${/\bdj\b/i.test(`${text} ${own || ""}`) ? " DJ" : ""}`, zrodlo: "napis" };
   // Słabszy tylko wtedy, gdy przeczytana nazwa jest znana. „ROCKSHOX CHARGER” albo „FOX FLOAT” to może być i Pike, i 36
   const hit = all.match(bomber ? /\bdirt\s*jumper\b(?:\s*[123])?|\bdj\s*-?\s*[123]\b|\bz\s?[123]\b|\b(?:4x|44|55|66|888)\b/i : fox ? /\b3[24]\b/ : FORK_WEAK_READ_RE)?.[0];
-  if (!hit && !["Suntour", "RST", "X-Fusion"].includes(brand)) return unknown; // te trzy marki to zawsze pasmo „słabszy widelec”
-  const word = String(own || "").match(/[a-z0-9]{2,}/i)?.[0], name = !hit || (word && text.toLowerCase().includes(word.toLowerCase())) ? own : hit; // nazwa z napisu, a nie zgadnięta z kształtu
+  // Nazwa z napisu. Model od AI tylko wtedy, gdy cały jest w napisie i nie jest to droga nazwa („BOMBER”, „DJ 3” to nie „Bomber DJ”, a „PIKE 409” to nie „Pike DJ”)
+  const words = String(own || "").match(/[a-z0-9]{2,}/gi) || [], ownRead = words.length > 0 && words.every(w => text.toLowerCase().includes(w.toLowerCase())) && (FORK_TRAIL_BOMBER_RE.test(own) || !isHighDirtFork([brand, own].filter(Boolean).join(" ")));
+  if (!hit && !(["Suntour", "RST", "X-Fusion"].includes(brand) && (ownRead || forkReadBrand(text) === brand))) return unknown; // te trzy marki to zawsze pasmo „słabszy widelec”, o ile marka jest z napisu
+  const name = ownRead ? own : /^pike$/i.test(hit || "") ? `Pike ${text.match(/\b(?:351|409|426|454)\b/)?.[0] || ""} (stary, nie Pike DJ)`.replace(/\s+/g, " ") : hit;
   return { rodzaj: "slabszy", model: [brand, name].filter(Boolean).join(" "), zrodlo: "napis" };
 };
 // Manitou bez przeczytanej wersji: „PRO” (wysoka półka) może być dopiero na dalszym zdjęciu
-const forkMaybePro = (ask) => { const v = forkAskVerdict(ask); return v.rodzaj === "slabszy" && /^Manitou/.test(v.model) && !/\b(?:expert|comp|sport|sp)\b/i.test(ask.napis || ""); };
+const forkMaybePro = (ask) => { const v = forkAskVerdict(ask); return v.rodzaj === "slabszy" && /^Manitou/.test(v.model) && !/\b(?:expert|comp|sport|sp)\b/i.test(forkText(ask.napis)); };
 const fmtForkAsk = (ask) => {
   const v = forkAskVerdict(ask);
-  return [ask.sprzeczne ? "zdjęcia się nie zgadzają" : v.model || (ask.marka ? `${ask.marka}, modelu nie widać` : "nazwy nie widać"), ask.napis ? `napis „${ask.napis}”${ask.napisZdj ? ` na zdj. ${ask.napisZdj}` : ""}` : null, `${ARCH_LABELS[ask.luk]}${ask.gdzie ? ` (${ask.gdzie})` : ""}`].filter(Boolean).join(", ");
+  return [ask.sprzeczne ? "zdjęcia się nie zgadzają" : forkSelfClash(ask) ? "napis nie pasuje do łuku albo marki" : v.model || (ask.marka ? `${ask.marka}, modelu nie widać` : "nazwy nie widać"), ask.napis ? `napis „${ask.napis}”${ask.napisZdj ? ` na zdj. ${ask.napisZdj}` : ""}` : null, ask.lukSprzeczny ? "łuk goleni raz z przodu, raz z tyłu" : `${ARCH_LABELS[ask.luk]}${ask.gdzie ? ` (${ask.gdzie})` : ""}`].filter(Boolean).join(", ");
 };
 // Widelec odczytany ze zdjęć zamiast tego, co wpisał model wyceny (kolor lag zostaje, znacznik „model nierozpoznany” znika)
 const withSeenFork = (w, ask) => {
@@ -5865,10 +5871,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // v6.83 (właściciel: „dodaj”): CheapDev przyjmuje 8 zdjęć, a zbliżenie widelca bywa dalej. Gdy z pierwszej porcji nie da się rozpoznać widelca i coś od tego
     // zależy (okazja stoi na niepotwierdzonym widelcu albo „nie” zmieniłby drogi widelec), pytamy o kolejne zdjęcia, aż się skończą (najwyżej 20).
     const askFork = async () => {
-      if (Date.now() < Math.max(relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0, relayPauseUntilRef.current[forkPauseKey] || 0)) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
+      if (Date.now() < Math.max(relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0, relayPauseUntilRef.current[forkPauseKey] || 0)) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam ${current._forkPart ? "z tym, co widać na pierwszych zdjęciach" : "bez tego pytania"} — ${listing.title}`, "info"); return current._forkPart?.ask || null; }
       const rest = allPhotos.filter(u => !askPhotos.includes(u)), batches = [askPhotos];
       for (let i = 0; i < rest.length; i += SHOCK_PHOTOS_MAX) batches.push(rest.slice(i, i + SHOCK_PHOTOS_MAX));
-      const unread = (a) => !a.sprzeczne && (forkAskVerdict(a).rodzaj === "nie_wiem" || (!weakFork && forkMaybePro(a))) && (current.decyzja !== "tak" || !!dirtForkDoubt(current.widelec, { weak: weakFork, stock: stockFork, adText: adTxt, ask: a }));
+      const canBePro = !weakFork || FORK_SWAP_RE.test(adTxt); // seryjny Expert, chyba że sprzedawca wymienił widelec
+      const unread = (a) => !a.sprzeczne && !forkSelfClash(a) && (forkAskVerdict(a).rodzaj === "nie_wiem" || (canBePro && forkMaybePro(a))) && (current.decyzja !== "tak" || !!dirtForkDoubt(current.widelec, { weak: weakFork, stock: stockFork, adText: adTxt, ask: a }));
       let { ask, n } = current._forkPart || { ask: null, n: 0 }; // STOP między porcjami: po wznowieniu od następnej
       while (n < batches.length && (n === 0 || unread(ask))) {
         if (!runningRef.current) return null;
