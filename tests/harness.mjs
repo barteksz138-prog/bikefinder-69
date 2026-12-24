@@ -105,6 +105,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
     if (url.startsWith("http://app.localhost/api/skaner")) { // v6.75: world.scanner = moduł blokady, wspólny dla kilku okien; bez niego 404, jak na Vercelu i starszym serwerze. world.scannerDown() = serwer nie odpowiada
       if (!world?.scanner) return route.fulfill({ status: 404, body: "" });
       if (world.scannerDown?.()) return route.abort();
+      if (world.scannerFail?.()) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: "Moduł blokady niedostępny." }) });
       const q = new URL(url).searchParams, b = req.method() === "POST" ? JSON.parse(req.postData()) : null;
       if (b) (st.scannerCalls ||= []).push(b);
       const r = b ? world.scanner[b.action](b) : world.scanner.view({ id: q.get("okno"), profile: q.get("profil"), have: Number(q.get("mam")) || 0, watch: q.get("patrze") === "1" });
@@ -154,8 +155,8 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
 export function pageApi({ page, st, ctx, keepContext }) {
   const api = {
     page, st, ctx,
-    text: () => page.evaluate(() => document.body.innerText),
-    logs: async () => (await page.evaluate(() => document.body.innerText)).split("\n").filter(l => /^\d{1,2}:\d{2}:\d{2} /.test(l)),
+    text: () => page.evaluate(() => document.body?.innerText || "").catch((e) => { if (/context was destroyed|navigat/i.test(e.message)) return ""; throw e; }), // v6.75: karta może się właśnie odświeżać
+    logs: async () => (await api.text()).split("\n").filter(l => /^\d{1,2}:\d{2}:\d{2} /.test(l)),
     start: async () => { await page.getByRole("button", { name: /Start — skanuj/ }).click(); },
     stop: async () => { await page.getByRole("button", { name: "⏹ Stop", exact: true }).click(); },
     waitLog: async (re, timeout = 15000) => {

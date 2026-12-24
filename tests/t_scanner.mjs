@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { LEASE_MS, createScanner, hideSecrets } from "../lib/scanner.mjs";
 import { homeText, logPage, scannerInteraction } from "../lib/scanner-interactions.mjs";
+import { alertKey, createSent } from "../lib/sent.mjs";
 
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 600)}`); } }
@@ -29,6 +30,18 @@ await test("Blokada wygasa po 3 min bez odnowienia; odnawiana co minutę trwa; s
   const w = mk(); w.s.take(A); w.pass(30 * MIN, () => { if ((w.t - T0) % MIN === 0) assert.equal(w.s.keep(A).ok, true); }); assert.equal(w.s.take(B).ok, false, "odnawiana");
   w.pass(LEASE_MS - 20000); assert.equal(w.s.take(B).ok, false, "jeszcze ważna"); w.pass(20000); assert.equal(w.s.holder(), null); assert.equal(w.s.take(B).ok, true);
   const late = w.s.keep(A); assert.equal(late.ok, false); assert.equal(late.holder.browser, "Edge"); assert.equal(w.s.allows(A.id), false, "spóźnione okno nie wyśle alertu");
+  w.s.free(B); assert.deepEqual(w.s.keep(A), { ok: false, replaced: true, holder: null }, "po B nikt nie skanuje, ale A ma nieaktualną pamięć"); assert.equal(w.s.allows(A.id), false); assert.equal(w.s.take(A).ok, true, "świadomy Start w A działa"); assert.equal(w.s.keep(A).ok, true); assert.equal(w.s.allows(A.id), true);
+});
+
+await test("Wygasła blokada znika na dobre: ani uśpienie, ani restart serwera nie ożywiają okna, którego dawno nie ma", () => {
+  const w = mk(); w.s.take(A); w.pass(LEASE_MS + 10000); assert.equal(w.s.holder(), null); const end = w.s.view().endedAt; assert.equal(end, T0); w.t += 60 * MIN; assert.equal(w.s.holder(), null, "po uśpieniu"); w.open(); assert.equal(w.s.holder(), null, "po restarcie"); assert.equal(w.s.view().endedAt, end); assert.ok(w.said.some((m) => /nie daje znaku życia, blokada wolna/.test(m)));
+  assert.deepEqual(w.s.keep(A), { ok: false, ended: true }, "obudzone okno musi poprosić od nowa"); assert.equal(w.s.take(A).ok, true); w.pass(LEASE_MS - 30000); w.t += 60 * MIN; assert.equal(w.s.take(B).ok, false, "uśpienie przedłuża tylko ważną"); assert.equal(w.s.view().holder.doubt, true, "czekamy na znak życia"); w.s.keep(A); assert.equal(w.s.view().holder.doubt, false);
+});
+
+await test("Spóźnione „oddaję” i „odnawiam” sprzed odświeżenia nic nie psują; nieudany zapis na dysk jest ponawiany", () => {
+  const w = mk(), A2 = { ...A, id: "okno-aaaa-po-odswiezeniu" }; w.s.take(A); assert.equal(w.s.take(A2).ok, true, "ta sama przeglądarka po odświeżeniu"); assert.equal(w.s.free(A).held, false); assert.equal(w.s.keep(A).replaced, true); assert.equal(w.s.keep(A2).ok, true); assert.equal(w.s.take(B).ok, false);
+  w.s.free(A2); w.open(); assert.equal(w.s.keep(A2).ended, true, "odnowienie po STOP i restarcie serwera nie zajmuje blokady"); assert.equal(w.s.take(B).ok, true); w.s.free(B);
+  fs.mkdirSync(path.join(w.dir, "skaner.json.nowy")); assert.equal(w.s.take(A2).ok, true); assert.ok(w.said.some((m) => /zapis blokady/.test(m))); const n = w.said.length; w.s.keep(A2); assert.equal(w.said.length, n, "jeden wpis w logu"); fs.rmdirSync(path.join(w.dir, "skaner.json.nowy")); w.s.keep(A2); w.open(); assert.equal(w.s.take(B).ok, false, "zapisana przy następnym odnowieniu");
 });
 
 await test("Uśpienie laptopa i restart serwera nie odbierają blokady: okno dostaje pełne 3 min od przebudzenia", () => {
@@ -43,9 +56,9 @@ await test("Ta sama przeglądarka po zawieszeniu Chrome nie czeka 3 min; inny pr
   assert.equal(s.take({ ...again, webLock: false }).ok, false, "bez Web Locks nie wiadomo, czy poprzednie okno nie działa"); assert.equal(s.take({ ...again, profile: null }).ok, false); assert.equal(s.take(again).ok, true); assert.equal(s.keep(A).ok, false);
 });
 
-await test("STOP: spóźnione odnowienie nie zajmuje blokady z powrotem; serwer bez zapisu przyjmuje okno, które dalej skanuje", () => {
+await test("STOP: spóźnione odnowienie nie zajmuje blokady z powrotem; po utracie zapisu okno, które dalej skanuje, bierze ją od nowa", () => {
   const w = mk(); w.s.take(A); w.s.free(A); assert.deepEqual(w.s.keep(A), { ok: false, ended: true }); assert.equal(w.s.holder(), null); assert.equal(w.s.take(A).ok, true); assert.equal(w.s.keep(A).ok, true);
-  fs.rmSync(path.join(w.dir, "skaner.json")); w.open(); assert.equal(w.s.keep(A).ok, true); assert.equal(w.s.holder().browser, "Chrome"); assert.equal(w.s.take(B).ok, false);
+  fs.rmSync(path.join(w.dir, "skaner.json")); w.open(); assert.equal(w.s.keep(A).ended, true); assert.equal(w.s.take(A).ok, true); assert.equal(w.s.holder().browser, "Chrome"); assert.equal(w.s.take(B).ok, false);
   fs.writeFileSync(path.join(w.dir, "skaner.json"), "{zepsuty"); w.open(); assert.equal(w.s.holder(), null); assert.equal(w.s.take(B).ok, true);
 });
 
@@ -53,11 +66,11 @@ const line = (n, msg, type = "info") => ({ n, at: T0 + n, type, msg });
 await test("Stan: dziennik bez powtórzeń, wyniki tylko po zmianie, podgląd bez przesyłania tego samego", () => {
   const w = mk(); assert.equal(w.s.take(A).need, true); let r = w.s.keep({ ...A, state: { cycle: 3, stats: { scanned: 5 } }, log: [line(1, "raz"), line(2, "dwa", "error")], results: [{ id: 1, listing: { title: "Canyon" } }], resRev: 77 });
   assert.deepEqual([r.need, r.resRev, r.watched], [false, 77, false]); w.s.keep({ ...A, log: [line(2, "dwa", "error"), line(3, "trzy")] }); // odpowiedź na poprzednie zapytanie zginęła, więc okno wysyła linię drugi raz
-  const v = w.s.view({ id: B.id, profile: B.profile, watch: true }); assert.deepEqual(v.state.logs.map((l) => l.msg), ["raz", "dwa", "trzy"]); assert.equal(v.state.cycle, 3); assert.equal(v.state.results[0].listing.title, "Canyon"); assert.deepEqual([v.holder.mine, v.holder.sameBrowser], [false, false]);
+  const v = w.s.view({ id: B.id, profile: B.profile, watch: true }); assert.deepEqual(v.logs.map((l) => l.msg), ["raz", "dwa", "trzy"]); assert.equal(v.state.cycle, 3); assert.equal(v.state.results[0].listing.title, "Canyon"); assert.deepEqual([v.holder.mine, v.holder.sameBrowser], [false, false]);
   assert.equal(w.s.view({ profile: A.profile }).holder.sameBrowser, true); assert.equal("state" in w.s.view({ have: v.rev }), false); assert.equal(w.s.keep(A).watched, true, "ktoś patrzy"); w.pass(MIN); assert.equal(w.s.keep(A).watched, false);
   const file = fs.readFileSync(path.join(w.dir, "skaner.log"), "utf8").trim().split("\n"); assert.equal(file.length, 3); assert.match(file[1], /^2026-12-24T12:00:00\.002Z BŁĄD dwa$/);
-  w.s.free(A); w.s.take(A); w.s.keep({ ...A, log: [line(1, "raz"), line(3, "trzy"), line(4, "cztery")] }); assert.equal(w.s.view().state.logs.length, 4, "START po STOP nie powtarza starych linii");
-  w.open(); assert.equal(w.s.view().state, null, "po restarcie stan przyjdzie od nowa"); assert.equal(w.s.keep(A).need, true); w.s.keep({ ...A, state: { cycle: 4 }, log: [line(5, "pięć")] }); assert.deepEqual(w.s.view().state.logs.map((l) => l.msg), ["raz", "dwa", "trzy", "cztery", "pięć"], "dziennik sprzed restartu z pliku");
+  w.s.free(A); w.s.take(A); w.s.keep({ ...A, log: [line(1, "raz"), line(3, "trzy"), line(4, "cztery")] }); assert.equal(w.s.view().logs.length, 4, "START po STOP nie powtarza starych linii");
+  w.open(); assert.equal(w.s.view().state, null, "po restarcie stan przyjdzie od nowa"); assert.deepEqual(w.s.view().logs.map((l) => l.msg), ["raz", "dwa", "trzy", "cztery"], "a dziennik jest od razu, z pliku"); assert.equal(w.s.keep(A).need, true); w.s.keep({ ...A, state: { cycle: 4 }, log: [line(5, "pięć")] }); assert.deepEqual(w.s.view().logs.map((l) => l.msg), ["raz", "dwa", "trzy", "cztery", "pięć"], "dziennik sprzed restartu z pliku");
 });
 
 await test("Klucze, webhooki i token nie trafiają do stanu ani do pliku; dziwne dane nie psują modułu", () => {
@@ -66,7 +79,20 @@ await test("Klucze, webhooki i token nie trafiają do stanu ani do pliku; dziwne
   const all = JSON.stringify(w.s.view()) + fs.readFileSync(path.join(w.dir, "skaner.log"), "utf8") + fs.readFileSync(path.join(w.dir, "skaner.json"), "utf8"); for (const x of [hook, key, groq, token, "t".repeat(20)]) assert.ok(!all.includes(x), x.slice(0, 12));
   assert.match(all, /\[webhook\]/); assert.match(all, /BŁĄD błąd \[klucz\] i \[token\] ⏎ druga linia/); assert.equal(hideSecrets("Canyon Torque sk-1 za 900 €, 12:30"), "Canyon Torque sk-1 za 900 €, 12:30");
   for (const st of [null, 5, "x", [1], { deep: { a: { b: { c: { d: { e: { f: { g: 1 } } } } } } }, n: Infinity, f: "y".repeat(5000) }]) assert.equal(w.s.keep({ ...A, state: st, log: "nie lista", results: { a: 1 } }).ok, true);
-  assert.equal(w.s.view().state.f.length, 1500); w.s.keep({ ...A, log: [null, { n: "x", msg: "a" }, { n: 9e15, msg: 5 }, line(2, "dobra")] }); assert.equal(w.s.view().state.logs.at(-1).msg, "dobra");
+  assert.equal(w.s.view().state.f.length, 1500); w.s.keep({ ...A, log: [null, { n: "x", msg: "a" }, { n: 9e15, msg: 5 }, line(2, "dobra")] }); assert.equal(w.s.view().logs.at(-1).msg, "dobra");
+});
+
+await test("Inne okno nie pokazuje liczb i wyników poprzedniego; ta sama przeglądarka po odświeżeniu nie miga pustym podglądem", () => {
+  const w = mk(); w.s.take(A); w.s.keep({ ...A, state: { stats: { scanned: 487 } }, log: [line(1, "raport okna A")], results: [{ id: 1 }], resRev: 5 }); const rev = w.s.view().rev; w.s.take({ ...A, id: "okno-aaaa-2" }); assert.equal(w.s.view().state.stats.scanned, 487); w.s.free({ id: "okno-aaaa-2" });
+  const r = w.s.take(B), v = w.s.view({ have: rev }); assert.deepEqual([r.need, r.resRev], [true, null]); assert.equal(v.state, null); assert.equal(v.logs.at(-1).msg, "raport okna A", "dziennik jest wspólny"); w.s.keep({ ...B, state: { stats: { scanned: 1 } }, log: [line(-5, "wcześniejsza linia okna B")] }); assert.deepEqual([w.s.view().state.stats.scanned, w.s.view().state.results.length], [1, 0]);
+});
+
+await test("Ten sam alert najwyżej raz: także gdy pierwszy jest jeszcze w drodze i po restarcie serwera; obniżka i inny rodzaj to nowy alert", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-sent-")); let t = T0, sent = createSent({ dataDir: dir, now: () => t }), n = 0; const ok = async () => { await new Promise((r) => setTimeout(r, 30)); n++; return true; }, K = "approved|2000000001|900";
+  assert.deepEqual(await Promise.all([sent.once(K, ok), sent.once(K, ok), sent.once(K, ok)]), ["sent", "duplicate", "duplicate"]); assert.equal(n, 1); assert.equal(await sent.once("approved|2000000001|850", ok), "sent"); assert.equal(await sent.once("near|2000000001|900", ok), "sent");
+  const bad = "approved|2000000002|700"; let tries = 0; assert.deepEqual(await Promise.all([sent.once(bad, async () => { tries++; return false; }), sent.once(bad, async () => { tries++; return true; })]), ["failed", "sent"], "po odmowie Discorda następny próbuje naprawdę"); await assert.rejects(sent.once("a|1|", async () => { throw new Error("x"); })); assert.equal(await sent.once("a|1|", ok), "sent");
+  t += 47 * 60 * MIN; sent = createSent({ dataDir: dir, now: () => t }); assert.equal(await sent.once(K, ok), "duplicate"); t += 2 * 60 * MIN; assert.equal(await sent.once(K, ok), "sent", "po dwóch dobach zapis wygasa"); fs.writeFileSync(path.join(dir, "wyslane.json"), "[zły"); assert.equal(await createSent({ dataDir: dir, now: () => t }).once(K, ok), "sent");
+  assert.equal(alertKey("approved|2000000001|900"), "approved|2000000001|900"); assert.equal(alertKey("near|123456|"), "near|123456|"); for (const x of [null, 5, "", "bez kresek", "a|b", `a|${"x".repeat(50)}|1`]) assert.equal(alertKey(x), null);
 });
 
 const STATE = { app: "v6.75 (2026-12-24)", cycle: 12, stats: { scanned: 132, deals: 2, sent: 2 }, pending: 1, outbox: 0, status: { phase: "feed", label: "MTB" }, ai: [{ phase: "ai", title: "Canyon *Torque* CF" }], activityAt: T0 - 4000, spend: 12.4, budget: 400,
@@ -89,8 +115,8 @@ await test("/skaner: stan, dziennik ze stronami, błędy, oceny, kolejka; tylko 
 });
 
 await test("Teksty: przerwa, nocne sprawdzanie, pusty dziennik, jedna długa linia", () => {
-  const v = (status) => homeText({ now: T0, stateAt: T0, holder: { kind: "tlo", since: T0 }, state: { ...STATE, status, ai: [], logs: [] } });
-  assert.match(v({ phase: "pause", until: T0 + 5000 }), /okno w tle.*\n\*\*Teraz:\*\* przerwa do następnego przeglądu/); assert.match(v({ phase: "night", i: 3, n: 900 }), /nocne sprawdzanie cen 3 z 900/); assert.match(v({ phase: "search", i: 2, n: 44, label: "Trek Slash" }), /wyszukiwanie 2 z 44: Trek Slash/); assert.match(v({ phase: "idle" }), /przegląd ogłoszeń/); assert.match(v({}), /\*\*Błędy:\*\* brak/);
+  const v = (status) => homeText({ now: T0, stateAt: T0, holder: { kind: "tlo", since: T0 }, state: { ...STATE, status, ai: [] }, logs: [] });
+  assert.match(v({ phase: "pause", until: T0 + 5000 }), /okno w tle.*\n\*\*Teraz:\*\* przerwa do następnego przeglądu/); assert.match(v({ phase: "night", i: 3, n: 900 }), /nocne sprawdzanie cen 3 z 900/); assert.match(v({ phase: "search", i: 2, n: 44, label: "Trek Slash" }), /wyszukiwanie 2 z 44: Trek Slash/); assert.match(v({ phase: "idle" }), /przegląd ogłoszeń/); assert.match(v({}), /\*\*Błędy:\*\* brak/); assert.match(homeText({ now: T0, holder: { kind: "karta", browser: "Edge", since: T0, doubt: true }, state: null, logs: [] }), /🟡 \*\*Czekam na znak od skanera\*\* \(karta w Edge\)/);
   assert.deepEqual(logPage([], 0), { text: "", pages: 0 }); assert.equal(logPage([line(1, "x".repeat(5000))], 0).pages, 1); assert.ok(logPage([line(1, "x".repeat(5000))], 0).text.length < 300);
 });
 

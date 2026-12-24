@@ -112,6 +112,8 @@ Laptop może sam zapisywać, co wisi na OLX: fulle od osób prywatnych za 1500�
 - Działa wszędzie, gdzie masz Discorda, też poza domem. Laptop nie jest przy tym widoczny z sieci.
 - Wiadomość widzisz tylko Ty; polecenie działa u osoby z „Zarządzanie serwerem”.
 - „🟡 Ostatni znak 5 minut temu” znaczy, że laptop zasnął albo okno skanera się zawiesiło. Gdy potrwa to 30 minut, przyjdzie też zwykłe „🔴 skaner stoi”.
+- „🟡 Czekam na znak od skanera” widać do minuty po obudzeniu laptopa i po aktualizacji programu.
+- Gdy skaner działa w tle (v6.76, `docs/LAPTOP.md`), są tu też **⏹ Zatrzymaj skaner** i **▶ Uruchom skaner**. Skaner w zwykłej karcie zatrzymasz tylko na laptopie.
 
 ## Przewoźnicy (v6.61, v6.74)
 
