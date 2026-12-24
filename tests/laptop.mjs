@@ -27,7 +27,7 @@ export async function openLaptop({ world, test = {}, env = {} } = {}) {
     try {
       if (req.url === "/scrape") r = await scrapeReply(world, st, decodeURIComponent(url));
       else if (req.url === "/gemini") r = await aiReply(world, st, body);
-      else { st.discord.push(body); r = { json: world.discord ? world.discord(body, st) : { ok: true, status: 204, retryAfter: null, error: null } }; }
+      else { st.discord.push(body); r = { json: world.discord ? await world.discord(body, st) : { ok: true, status: 204, retryAfter: null, error: null } }; }
     } catch (e) { r = { status: 500, json: { error: String(e?.message || e) } }; }
     res.end(JSON.stringify(r));
   }); await new Promise((ok) => ctl.listen(0, "127.0.0.1", ok));

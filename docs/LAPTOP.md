@@ -16,6 +16,7 @@ Serwer pilnuje, żeby skanowało jedno okno na całym laptopie, także gdy skane
 - Stan z telefonu: `/skaner` na Discordzie.
 - Dziennik skanera zostaje na dysku: `logs/skaner.log` (`http://localhost:8069/api/log?co=skaner&lines=500`), bez kluczy.
 - Kto skanuje: `http://localhost:8069/api/skaner`. Okno, które zniknęło bez zamknięcia, blokuje skanowanie w innej przeglądarce najwyżej 3 minuty.
+- Alerty wysłane w ostatnich 48 godzinach są w `data/wyslane.json`. Dzięki temu karta odświeżona w trakcie wysyłania nie wyśle tej samej okazji drugi raz.
 
 ## Instalacja (jednorazowo)
 1. Zainstaluj **Node.js LTS** z https://nodejs.org (domyślne opcje).
