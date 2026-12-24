@@ -114,6 +114,11 @@ export const loadBackground = () => {
   return backgroundPromise;
 };
 
+// ── v6.76: ile stron pobrano w każdej godzinie i jakie były przerwy (lib/hours.mjs) ──
+const HOURS_FILE = path.join(ROOT, "lib", "hours.mjs");
+let hoursPromise = null;
+const loadHours = () => (hoursPromise ||= (async () => (fs.existsSync(HOURS_FILE) ? (await import(pathToFileURL(HOURS_FILE).href)).createHours({ dataDir: DATA_DIR, log }) : null))().catch((e) => { log(`godziny: nie wczytano modułu — ${e?.message || e}`); return null; }));
+
 // ── v6.75: alerty już wysłane (lib/sent.mjs) ──
 const SENT_FILE = path.join(ROOT, "lib", "sent.mjs");
 let sentPromise = null;
@@ -140,7 +145,7 @@ export const loadBot = () => {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
       const m = await import(pathToFileURL(BOT_FILE).href);
-      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, scanner: await loadScanner(), background: await loadBackground() });
+      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, scanner: await loadScanner(), background: await loadBackground(), hours: await loadHours() });
     })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
   }
   return botPromise;
@@ -228,7 +233,7 @@ async function handleScanner(req, res, url) {
   if (!scanner) return res.status(503).json({ ok: false, error: "Moduł blokady niedostępny." });
   res.setHeader("Cache-Control", "no-store");
   const q = (k) => url.searchParams.get(k);
-  if (!body) return res.status(200).json({ ...scanner.view({ id: q("okno"), profile: q("profil"), have: Number(q("mam")) || 0, watch: q("patrze") === "1" }), tlo: (await loadBackground())?.status() || null });
+  if (!body) return res.status(200).json({ ...scanner.view({ id: q("okno"), profile: q("profil"), have: Number(q("mam")) || 0, watch: q("patrze") === "1" }), tlo: (await loadBackground())?.status() || null, ...(q("godziny") === "1" ? { hours: (await loadHours())?.rows() || null } : {}) });
   if (!["take", "keep", "free"].includes(body.action)) return res.status(400).json({ ok: false, error: "Nieznana akcja" });
   return res.status(200).json(scanner[body.action](body));
 }
@@ -433,6 +438,7 @@ export const server = http.createServer(async (req, res) => {
   res.on("close", () => {
     inFlight--;
     if (url.pathname.startsWith("/api/") && !(url.pathname === "/api/skaner" && res.statusCode < 400)) log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started} ms`);
+    if (name === "scrape" && res.writableFinished) void loadHours().then((h) => h?.mark(res.statusCode)); // v6.76; przerwane przez STOP się nie liczy
     if (restartWanted && inFlight === 0) restartNow();
   });
   try {

@@ -107,7 +107,7 @@ Laptop może sam zapisywać, co wisi na OLX: fulle od osób prywatnych za 1500�
 
 ## Stan skanera na telefonie (v6.75)
 
-**`/skaner`** (albo „📡 Skaner” w nowym panelu) pokazuje, czy skaner działa i od kiedy, co teraz robi, ile ofert czeka na ocenę i na wysłanie, ile kosztowała AI w tym miesiącu, który dostawca ma przerwę i jaki był ostatni błąd. Przyciski: **📜 Dziennik** (ze starszymi stronami), **🔴 Błędy**, **📋 Oceny** (12 ostatnich z linkami), **⏳ Kolejka** i **🔄 Odśwież**.
+**`/skaner`** (albo „📡 Skaner” w nowym panelu) pokazuje, czy skaner działa i od kiedy, co teraz robi, ile ofert czeka na ocenę i na wysłanie, ile stron pobrał w ostatniej dobie i jaka była najdłuższa przerwa (od v6.76), ile kosztowała AI w tym miesiącu, który dostawca ma przerwę i jaki był ostatni błąd. Przyciski: **📜 Dziennik** (ze starszymi stronami), **🔴 Błędy**, **📋 Oceny** (12 ostatnich z linkami), **⏳ Kolejka** i **🔄 Odśwież**.
 
 - Działa wszędzie, gdzie masz Discorda, też poza domem. Laptop nie jest przy tym widoczny z sieci.
 - Wiadomość widzisz tylko Ty; polecenie działa u osoby z „Zarządzanie serwerem”.
