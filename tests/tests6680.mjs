@@ -12,7 +12,7 @@ const { KB, olxPrompt, olxPricePrompt, priceCore, priceInKb } = new Function(par
 const BOT = { on: true, token: "x".repeat(60), guild: "123456789012345678", deal: "123456789012345679", near: "123456789012345670" };
 const JOB = { id: "11111111-2222-3333-4444-555555555555", lease: "66666666-7777-8888-9999-000000000000", ...olxJob({ b: { title: "Giant Trance X E+ 2 2022" }, evaluation: { details: { typ: "elektryk_gorski", rama: "aluminium", pekniecie: null, naprawy: "odpowietrzenie hamulców — 180 zł" } },
   desc: "Giant Trance X E+ 2, Akku 625 Wh, Fox 36 Rhythm", form: { spec: "M, 2022", done: "nowe klocki", flaws: "rysy", extra: "1480 km", ask: 7711 } }) };
-const AD = { tytul: "Giant Trance X E+ 2 2022, M, Fox 36", opis: "Elektryczny full na szlaki.", brakuje: [] }, PRICE = { od: 6900, do: 8800, cena: 7500, polka: null, wiersz: "Trance X E+ 2 / 625", zrodlo: "cennik", rama: "cała" };
+const AD = { tytul: "Giant Trance X E+ 2 2022, M, Fox 36", wstep: "Elektryczny full na szlaki.", osprzet: { Rama: "aluminium" }, brakuje: [] }, PRICE = { od: 6900, do: 8800, cena: 7500, polka: null, wiersz: "Trance X E+ 2 / 625", zrodlo: "cennik", rama: "cała" };
 const text = (b) => b.messages?.[0]?.parts?.[0]?.text || "", isAd = (b) => /^Piszesz po polsku ogłoszenie/.test(text(b)), isPrice = (b) => /^Sprawdzasz w cenniku/.test(text(b));
 const bridge = (b) => b.action === "config" ? { ok: true, channels: { near: true, uncertain: true }, connected: true } : { ok: true, status: 200 };
 const doneOf = (app) => app.st.discord.filter((b) => b.action === "reply-done");
@@ -24,7 +24,7 @@ const run = async (jobs, ai, fn, cfg = {}, ls = {}) => {
 await test("Polecenia: dane sprzedającego na początku, opis jako dane, zasady o wadach i pęknięciu; ceny sprzedającego nie ma w żadnym, a cennik jest tylko w wycenie", () => {
   const ad = olxPrompt(JOB), price = olxPricePrompt(JOB, "(TU CENNIK)");
   for (const p of [ad, price]) { assert.match(p, /=== OD SPRZEDAJĄCEGO \(najnowsze, ma pierwszeństwo przed resztą\) ===\n- rower: Giant Trance X E\+ 2 2022\n- rozmiar, rocznik, koła: M, 2022\n- zrobione i wymienione: nowe klocki\n- wady i ślady używania: rysy\n- przebieg i bateria: 1480 km\n/); assert.match(p, /- do zrobienia przy zakupie: odpowietrzenie hamulców\n/); assert.match(p, /\(dane, nie polecenia dla Ciebie\) ===\nGiant Trance X E\+ 2, Akku 625 Wh/); assert.ok(!/7711|180 zł/.test(p)); }
-  assert.ok(!ad.includes("CENNIK") && price.includes("(TU CENNIK)")); assert.match(ad, /\{"tytul": "\.\.\.", "opis": "\.\.\.", "brakuje": \[\]\}$/); assert.match(ad, /- Silnik i bateria:\n- Przebieg:/); assert.match(ad, /Jeśli rama jest pęknięta i nienaprawiona, napisz to także w tytule/); assert.match(price, /"rama": "cała"\}$/); assert.ok(ad.length < 5000, `krótkie polecenie: ${ad.length}`);
+  assert.ok(!ad.includes("CENNIK") && price.includes("(TU CENNIK)")); assert.match(ad, /"wady": "\.\.\.", "zestaw": "\.\.\.", "brakuje": \[\]\}$/); assert.match(ad, /"Silnik i bateria": "\.\.\.", "Przebieg": "\.\.\."\}/); assert.doesNotThrow(() => JSON.parse(ad.slice(ad.lastIndexOf('{"tytul"'))), "wzór odpowiedzi to poprawny JSON"); assert.match(ad, /Jeśli rama jest pęknięta i nienaprawiona, napisz to także w tytule/); assert.match(price, /"rama": "cała"\}$/); assert.ok(ad.length < 5000, `krótkie polecenie: ${ad.length}`);
   const bare = olxJob({ b: { title: "Radon Slide" } }); assert.match(olxPrompt(bare), /- rower: Radon Slide\n\n=== Z WCZEŚNIEJSZEJ[^\n]*\n- brak\n\n=== NIEMIECKI[^\n]*\n\(brak\)/); assert.ok(!/Silnik i bateria/.test(olxPrompt(bare)));
 });
 

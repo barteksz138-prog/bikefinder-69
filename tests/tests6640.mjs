@@ -62,7 +62,7 @@ await test("Błąd AI, śmieci zamiast odpowiedzi i wyczerpany budżet: pytając
 
 await test("Spóźniony dostawca: tłumacz pyta następnego, ale nie wstrzymuje modelu dla ocen rowerów", async () => {
   let ready = false; const vias = [], jobs = [JOB, { ...JOB, id: JOB.id.replace(/^1/, "2") }, { ...JOB, id: JOB.id.replace(/^1/, "3") }];
-  const app = await openApp({ cfg: { discordBot: BOT, cheapdevKey: "cd-test", freemodelKey: "fm-test" }, world: { search: () => [], discord: bridge, replyJob: async (n) => { while (!ready) await new Promise((r) => setTimeout(r, 50)); return jobs[n - 1] || null; }, ai: (b) => { if (!isReply(b)) return {}; const via = b.relay || b.provider || "klucz"; vias.push(via); return /cheapdev/.test(via) ? { __delay: 4000, __json: geminiResp(JSON.stringify(ANSWER)) } : geminiResp(JSON.stringify(ANSWER)); } } });
+  const app = await openApp({ cfg: { discordBot: BOT, claudeKey: "", cheapdevKey: "cd-test", freemodelKey: "fm-test" }, world: { search: () => [], discord: bridge, replyJob: async (n) => { while (!ready) await new Promise((r) => setTimeout(r, 50)); return jobs[n - 1] || null; }, ai: (b) => { if (!isReply(b)) return {}; const via = b.relay || b.provider || "klucz"; vias.push(via); return /cheapdev/.test(via) ? { __delay: 4000, __json: geminiResp(JSON.stringify(ANSWER)) } : geminiResp(JSON.stringify(ANSWER)); } } });
   try {
     await app.page.evaluate(() => { window.__DDF_TEST = { ...(window.__DDF_TEST || {}), replyTimeoutMs: 700 }; }); ready = true;
     await app.waitUntil(() => app.st.discord.filter((b) => b.action === "reply-done").length >= 3, 90000, "trzy wyniki");

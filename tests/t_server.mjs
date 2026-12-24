@@ -103,12 +103,16 @@ r = await fetch(`${BASE}/api/wzorce`); assert.deepEqual(await r.json(), { ok: tr
   assert.equal((await fetch(`${BASE}/api/wzorce`, { method: "POST", body: "{}" })).status, 405);
   r = await put(one); assert.equal(r.status, 200); assert.equal((await r.json()).added.length, 1); assert.deepEqual((await (await put(one)).json()).skipped, [{ title: "Radon Testowy", why: "już jest w magazynie albo w koszu" }]); assert.equal((await put(JSON.stringify({ bikes: Array(201).fill({}) }))).status, 400);
   assert.equal((await (await fetch(`${BASE}/api/magazyn`)).json()).bikes[0].eur, 470);
-  // v6.68: próba ogłoszenia na OLX — tylko z karty skanera, ta sama kolejka co na Discordzie, nic się nie zapisuje
+  // v6.68, v6.69: próba ogłoszenia i tłumacza bez Discorda — tylko z karty skanera, ta sama kolejka, nic się nie zapisuje
+  const ask = (body, Origin = "http://localhost:8069") => fetch(`${BASE}/api/proba`, { method: "POST", headers: Origin ? { Origin } : {}, body });
   const olx = JSON.stringify({ olx: { title: "Radon Testowy", form: { done: "nowe klocki" } } }), { replies } = await loadBot(), text = "Rower Radon Testowy na leśne ścieżki, po wymianie klocków. Można go obejrzeć i sprawdzić na miejscu.";
   const card = async (result) => { const { job } = await (await fetch(`${BASE}/api/reply-wait`, { method: "POST" })).json(); replies.done(job.id, job.lease, result); return job; };
-  let asked = put(olx), job = await card({ reply: { ad: { tytul: "Radon Testowy, nowe klocki", opis: text }, price: null } }); r = await asked; assert.equal(r.status, 200); assert.deepEqual([job.kind, job.title, job.done], ["olx", "Radon Testowy", "nowe klocki"]); const got = await r.json(); assert.deepEqual([got.ok, got.ad.text, got.ad.source], [true, text, "brak"]);
-  asked = put(olx); await card({ error: "AI nie odpowiedziała." }); r = await asked; assert.equal(r.status, 502); assert.match((await r.json()).error, /AI nie odpowiedziała/);
-  assert.equal((await put(olx, "https://evil.example")).status, 403); r = await put('{"olx":{}}'); assert.equal(r.status, 502); assert.match((await r.json()).error, /Nie ma takiego roweru/); assert.equal((await put('{"olx":5}')).status, 400);
+  let asked = ask(olx), job = await card({ reply: { ad: { tytul: "Radon Testowy, nowe klocki", opis: text }, price: null } }); r = await asked; assert.equal(r.status, 200); assert.deepEqual([job.kind, job.title, job.done], ["olx", "Radon Testowy", "nowe klocki"]); const got = await r.json(); assert.deepEqual([got.ok, got.ad.text, got.ad.source], [true, text, "brak"]);
+  asked = ask(olx); await card({ error: "AI nie odpowiedziała." }); r = await asked; assert.equal(r.status, 502); assert.match((await r.json()).error, /AI nie odpowiedziała/);
+  asked = ask(JSON.stringify({ rozmowa: { text: "Für 940 € gehört es dir. Tel 0151 23456789", want: "zgoda", title: "Radon", price: 1000, offer: 900 } })); job = await card({ reply: { stan: "inna_cena", cena_eur: 940, sens: "Chce 940 €.", odpowiedz_de: "Danke!", odpowiedz_pl: "Dziękuję!" } }); r = await (await asked).json();
+  assert.deepEqual([job.text, job.want, job.deal, job.kind], ["Für 940 € gehört es dir. Tel [telefon 1]", "zgoda", { title: "Radon", price: 1000, offer: 900 }, undefined]); assert.deepEqual([r.ok, r.raw.cena_eur, Boolean(r.res)], [true, 940, true]);
+  for (const o of ["https://evil.example", null]) assert.equal((await ask(olx, o)).status, 403, `obca próba: ${o}`); for (const x of ['{"olx":{}}', "{}", '{"olx":5}', '{"rozmowa":{"text":""}}']) { r = await ask(x); assert.equal(r.status, 502, x); assert.match((await r.json()).error, /Podaj rower albo wiadomość/); }
+  assert.equal((await ask("null")).status, 400, "samo null nie zostaje bez odpowiedzi"); assert.equal((await ask("{zle")).status, 400); assert.equal((await fetch(`${BASE}/api/proba`)).status, 405); assert.equal((await put(olx)).status, 400, "magazyn przyjmuje tylko listę rowerów");
   assert.ok(!(await (await fetch(`${BASE}/api/magazyn`)).json()).bikes[0].olx);
 }
 

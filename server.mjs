@@ -118,7 +118,7 @@ const localOnly = (req, res) => {
   return true;
 };
 async function readJsonBody(req, res) {
-  try { return JSON.parse((await readBody(req, 64 * 1024)).toString("utf8") || "{}"); }
+  try { const v = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8") || "{}"); if (v && typeof v === "object") return v; throw new Error("nie obiekt"); } // samo „null” zostawiało zapytanie bez odpowiedzi
   catch { res.status(400).json({ ok: false, status: 400, error: "Niepoprawny JSON" }); return null; }
 }
 // Znak życia karty skanera (co 2 min)
@@ -178,25 +178,34 @@ async function handleDeals(req, res, what) {
   res.setHeader("Cache-Control", "no-store");
   return res.status(200).json(what === "deals" ? { ok: true, deals: bot.deals.list() } : what === "patterns" ? { ok: true, patterns: bot.patterns.list() } : { ok: true, carriers: bot.carriers.list(), trips: bot.carriers.trips() });
 }
-// v6.67: magazyn — odczyt i wpisanie rowerów z arkusza (tylko z karty skanera na tym komputerze); v6.68: { olx } = próba ogłoszenia bez Discorda
+// v6.67: magazyn — odczyt i wpisanie rowerów z arkusza (tylko z karty skanera na tym komputerze)
 async function handleStock(req, res) {
   if (!localOnly(req, res)) return;
   if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
   if (req.method !== "GET" && req.method !== "POST") return res.status(405).json({ ok: false });
-  let rows = null, olx = null;
+  let rows = null;
   if (req.method === "POST") {
     if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
     const body = await readJsonBody(req, res); if (!body) return;
-    rows = body.bikes; olx = body.olx && typeof body.olx === "object" ? body.olx : null;
-    if (!olx && !Array.isArray(rows)) return res.status(400).json({ ok: false, error: "Brak listy rowerów" });
+    rows = body.bikes; if (!Array.isArray(rows)) return res.status(400).json({ ok: false, error: "Brak listy rowerów" });
   }
   const bot = await loadBot();
   if (!bot?.stock) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
   res.setHeader("Cache-Control", "no-store");
   if (bot.stock.error()) return res.status(503).json({ ok: false, error: bot.stock.error() });
-  if (olx) { const out = await bot.olxTry(olx); return res.status(out.ok ? 200 : 502).json(out); }
   if (!rows) return res.status(200).json({ ok: true, rate: bot.stock.rate(), bikes: bot.stock.list() });
   const out = bot.stock.importBikes(rows); return res.status(out.ok ? 200 : 400).json(out);
+}
+// v6.69: próba polecenia dla AI (ogłoszenie, tłumacz) bez Discorda i bez zapisu — tylko z karty skanera na tym komputerze
+async function handleTry(req, res) {
+  if (!localOnly(req, res)) return;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  if (req.method !== "POST") return res.status(405).json({ ok: false });
+  if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.origin || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  const body = await readJsonBody(req, res); if (!body) return;
+  const bot = await loadBot();
+  if (!bot?.tryOut) return res.status(503).json({ ok: false, error: "Moduł bota Discord niedostępny." });
+  const out = await bot.tryOut(body); return res.status(out.ok ? 200 : 502).json(out);
 }
 async function handleBridge(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, status: 405, error: "Dozwolony tylko POST." });
@@ -324,6 +333,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/okazje") return await handleDeals(req, res, "deals");
     if (url.pathname === "/api/przewoznicy") return await handleDeals(req, res, "carriers");
     if (url.pathname === "/api/magazyn") return await handleStock(req, res); // v6.67
+    if (url.pathname === "/api/proba") return await handleTry(req, res); // v6.69
     if (url.pathname === "/api/wzorce") return await handleDeals(req, res, "patterns"); // v6.67
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
