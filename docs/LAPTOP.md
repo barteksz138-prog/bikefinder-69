@@ -23,7 +23,7 @@ Skaner może działać bez otwartej karty: w ukrytym oknie Chrome, które progra
 - **Włączenie:** w karcie skanera „🌙 Przenieś skanowanie w tło” → „Przenieś”. Trwa to do 2 minut. Pamięć i klucze przechodzą do ukrytego okna, a kartę można potem zamknąć. Gdy się nie uda, karta skanuje dalej jak dotąd i pisze w dzienniku dlaczego.
 - **Podgląd:** `http://localhost:8069` (dziennik, kolejka, wyniki, „⏹ Zatrzymaj”, „▶ Uruchom w tle”) albo `/skaner` na Discordzie.
 - **Powrót:** „↩️ Skanuj w tej karcie”. Cała pamięć wraca do karty, a ukryte okno znika razem ze swoim profilem.
-- **Zmiana ustawień:** ukryte okno ma własne. Wróć do karty, zmień je i przenieś skanowanie z powrotem w tło.
+- **Zmiana ustawień (od v6.77):** normalnie w karcie, w Ustawieniach. Skaner w tle przechodzi na nowe po bieżącym przeglądzie, zwykle w ciągu kilku minut. Na górze strony widać, czy zmiana już do niego poszła.
 - Po uruchomieniu laptopa i po aktualizacji okno wstaje samo. Zawieszone albo zamknięte program uruchamia od nowa; gdy to nie pomaga, pisze na kanale problemów.
 - Pamięć ukrytego okna, razem z kluczami, leży w `%LOCALAPPDATA%\DirtDealFinder\okno`. Nie kasuj tego folderu, gdy skaner działa w tle, i nikomu go nie wysyłaj.
 - W Menedżerze zadań widać je jako dodatkowe procesy „Google Chrome”.

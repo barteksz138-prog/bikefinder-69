@@ -131,5 +131,13 @@ await test("v6.76: strony, błędy i przerwy na godzinę — do porównania nocy
   const day = (o) => homeText({ now: T0, stateAt: T0, holder: { kind: "tlo", since: T0 }, state: { stats: {} }, logs: [] }, { on: true, running: true }, { n: 7012, bad: 3, gap: 42 * MIN, gapAt: T0, since: Date.now() - 24 * H, ...o }); assert.match(day(), /\*\*Ostatnie 24 godziny:\*\* 7012 stron, 3 błędy, najdłuższa przerwa 42 min \(<t:\d+:t>\)/); assert.match(day({ since: Date.now() - 2 * H, bad: 1, gap: MIN, n: 22 }), /\*\*Od <t:\d+:f>:\*\* 22 strony, 1 błąd, bez przerw/); assert.match(day({ gap: 5 * H, bad: 0 }), /0 błędów, najdłuższa przerwa 5 h/); assert.doesNotMatch(day({ n: 0 }), /stron,/);
 });
 
+await test("v6.77: godziny sprzed licznika z logu serwera, raz; nowsze zostają takie, jak policzył", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-godz-")), H = 60 * MIN, t0 = new Date(2026, 11, 24, 3, 0).getTime(), line = (t, what) => `${new Date(t).toISOString()} ${what}`, logFile = path.join(dir, "server.log"); let t = t0 + 5 * H;
+  fs.writeFileSync(logFile + ".1", [...Array(30)].map((_, i) => line(t0 + i * MIN, "GET /api/scrape 200 412 ms")).join("\n") + "\n"); fs.writeFileSync(logFile, [line(t0 + 40 * MIN, "GET /api/scrape 404 90 ms"), line(t0 + 41 * MIN, "GET /api/scrape 503 90 ms"), line(t0 + 41 * MIN, "GET /api/version 200 1 ms"), "urwana lin", line(t0 + H + 5 * MIN, "GET /api/scrape 200 1 ms"), line(t0 + 4 * H, "GET /api/scrape 200 1 ms")].join("\n"));
+  fs.writeFileSync(path.join(dir, "godziny.json"), JSON.stringify({ last: t0 + 4 * H, rows: { [t0 + 4 * H]: { n: 7, bad: 0, gap: 1000, gapAt: t0 + 4 * H } } })); let h = createHours({ dataDir: dir, logFile, now: () => t });
+  const s = h.sum(t0, t0 + H); assert.deepEqual([s.n, s.bad, s.gap, s.gapAt], [31, 1, 11 * MIN, t0 + 29 * MIN]); assert.equal(h.sum(t0 + H, t0 + 2 * H).gap, 25 * MIN, "przerwa przechodzi do następnej godziny"); assert.equal(h.sum(t0 + 4 * H, t0 + 5 * H).n, 7, "tej godziny nie liczymy drugi raz"); h.mark(200);
+  fs.writeFileSync(logFile, ""); fs.rmSync(logFile + ".1"); h = createHours({ dataDir: dir, logFile, now: () => t }); assert.equal(h.sum(t0, t0 + H).n, 31, "zapisane, log już niepotrzebny"); const none = createHours({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), "ddf-godz-")), logFile: "/nie/ma", now: () => t }); assert.equal(none.sum(t0).n, 0);
+});
+
 console.log(results.join("\n"));
 process.exit(results.some((r) => r.startsWith("❌")) ? 1 : 0);
