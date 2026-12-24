@@ -152,3 +152,7 @@ S|karbon|szczek|2021+: n=7 4250/5000/9450
 - Pule modeli mieszają roczniki (np. „karbon, tarczowe” to głównie rowery z lat 2020+).
 - Rozpoznanie grupy osprzętu i rocznika z tekstu jest przybliżone; małe próby (n < 6) są niepewne.
 - Do kalibracji w etapie 3: porównanie z rzeczywistymi sprzedażami właściciela i z cenami w Niemczech.
+
+## Poprawka z 24.12.2026: karbon na tarczach według grupy
+
+Pasma modeli „karbon, tarczowe hydrauliczne” (wyżej: `KH`) mieszają mechaniczną 105 z Di2, AXS i rowerami od 2021 r. Przy limicie zakupu 800 € to nie przeszkadzało, przy 1200 € dawało fałszywe okazje. Od v6.78 baza ma osobną tabelę według grupy (z wierszy `S|karbon|hydr|105`, `S|karbon|hydr|ultegra` i `G|karbon|hydr|grx?`), a program nie przepuszcza wyceny powyżej limitu grupy. Porównane 24.12.2026 z bieżącymi ofertami na OLX: szosy na mechanicznej 105 2x11 stoją zwykle w tym paśmie albo do ok. 15% wyżej, ramy aero ok. 25% wyżej. To dalej ceny ofertowe, więc pasma są ostrożne.

@@ -14,7 +14,7 @@ const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 400)}`); } }
 
 await test("baza i polecenia: dowód rocznika 2014+, starsze generacje, hamulce Magura, rama alu z karbonowymi wstawkami", async () => {
-  assert.equal(R.KB_ROAD.version, "11.2026-e3");
+  assert.equal(R.KB_ROAD.version, "12.2026");
   const core = R.KB_ROAD.core;
   for (const t of ["DOWÓD ROCZNIKA 2014+ (bez niego nie ma decyzji „tak”)", "napęd 11- albo 12-rzędowy (11-fach, 2x11, 22 Gänge, 1x11, 1x12)", "Ultegra / 105 / Dura-Ace z kasetą 9- albo 10-rzędową",
     "STARSZE GENERACJE", "Rose: „Red Bull”", "Giant: TCR Composite", "Magura RT6 / RT8 / HS", "rama ALU z karbonowymi wstawkami", "Sensah, L-Twoo, microSHIFT na ramie z wyższej półki"]) assert.ok(core.includes(t), `baza: ${t}`);
