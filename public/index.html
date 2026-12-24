@@ -2391,7 +2391,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.73 (2026-12-24)";
+const APP_VERSION = "v6.74 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -8837,6 +8837,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     <select aria-label="Jak płacisz sprzedawcy" value={buyer.pay} onChange={e => setBuyerField("pay", e.target.value)}>
                       {Object.entries(SELLER_PAY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                     </select>
+                    {botMode && buyer.pay !== "self" && <div className="hint" style={{ fontSize: 12, marginTop: 4 }}>{buyer.pay === "cash" ? "Kierowca musi wiedzieć, że płaci." : "Sprzedawca woli gotówkę?"} Firmy, które wożą gotówkę albo płacą sprzedawcy, i gotowe pytanie do nich są na Discordzie: /przewoznicy → „💶 Kto zapłaci gotówką?”.</div>}
                   </div>
                   <div>
                     <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 4 }}>Dokąd przywożą rower (miejscowość)</label>

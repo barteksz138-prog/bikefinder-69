@@ -105,7 +105,7 @@ Laptop może sam zapisywać, co wisi na OLX: fulle od osób prywatnych za 1500�
 - Gdy OLX nie wpuści albo zmieni stronę, bot robi przerwę do 8:00 następnego dnia i pisze na kanale problemów. Po trzech takich dniach z rzędu wyłącza monitor. Gdy przez dobę nie dojdzie żadna strona (brak internetu), też daje znać.
 - Regulamin OLX zabrania przekazywania zebranych danych innym. Zostają w `data/rynek` na laptopie, a `/rynek` działa tylko u osoby zarządzającej serwerem.
 
-## Przewoźnicy (v6.61)
+## Przewoźnicy (v6.61, v6.74)
 
 - **🚚 Transport** pod okazją pokazuje (tylko klikającemu) zapytanie do skopiowania i przewoźników dobranych do kodu pocztowego odbioru: telefon, WhatsApp z wpisaną treścią, dni powrotu z Niemiec i cenę, jeśli jest znana. Niżej są wyszukiwania na Facebooku, OLX i Clicktrans oraz **📝 Post na Facebooka** do wklejenia na grupy.
 - **➕ Dodaj przewoźnika**: wklej ogłoszenie z Facebooka albo wpisz numer i trasę. Bot sam wyciąga telefon, miasta, dni i cenę. Ten sam numer drugi raz uzupełnia wpis. Dodać może każdy, poprawiać i usuwać tylko osoby uprawnione.
@@ -113,7 +113,20 @@ Laptop może sam zapisywać, co wisi na OLX: fulle od osób prywatnych za 1500�
 - **`/transport skad:74906 Bad Rappenau`** (opcjonalnie `dokad:`) działa dla dowolnego roweru, także spoza skanera.
 - **`/przewoznicy`** pokazuje całą listę.
 
-Lista startowa to 21 firm z danymi z ich stron internetowych (23.12.2026). Cenę i termin zawsze potwierdza przewoźnik. Facebook nie pozwala czytać grup automatem, dlatego tam szuka człowiek, a bot daje gotowe wyszukiwanie i post.
+### Kto zapłaci sprzedawcy gotówką (v6.74)
+
+Przycisk **💶 Kto zapłaci gotówką?** jest w `/przewoznicy` i pod wiadomością „Transport”.
+
+1. Na górze są firmy z **💰**, które mają w ofercie przewóz gotówki, dalej małe firmy. WhatsApp ma już wpisane pytanie, pasujące do firmy.
+2. Napisz do kilku naraz i zaznacz je w menu **📨 Zaznacz wszystkie, do których napisałeś**. Schodzą z listy i czekają pod **📨 Zapytane**.
+3. Gdy firma odpowie, wybierz ją i kliknij: **💶 Wykłada swoje**, **💵 Płaci moimi** albo **🚫 Nie płaci**. Od tej chwili przy każdym rowerze widać, kto płaci, a WhatsApp ma gotowe zdanie z kwotą.
+4. **📝 Post na Facebooka** to ogłoszenie „szukam stałego kierowcy” na grupy.
+
+- **🧾 Pokwitowanie** daje kartkę po niemiecku do podpisania przez sprzedawcę, z numerem ramy i zdaniem, że rower jest jego. Przyda się kierowcy, który płaci.
+- Domyślna wiadomość do sprzedawcy obiecuje przelew. Gdy zapłaci kierowca, dopisz: „Der Fahrer bezahlt bei der Übergabe bar.” Jeśli tak ma być zawsze, ustaw w skanerze Ustawienia → „Jak płacisz sprzedawcy” → „gotówka od kierowcy”.
+- Przy przewozie gotówki liczy się dzień wyjazdu do Niemiec: do tego dnia kierowca musi dostać pieniądze.
+
+Lista startowa to 47 firm (23–24.12.2026), w tym 27 małych. Dane są z ich stron, a trzy wpisy z katalogów firm, co mówi notatka przy wpisie. Cenę i termin zawsze potwierdza przewoźnik. Facebook nie pozwala czytać grup automatem, dlatego tam szuka człowiek, a bot daje gotowe wyszukiwanie i post.
 
 Dane zostają na laptopie: `C:\bikefinder\data\okazje.json` i `data\przewoznicy.json`.
 
