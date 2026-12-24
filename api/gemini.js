@@ -234,7 +234,7 @@ const OPENAI_RELAYS = {
   "freemodel-gpt":   { url: "https://claude-n-codex.com:8443/v1/chat/completions", label: "Freemodel", models: /^gpt-[a-z0-9.\-]+$/i },
   "apiduck-openai":  { url: "https://apiduck.servepics.com/v1/chat/completions",    label: "ApiDuck",   models: /^(gpt|deepseek)-[a-z0-9.\-]+$/i },
   // v6.29: CheapDev — format OpenAI pod https://cheapdev.ru/v1 (klucz cd-… jako Bearer), GPT i DeepSeek; v6.60: także Qwen (nazwy „qwen3.8-max”)
-  "cheapdev-openai": { url: "https://cheapdev.ru/v1/chat/completions",               label: "CheapDev",  models: /^(?:(?:gpt|deepseek)-|qwen\d)[a-z0-9.\-]+$/i },
+  "cheapdev-openai": { url: "https://cheapdev.ru/v1/chat/completions",               label: "CheapDev",  models: /^(?:(?:gpt|deepseek|claude|gemini|grok|glm|kimi|minimax|mimo|hy4|nemotron)-|qwen\d)[a-z0-9.\-]+$/i }, // v6.81: cały katalog modeli tekstowych (próby rozpoznawania zdjęć)
 };
 const GPT_EFFORTS = ["low", "medium", "high"];
 // DeepSeek (dokumentacja API, 11.2026): reasoning_effort przyjmuje tylko "low" / "high" / "max" (domyślnie high),
@@ -259,7 +259,7 @@ const callOpenAiRelay = async ({ relay, model, apiKey, contents, generationConfi
   const effort = GPT_EFFORTS.includes(generationConfig?.reasoningEffort) ? generationConfig.reasoningEffort : claudeLevel === "xhigh" ? "high" : claudeLevel;
   const minTokens = effort === "high" ? 32000 : effort === "medium" ? 16000 : 8000; // rozumowanie liczy się do limitu
   const maxTokens = Math.min(64000, Math.max(minTokens, Number(generationConfig?.maxOutputTokens) || 0));
-  const deepseek = isDeepseekModel(model), qwen = isQwenModel(model);
+  const deepseek = isDeepseekModel(model), qwen = isQwenModel(model) || !/^(?:gpt|deepseek)-/i.test(model); // v6.81: reszta katalogu CheapDev jak Qwen (max_tokens, bez trybu JSON)
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
