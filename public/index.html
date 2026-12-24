@@ -1602,7 +1602,11 @@ const SCANNER_WATCHED_MS = 4 * 1000;
 const VIEW_EVERY_MS = 5 * 1000;           // co ile podgląd pyta o stan
 // Wszystkie klucze, webhooki i token z ustawień — wycinane z dziennika i podglądu. Bez krótkich tekstów i samego „https://…”, bo klucz bywa właśnie wpisywany litera po literze.
 const secretsOf = (c) => [...SECRET_CFG_KEYS.flatMap(k => String(c[k] || "").split(/[\s,;]+/)), String(c.discordBot?.token || "")].filter(x => /^https?:/i.test(x) ? /\/webhooks\/\d+\/./.test(x) : x.length >= 12);
-const withoutKeys = (text, secrets) => secrets.reduce((t, x) => t.split(x).join("[klucz]"), text);
+// Także klucz ucięty w połowie: komunikaty dostawców skracamy, zanim trafią do dziennika. Od 12 pierwszych znaków wycinamy tyle, ile się zgadza.
+const withoutKeys = (text, secrets) => secrets.filter(x => !/^https?:/i.test(x)).reduce((t, x) => {
+  for (let i = t.indexOf(x.slice(0, 12)); i >= 0; i = t.indexOf(x.slice(0, 12), i + 7)) { let n = 12; while (n < x.length && t[i + n] === x[n]) n++; t = `${t.slice(0, i)}[klucz]${t.slice(i + n)}`; }
+  return t;
+}, text.replace(/https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/api\/webhooks\/[^\s"'\\)<>]+/gi, "[klucz]"));
 // v6.44: problemy, po których przychodzi komunikat „działa znowu” (inne — np. pełna pamięć przeglądarki — bez niego)
 const STATUS_LABELS = {
   scrape_blocked: "wyszukiwania Kleinanzeigen", scrape_402: "pobieranie stron Kleinanzeigen (HTTP 402)", price_parse: "odczyt cen na liście wyników",
@@ -3031,8 +3035,10 @@ function App() {
   const logBoxRef = useRef(null);
   const logAtBottomRef = useRef(true);
   const saveResultsRef = useRef(null); // v6.70: zapis od razu, bez sekundy zwłoki — tuż przed samodzielnym odświeżeniem karty
+  const loadedResultsRef = useRef(results); // v6.75: wyniki z chwili wczytania. Karta, która nic do nich nie dodała, nie zapisuje ich z powrotem, bo inna mogła w tym czasie zapisać nowsze.
   useEffect(() => {
     const save = saveResultsRef.current = () => {
+      if (results === loadedResultsRef.current) return;
       const slimA = (a) => { const o = { ...a }; delete o._first; if (typeof o.krotki_opis === "string") o.krotki_opis = o.krotki_opis.slice(0, 700); return o; };
       const arr = results.slice(0, RESULTS_MAX).map(r => ({ id: r.id, status: r.status, timestamp: r.timestamp, at: r.at, listing: slimListing(r.listing), analysis: slimA(r.analysis || {}) }));
       try { localStorage.setItem("ddf_results", JSON.stringify(arr)); } catch { try { localStorage.setItem("ddf_results", JSON.stringify(arr.slice(0, 50))); } catch {} }
@@ -3561,7 +3567,8 @@ function App() {
   };
 
   // Zawsze zwraca { ok, status, retryAfter, error } — nigdy nie rzuca. ok=true tylko po potwierdzeniu przez Discorda.
-  // v6.75: alert = rodzaj | numer ogłoszenia | cena; serwer nie wyśle drugi raz tego samego (karta odświeżona, zanim przyszła odpowiedź, padnięcie Chrome)
+  // v6.75: alert = rodzaj | numer ogłoszenia | cena; serwer nie wyśle drugi raz tego samego (karta odświeżona, zanim przyszła odpowiedź, padnięcie Chrome).
+  // Lista niepewnych ma ich kilka naraz i przepada jako powtórka tylko wtedy, gdy wszystkie już poszły.
   const alertKey = (kind, listing) => `${kind}|${listing.listingId}|${listing.price ?? ""}`;
   const postDiscord = async (webhookUrl, threadId, payload, alert = null, test = false) => {
     try {
@@ -6214,22 +6221,22 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     // Discord przyjmuje do 2000 znaków na wiadomość — dzielimy listę na kilka wiadomości
     const chunks = [];
-    let cur = { text: `❓ **Niepewne rowery** (${unc.length})`, ids: [] };
+    let cur = { text: `❓ **Niepewne rowery** (${unc.length})`, ids: [], alerts: [] };
     for (const u of unc) {
       const entry = `🔸 ${isRoad(u.listing) ? "🚴 " : ""}${u.listing.title}${u.listing.price != null ? ` (${u.listing.price}€)` : ""} — ${u.reason || "za mało informacji"}`.slice(0, 600) + `\n${u.listing.href}`;
-      if ((cur.text + "\n\n" + entry).length > 1900 && cur.ids.length > 0) { chunks.push(cur); cur = { text: entry, ids: [] }; }
+      if ((cur.text + "\n\n" + entry).length > 1900 && cur.ids.length > 0) { chunks.push(cur); cur = { text: entry, ids: [], alerts: [] }; }
       else cur.text += "\n\n" + entry;
-      cur.ids.push(u.id);
+      cur.ids.push(u.id); cur.alerts.push(alertKey("uncertain", u.listing));
     }
     chunks.push(cur);
     let sentCount = 0;
     for (let i = 0; i < chunks.length; i++) {
       if (i > 0) await sleep(1200); // odstęp, żeby nie wpaść w limit Discorda
       if (!runningRef.current) break;
-      let r = await callUncertainDiscord({ content: chunks[i].text }, `lista|${hashStr(chunks[i].text)}|`);
+      let r = await callUncertainDiscord({ content: chunks[i].text }, chunks[i].alerts);
       if (!r.ok && r.status === 429 && r.retryAfter != null && r.retryAfter <= 15) {
         if (!(await sleepWhileRunning(Math.ceil(r.retryAfter * 1000) + 300))) break; // STOP — reszta czeka
-        r = await callUncertainDiscord({ content: chunks[i].text }, `lista|${hashStr(chunks[i].text)}|`);
+        r = await callUncertainDiscord({ content: chunks[i].text }, chunks[i].alerts);
       }
       if (!r.ok) {
         addLog(`⚠️ Lista niepewnych NIE wysłana (${describeDiscordError(r)}) — ${chunks.length - i} wiad. czeka na kolejny cykl`, "error");
@@ -7783,11 +7790,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   };
   const whoAmI = { profile: profileId, kind: "karta", browser: browserName() };
   const placeOf = (h) => h.kind === "tlo" ? "w tle" : h.sameBrowser ? "w innej karcie tej przeglądarki" : h.browser && h.browser !== browserName() ? `w przeglądarce ${h.browser}` : `w innym profilu ${h.browser || "przeglądarki"}`;
-  const takeServerLock = async () => { // restart serwera po aktualizacji trwa kilka sekund — trzy próby
+  const takeServerLock = async (still = () => true) => { // restart serwera po aktualizacji trwa kilka sekund — trzy próby, chyba że w międzyczasie ktoś kliknął STOP
     for (let i = 1; ; i++) {
       const r = await callScanner("take", () => ({ ...whoAmI, webLock: Boolean(lockReleaseRef.current) }));
       if (r.ok) { serverAckRef.current = { ...r, need: true }; }
-      if (!r.offline || i >= 3) return r;
+      if (!r.offline || i >= 3 || !still()) return r;
       await new Promise(res => setTimeout(res, testOverride("scannerRetryMs", 3000)));
     }
   };
@@ -7811,6 +7818,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     analysis: a ? { typ_roweru: a.typ_roweru, decyzja: a.decyzja, przewidywany_zysk: a.przewidywany_zysk, krotki_opis: String(a.krotki_opis || "").slice(0, 700), _verified: a._verified, _escalated: a._escalated, _photos: a._photos } : null }));
   const serverAckRef = useRef({}); // ostatnia odpowiedź serwera: które wyniki ma (resRev), czy brakuje mu stanu (need) i czy ktoś patrzy (watched)
   const stateSentAtRef = useRef(0), logSentRef = useRef(0); // logSentRef = ostatnia linia dziennika, którą serwer już dostał
+  const unsureSinceRef = useRef(0); // od kiedy serwer nie potwierdza blokady (0 = potwierdza)
   const keepServerRef = useRef(null);
   keepServerRef.current = async (now = false) => {
     const has = serverAckRef.current, full = now || has.watched || has.need || Date.now() - stateSentAtRef.current >= testOverride("scannerStateMs", SCANNER_STATE_MS);
@@ -7821,9 +7829,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       lastLine = log.at(-1)?.n || 0;
       return { state: scannerStateRef.current(), log, ...(serverAckRef.current.resRev === rev ? {} : { results: viewResults(), resRev: rev }) };
     });
-    if (r.ok) { serverAckRef.current = r; if (full) { stateSentAtRef.current = Date.now(); logSentRef.current = Math.max(logSentRef.current, lastLine); } }
+    if (r.ok) { unsureSinceRef.current = 0; serverAckRef.current = r; if (full) { stateSentAtRef.current = Date.now(); logSentRef.current = Math.max(logSentRef.current, lastLine); } }
     else if (r.replaced) loseLock(r.holder);
-    else if (r.ended && runningRef.current) { const t = await takeServerLock(); if (t.holder) loseLock(t.holder); } // blokady nie ma nikt (np. laptop spał dłużej niż 3 min po restarcie serwera) — bierzemy ją od nowa
+    else if (r.ended && runningRef.current) { // blokady nie ma nikt (np. laptop spał dłużej niż 3 min po restarcie serwera) — bierzemy ją od nowa
+      const t = await takeServerLock(() => runningRef.current);
+      if (t.ok && !runningRef.current) void callScanner("free"); // STOP w trakcie
+      else if (t.holder) loseLock(t.holder);
+    } else if (r.offline && runningRef.current) { // serwer od dawna nie potwierdza blokady: mogła wygasnąć i wziąć ją inne okno. Przerwa, a potem zwykłe wznowienie, które najpierw o nią zapyta.
+      unsureSinceRef.current ||= Date.now();
+      if (Date.now() - unsureSinceRef.current > testOverride("scannerUnsureMs", 150000)) { addLog(`⏸️ Program na laptopie od ponad 2 minut nie potwierdza, że to okno może skanować${r.error ? ` (${r.error})` : ""}. Przerywam i spróbuję za minutę.`, "error"); pauseLoop(); }
+    }
   };
   useEffect(() => {
     if (!running) return;
@@ -7842,9 +7857,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     stopLoop();
   };
   loseLockRef.current = loseLock;
+  const pausedRef = useRef(false); // skanowanie przerwane przez program, nie przez człowieka: pętla kończy się jak przy STOP, a potem sama próbuje wznowić
+  const pauseLoop = () => {
+    if (!runningRef.current) return;
+    pausedRef.current = true; unsureSinceRef.current = 0; runningRef.current = false; setStopping(true);
+    try { sessionAbortRef.current?.abort(); } catch {}
+    wakeAllWaiters(); wakeAiWorker();
+  };
   const reloadingRef = useRef(false); // własne odświeżenie: blokada czeka na tę samą kartę
   useEffect(() => { // zamknięcie karty oddaje blokadę od razu, bez czekania 3 min
-    const bye = () => { if (serverAckRef.current.ok && runningRef.current && !reloadingRef.current) try { navigator.sendBeacon("/api/skaner", new Blob([JSON.stringify({ action: "free", id: winId })], { type: "application/json" })); } catch {} };
+    const bye = () => { if (runningRef.current) markScanning(); if (serverAckRef.current.ok && runningRef.current && !reloadingRef.current) try { navigator.sendBeacon("/api/skaner", new Blob([JSON.stringify({ action: "free", id: winId })], { type: "application/json" })); } catch {} };
     window.addEventListener("pagehide", bye);
     return () => window.removeEventListener("pagehide", bye);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -8018,6 +8040,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }, ms);
   };
 
+  const askedHolderRef = useRef(null); // v6.75: { since, at } — które okno zajmowało blokadę, gdy ta karta pierwszy raz próbowała wznowić
   // ── Continuous loop ────────────────────────────────────────────────────
   const startLoop = async ({ resume = false } = {}) => {
     const stopSeq = stopSeqRef.current, stopped = () => { // v6.71: STOP w trakcie startu, w tej albo (przy wznawianiu) w innej karcie
@@ -8043,8 +8066,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     if (srv.holder) {
       const h = srv.holder;
-      // tamto okno od ponad minuty nie daje znaku albo jest znane tylko z zapisu sprzed restartu: pewnie już go nie ma, a blokada zaraz wygaśnie
-      if (resume && (h.doubt || h.quiet > 75 * 1000)) { quit(); addLog(`⏳ Skaner działał ostatnio ${placeOf(h)}, ale to okno nie daje znaku życia — spróbuję za minutę`, "info"); return later(); }
+      // Okno, które przed chwilą padło, wygląda jeszcze przez 3 min na działające. Przy wznawianiu rezygnujemy więc dopiero, gdy tamto po naszym pierwszym pytaniu odnowiło blokadę.
+      const asked = askedHolderRef.current, lives = asked?.since === h.since && !h.doubt && Date.now() - h.quiet > asked.at;
+      if (resume && !lives) {
+        if (asked?.since !== h.since) { askedHolderRef.current = { since: h.since, at: Date.now() }; addLog(`⏳ Skaner działa ${placeOf(h)} albo właśnie się tam zamknął — sprawdzę za minutę`, "info"); }
+        quit(); return later();
+      }
       return refuse(`${placeOf(h)}, więc tu nie uruchamiam — każda okazja przyszłaby dwa razy. Ta karta jest tylko podglądem. Żeby skanować tutaj, zatrzymaj go tam.`);
     }
     if (srv.offline) {
@@ -8121,6 +8148,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       try {
         try { await workerDone; } catch {} // v6.3: czekamy, aż wykonawca AI odda ofertę do kolejki
         cycleBudgetRef.current = null;
+        saveResultsRef.current?.(); // v6.75: przed oddaniem blokady, bo karta, która przejmie skanowanie, zaraz je wczyta
         releaseScanLock();
         sessionAbortRef.current = null;
         persistPending();
@@ -8131,12 +8159,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           else {
             setRunning(false);
             setStopping(false);
+            if (pausedRef.current && autorunOn()) planResume(testOverride("autostartRetryMs", 60000));
             markScanning();
             if (serverAckRef.current.ok) { void keepServerRef.current(true); void callScanner("free").then(() => { serverAckRef.current = {}; }); } // v6.75: ostatni stan (wyśle się już z linią „Zatrzymano”) i blokada wolna
             addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
           }
         }
-      } finally { closingRef.current = false; }
+      } finally { closingRef.current = pausedRef.current = false; }
     }
   };
 

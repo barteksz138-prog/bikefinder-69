@@ -104,8 +104,8 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
     if (url.startsWith("http://app.localhost/api/skaner")) { // v6.75: world.scanner = moduł blokady, wspólny dla kilku okien; bez niego 404, jak na Vercelu i starszym serwerze. world.scannerDown() = serwer nie odpowiada
       if (!world?.scanner) return route.fulfill({ status: 404, body: "" });
       if (world.scannerDown?.()) return route.abort();
-      if (world.scannerFail?.()) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: "Moduł blokady niedostępny." }) });
       const q = new URL(url).searchParams, b = req.method() === "POST" ? JSON.parse(req.postData()) : null;
+      if (world.scannerFail?.(b)) return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ ok: false, error: "Moduł blokady niedostępny." }) });
       if (b) (st.scannerCalls ||= []).push(b);
       const r = b ? world.scanner[b.action](b) : world.scanner.view({ id: q.get("okno"), profile: q.get("profil"), have: Number(q.get("mam")) || 0, watch: q.get("patrze") === "1" });
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(r) }).catch(() => {});
