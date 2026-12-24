@@ -1916,16 +1916,16 @@ const forkBrandOf = (t) => { const hit = FORK_ASK_BRANDS.filter(([, re]) => re.t
 // Napis do porównań: „PIKEDJ”, „FOX36” i „CIRCUSPRO” to osobne słowa, dopisek w nawiasie („bez PRO”) to nie napis, a „Flying Circus” to rama Cube
 const forkText = (napis) => String(napis || "").replace(/\([^)]*\)/g, " ").replace(/\bflying[\s-]*circus(?:\s+pro)?\b/gi, " ").replace(/(pike|bomber)(?=dj)/gi, "$1 ").replace(/(fox)(?=\d)/gi, "$1 ").replace(/(circus)(?=pro|expert|comp|sport)/gi, "$1 ").trim();
 const FORK_NOT_READ_RE = /^(?:null|none|brak(?:\s.*)?|nie\s+(?:wida[ćc]|wiem|ma|da\s).*|nie_\w+|[-?])$|nieznan|nieczyteln|nierozpozn|niewidoczn|unknown/i;
-// Odpowiedź modelu → { luk, gdzie, zdjec, napis, napisZdj, marka, model }. Łuk bez wskazanego zdjęcia albo przy sprzecznych zdjęciach = „nie widać”.
+// Odpowiedź modelu → { luk, gdzie, zdjec, napis, napisZdj, marka, model, domysl? }; domysl = marka z kształtu, a nie z liter („Q-LOC” mówi, że to Suntour, więc liczy się „skad”). Łuk bez wskazanego zdjęcia albo przy sprzecznych zdjęciach = „nie widać”.
 // Napis bywa listą („["PIKE", "DJ"]”) albo liczbą (831). nums (v6.83): numery wysłanych zdjęć w ogłoszeniu, bo model liczy je zawsze od 1.
 const normalizeForkAsk = (v, nums = null) => {
   const o = v && typeof v === "object" ? v : {}, nrOf = (x) => { const n = Number(x) || null; return n && nums ? nums[n - 1] || null : n; };
   const flat = (x, n = 80) => (Array.isArray(x) ? x : [x]).filter(y => typeof y === "string" || typeof y === "number").join(" ").trim().replace(/\s+/g, " ").slice(0, n), read = (x, n) => { const t = flat(x, n); return FORK_NOT_READ_RE.test(t) ? "" : t; };
   const seen = (Array.isArray(o.zdjecia) ? o.zdjecia : []).map(z => ({ nr: nrOf(z?.nr), luk: archOf(z?.luk), widac: flat(z?.widac) })).filter(z => z.luk === "przod" || z.luk === "tyl");
   const luk = archOf(o.luk) || "nie_widac", ok = seen.length > 0 && seen.every(z => z.luk === luk), best = ok ? seen.find(z => z.widac && z.nr) || seen[0] : null, napis = read(o.napis, 70) || null;
-  const split = new Set(seen.map(z => z.luk)).size > 1; // na jednym zdjęciu z przodu, na innym z tyłu: łuk nie jest dowodem, zostaje sam napis
+  const marka = forkBrandOf(read(o.marka, 30)), split = new Set(seen.map(z => z.luk)).size > 1; // na jednym zdjęciu z przodu, na innym z tyłu: łuk nie jest dowodem, zostaje sam napis
   return { luk: ok ? luk : "nie_widac", ...(split ? { lukSprzeczny: true } : {}), gdzie: best ? [best.nr ? `zdj. ${best.nr}` : "", best.widac].filter(Boolean).join(": ") || null : null, zdjec: ok ? seen.length : 0,
-    napis, napisZdj: napis && Number(o.napis_zdj) > 0 ? nrOf(o.napis_zdj) : null, marka: forkBrandOf(read(o.marka, 30)), model: read(o.model, 40) || null };
+    napis, napisZdj: napis && Number(o.napis_zdj) > 0 ? nrOf(o.napis_zdj) : null, marka, model: read(o.model, 40) || null, ...(marka && !(napis && (forkReadBrand(napis) === marka || /napis/i.test(flat(o.skad)))) ? { domysl: true } : {}) };
 };
 // Marka przeczytana z liter („PIKE” = RockShox, „BOMBER” = Marzocchi); „AIR” albo „831” marki nie mówi
 const forkReadBrand = (napis) => { const t = forkText(napis); return forkBrandOf(t) || (/\bbomber\b|\bdirt\s*jumper\b/i.test(t) ? "Marzocchi" : /\b(?:pike|lyrik|yari|zeb|recon|reba|sektor|argyle|revelation|judy|tora|u-?turn)\b/i.test(t) ? "RockShox" : null); };
@@ -1934,11 +1934,12 @@ const forkSelfClash = (x) => { const m = forkReadBrand(x?.napis); return !!m && 
 // v6.83: odpowiedzi z dwóch porcji zdjęć tego samego roweru → jedna. Inna strona łuku albo inna marka w napisie = sprzeczne, rozstrzyga człowiek.
 // Marka i model bez napisu to domysł z kształtu: ustępują napisowi z innego zdjęcia, a łuku z tyłu nie podważają.
 const mergeForkAsk = (a, b) => {
-  const ra = forkReadBrand(a.napis), rb = forkReadBrand(b.napis), split = a.lukSprzeczny || b.lukSprzeczny, first = a.luk !== "nie_widac" ? a : b;
+  const readOf = (x) => forkReadBrand(x.napis) || (x.napis && !x.domysl ? x.marka : null), ra = readOf(a), rb = readOf(b), split = a.lukSprzeczny || b.lukSprzeczny, first = a.luk !== "nie_widac" ? a : b;
   const clash = a.sprzeczne || (a.luk !== "nie_widac" && b.luk !== "nie_widac" && a.luk !== b.luk) || (ra && rb && ra !== rb) || forkSelfClash(a) || forkSelfClash(b);
   const same = a.napis && b.napis && a.napis.toLowerCase() === b.napis.toLowerCase(), both = a.napis && b.napis && !same; // dwa różne napisy są na różnych zdjęciach, więc bez numeru
+  const marka = ra || rb || first.marka || (first.luk === "tyl" ? null : a.marka || b.marka);
   return { luk: split ? "nie_widac" : first.luk, ...(split ? { lukSprzeczny: true } : {}), gdzie: split ? null : first.gdzie, zdjec: a.zdjec + b.zdjec, napis: both ? `${a.napis}, ${b.napis}` : b.napis || a.napis,
-    napisZdj: both ? null : b.napis ? b.napisZdj || a.napisZdj : a.napisZdj, marka: ra || rb || first.marka || (first.luk === "tyl" ? null : a.marka || b.marka),
+    napisZdj: both ? null : b.napis ? b.napisZdj || a.napisZdj : a.napisZdj, marka, ...(marka && !ra && !rb ? { domysl: true } : {}),
     model: ([b, a].find(x => x.napis && x.model) || [b, a].find(x => x.model))?.model || null, ...(clash ? { sprzeczne: true } : {}) };
 };
 const FORK_WEAK_READ_RE = /\b(?:recon|reba|sektor|argyle|revelation|judy|tora|dart|domain|psylo|duke|xc\s?(?:28|30|32)|30\s*(?:gold|silver|tk)|pike)\b/i; // „pike” dochodzi tu tylko jako stary (409, 426, 454…)
@@ -1967,7 +1968,7 @@ const forkAskVerdict = (ask) => {
   const hit = all.match(bomber ? /\bdirt\s*jumper\b(?:\s*[123])?|\bdj\s*-?\s*[123]\b|\bz\s?[123]\b|\b(?:4x|44|55|66|888)\b/i : fox ? /\b3[24]\b/ : FORK_WEAK_READ_RE)?.[0];
   // Nazwa z napisu. Model od AI tylko wtedy, gdy cały jest w napisie i nie jest to droga nazwa („BOMBER”, „DJ 3” to nie „Bomber DJ”, a „PIKE 409” to nie „Pike DJ”)
   const words = String(own || "").match(/[a-z0-9]{2,}/gi) || [], ownRead = words.length > 0 && words.every(w => text.toLowerCase().includes(w.toLowerCase())) && (FORK_TRAIL_BOMBER_RE.test(own) || !isHighDirtFork([brand, own].filter(Boolean).join(" ")));
-  if (!hit && !(["Suntour", "RST", "X-Fusion"].includes(brand) && (ownRead || forkReadBrand(text) === brand))) return unknown; // te trzy marki to zawsze pasmo „słabszy widelec”, o ile marka jest z napisu
+  if (!hit && !(["Suntour", "RST", "X-Fusion"].includes(brand) && (ownRead || !ask.domysl))) return unknown; // te trzy marki to zawsze pasmo „słabszy widelec”, o ile marka jest z napisu
   const name = ownRead ? own : /^pike$/i.test(hit || "") ? `Pike ${text.match(/\b(?:351|409|426|454)\b/)?.[0] || ""} (stary, nie Pike DJ)`.replace(/\s+/g, " ") : hit;
   return { rodzaj: "slabszy", model: [brand, name].filter(Boolean).join(" "), zrodlo: "napis" };
 };
