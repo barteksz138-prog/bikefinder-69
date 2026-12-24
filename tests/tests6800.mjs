@@ -22,6 +22,8 @@ await test("dane z nowej strony: tytuł, opis z podziałem linii, cena, zdjęcia
   const p = parseListingPage(html); assert.equal(p.desc, DESC); assert.equal(p.price, 1250); assert.equal(p.images.length, 7); assert.equal(p.title, "Trek Slash 8 \"2021\" & Fox");
   assert.equal(parseListingPage(astroPage({ price: 1250, priceTag: false })).price, 1250, "cena z danych, gdy zniknie z nagłówka");
   assert.equal(astroAd("<html><body>stara strona</body></html>"), null); assert.equal(astroAd(astroPage({ brokenData: true })), null, "uszkodzone dane nie wywracają programu");
+  const odd = astroPage({ photos: 3, title: "Trek" }).replaceAll('&quot;imageList&quot;:[1,[', '&quot;imageList&quot;:[1,[[0,null],').replaceAll('&quot;tags&quot;:[1,[]]', '&quot;tags&quot;:[1,null]');
+  assert.deepEqual([astroAd(odd).title, astroAd(odd).images.length], ["Trek", 3], "nietypowe pole nie psuje reszty");
 });
 
 await test("stan ogłoszenia na nowej stronie: wisi, zarezerwowane, skasowane; „paused” polecanej oferty się nie liczy", () => {

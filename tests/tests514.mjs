@@ -182,9 +182,9 @@ await test("Strona ogłoszenia bez ceny: najpierw czeka, potem analiza, okazja �
 });
 
 await test("Discord odrzuca embed → tekst awaryjny z weryfikacją, widelcem i ostrzeżeniami", async () => {
-  const B = { id: "2000000414", title: "Rose The Bruce 6 Dirt", price: 600 };
+  const B = { id: "2000000414", title: "Rose The Bruce 2 Dirt", price: 600 };
   await run({ phases: [(k) => k === "torque" ? [B] : []], world: {
-    ai: ai({ ...DIRT, ostrzezenia: "rysa na ramie do sprawdzenia", widelec: { model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false }, luk: "przod", gdzie: "zdj. 1" }), // v6.78: luk + gdzie = odpowiedź na krótkie pytanie o widelec
+    ai: ai({ ...DIRT, ostrzezenia: "rysa na ramie do sprawdzenia", widelec: { model: "RockShox Pike DJ", zrodlo: "napis", sztywny: false } }),
     discord: (body) => body.payload.embeds ? { ok: false, status: 400, retryAfter: null, error: "Invalid Form Body" } : { ok: true, status: 204, retryAfter: null, error: null } } }, async (app) => {
     await app.waitUntil(() => app.st.discord.some(d => !d.payload.embeds && /OKAZJA/.test(d.payload.content || "")), 20000, "tekst awaryjny");
     const t = app.st.discord.find(d => !d.payload.embeds && /OKAZJA/.test(d.payload.content || "")).payload.content;

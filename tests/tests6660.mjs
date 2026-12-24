@@ -62,7 +62,7 @@ await test("Przełącznik wyłączony → jedna po drugiej; włączony w trakcie
     assert.ok(overlap(rec[0], rec[1]) <= 0, "bez nakładania");
     await app.page.getByRole("button", { name: /Ustawienia/ }).first().click();
     for (const d of await app.page.locator("details").all()) await d.evaluate(x => { x.open = true; });
-    await app.page.getByLabel("Dwie analizy naraz").check();
+    const sw = app.page.getByLabel("Dwie analizy naraz"); await sw.click(); await app.waitUntil(() => sw.isChecked(), 10000, "włączony przełącznik"); // check() sprawdza stan od razu i pod obciążeniem bywał szybszy od programu
     await app.waitUntil(async () => JSON.parse(await app.ls("ddf_cfg")).aiParallel === true, 5000, "zapis ustawienia");
     shown = 4;
     await app.waitUntil(() => rec.length === 4 && rec[3].to, 30000, "dwie następne");

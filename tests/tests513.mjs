@@ -67,8 +67,8 @@ await test("Dirt ze sztywnym widelcem → odrzucony mimo zysku, bez alertu", asy
 });
 
 await test("Okazja na dircie: pole „Widelec” i ostrzeżenie, gdy widelec rozpoznany tylko z wyglądu", async () => {
-  const B = { id: "2000000104", title: "NS Decade Dirt", price: 600 }; // v6.78: Bruce 1 ma seryjnie Circusa, więc „Pike z wyglądu” już w nim nie przechodzi
-  await twoPhase({ newOnes: [B], world: { ai: ai({ ...DIRT, widelec: { model: "RockShox Pike DJ", zrodlo: "wyglad", sztywny: false, luk: "przod" }, luk: "przod", gdzie: "zdj. 1, łuk goleni dalej od ramy" }) } }, async (app) => { // v6.78: z samego wyglądu tylko z widocznym łukiem goleni (drugie „luk” to odpowiedź na krótkie pytanie)
+  const B = { id: "2000000104", title: "Rose The Bruce 2 Dirt", price: 600 }; // v6.80: „Pike DJ z wyglądu” przechodzi tylko w modelu, który ma go z fabryki
+  await twoPhase({ newOnes: [B], world: { ai: ai({ ...DIRT, widelec: { model: "RockShox Pike DJ", zrodlo: "wyglad", sztywny: false } }) } }, async (app) => {
     await app.waitUntil(() => deal(app.st), 20000, "okazja");
     const e = deal(app.st).payload.embeds[0];
     assert.equal(field(e, "Widelec"), "RockShox Pike DJ (z wyglądu — sprawdź)");
