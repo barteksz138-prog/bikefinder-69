@@ -1135,6 +1135,10 @@ const GEMINI_PRICES = {
   // ApiDuck rozlicza saldo własnym mnożnikiem (×0,19 w cenniku 25.11.2026) — licznik liczy cenę DeepSeek, czyli raczej zawyża.
   "deepseek-v4.1-flash":   { in: 0.30, cached: 0.006, out: 1.20,  storage: 0 },
 };
+// v6.81: pozostałe modele z katalogu CheapDev (cheapdev.ru/models, 24.12.2026) — mnożnik razy ta sama stawka co Qwen (0,90 $ przy ×2,02), więc licznik raczej zawyża
+const CHEAPDEV_MULT = { "claude-opus-5-6": 15.25, "claude-fable-5-2": 12.2, "claude-sonnet-5-6": 7.6, "claude-opus-5-5": 4.55, "gpt-6.3-astra": 8.1, "gpt-6.2-astra": 8.1, "gemini-4-neon": 18.25, "gemini-4-hydrogen": 7.1, "gemini-4-helium": 7.1,
+  "gemini-3.8-flash": 6.6, "gemini-3.6-flash": 5.6, "grok-4.7": 2.02, "glm-5.4": 3.55, "qwen4-max": 9.1, "qwen3.8-flash": 1.01, "kimi-k3.1-pro": 2.55, "minimax-m4": 2.55, "mimo-v2.6-pro": 2.02, "nemotron-3.5-super-vl": 0.152 };
+for (const [m, x] of Object.entries(CHEAPDEV_MULT)) GEMINI_PRICES[m] ||= { in: +(x * 0.4455).toFixed(4), cached: +(x * 0.4455).toFixed(4), out: +(x * 0.4455).toFixed(4), storage: 0 };
 const GEMINI_PRICE_FALLBACK = { in: 2.00, cached: 0.20, out: 12.00, storage: 4.50 }; // nieznany model — liczymy jak najdroższy
 
 const isClaudeModel = (m) => /^claude-/i.test(m || "");
@@ -1489,6 +1493,7 @@ const normalizeShock = (v, { hidden = false, sureFull = false } = {}) => {
 };
 // Krótkie, osobne pytanie przed weryfikacją roweru, który może być hardtailem. Test na żywo 23.12.2026: w długim poleceniu weryfikacji Qwen dalej
 // „widział” amortyzator w Levo HT, a na samo to pytanie odpowiedział dobrze 6 na 6 (14–30 s, do 24 tys. tokenów z salda).
+const PHOTO_TRY_TIMEOUT_MS = 200000; // v6.81: jedna próba pytania o zdjęcia; serwer czeka na całość 4 minuty
 const SHOCK_PHOTOS_MAX = 8; // tyle samo i tych samych zdjęć, co przepuszcza CheapDev przy weryfikacji — numery zdjęć się zgadzają
 const shockQuestion = (n) => `${n === 1 ? "Na zdjęciu" : `Na zdjęciach (${n})`} jest rower z ogłoszenia. Odpowiedz na jedno pytanie: czy ten rower ma TYLNY AMORTYZATOR (damper)?
 To krótki tłumik między przednią częścią ramy a ruchomym wahaczem. Hardtail go nie ma: tylne rurki są na stałe przyspawane do rury podsiodłowej. Akumulator, bidon, zapięcie, osłona albo dodatkowa poprzeczka w ramie to nie amortyzator.
@@ -2506,7 +2511,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.80 (2026-12-24)";
+const APP_VERSION = "v6.81 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -7864,6 +7869,45 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // Działa też przy zatrzymanym skanowaniu i obok trwającej analizy; ci sami dostawcy i ten sam budżet.
   // v6.68: tą samą kolejką idzie ogłoszenie na OLX (job.kind === "olx") — z cennikiem dobranym jak do analizy
   const replyWorkerRef = useRef(null);
+  // v6.81: wycinki zdjęć robi przeglądarka (img.kleinanzeigen.de pozwala na to stronom — sprawdzone 24.12.2026). Okolica widelca ma na zdjęciu całego roweru
+  // kilkadziesiąt pikseli, a model i tak pomniejsza zdjęcie, więc wycinek powiększony do `szer` pikseli daje mu kilka razy więcej szczegółów.
+  // kadry: [[numer zdjęcia, x, y, szerokość, wysokość]] w ułamkach kadru; kolaz: wszystkie wycinki na jednym obrazie, z numerami.
+  const cropPhotos = async (images, kadry, { szer = 1000, kolaz = false } = {}) => {
+    const cuts = [];
+    for (const [nr, x, y, w, h] of kadry) {
+      const r = await fetch(images[nr - 1], { mode: "cors", credentials: "omit", signal: requestSignal(20000, false) });
+      if (!r.ok) continue;
+      const bm = await createImageBitmap(await r.blob()), k = szer / Math.max(w * bm.width, h * bm.height), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(w * bm.width * k)); c.height = Math.max(1, Math.round(h * bm.height * k));
+      const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+      g.drawImage(bm, x * bm.width, y * bm.height, w * bm.width, h * bm.height, 0, 0, c.width, c.height);
+      cuts.push(c);
+    }
+    let out = cuts;
+    if (kolaz && cuts.length) {
+      const n = Math.ceil(Math.sqrt(cuts.length)), all = document.createElement("canvas"), g = all.getContext("2d");
+      all.width = n * szer; all.height = Math.ceil(cuts.length / n) * szer; g.fillStyle = "#fff"; g.fillRect(0, 0, all.width, all.height);
+      cuts.forEach((c, i) => { const X = (i % n) * szer, Y = Math.floor(i / n) * szer; g.drawImage(c, X, Y); g.fillStyle = "#000"; g.fillRect(X, Y, 70, 60); g.fillStyle = "#0f0"; g.font = "bold 48px sans-serif"; g.fillText(String(i + 1), X + 12, Y + 46); });
+      out = [all];
+    }
+    return out.map(c => ({ inlineData: { mimeType: "image/jpeg", data: c.toDataURL("image/jpeg", 0.9).split(",")[1] } }));
+  };
+  // Jedna próba pytania o zdjęcia wybranym modelem z CheapDev (POST /api/proba, { zdjecia: { proby: [...] } }) — bez zapasowych modeli, nic nie zapisuje
+  const runPhotoTry = async (t) => {
+    const t0 = Date.now(), sekundy = () => Math.round((Date.now() - t0) / 1000);
+    try {
+      const apiKey = relayKeyOf("cheapdev"); if (!apiKey) throw new Error("brak klucza CheapDev");
+      const cuts = t.kadry ? await cropPhotos(t.images, t.kadry, t) : null; if (cuts && !cuts.length) throw new Error("nie udało się wyciąć zdjęć");
+      const claude = isClaudeModel(t.model) && t.format !== "openai", level = claude ? { claudeEffort: t.poziom } : { reasoningEffort: t.poziom };
+      const data = await callProxy({ ...(claude ? { provider: "anthropic", relay: "cheapdev" } : { provider: "cheapdev-openai" }), apiKey, model: t.model, ...(cuts ? {} : { imageUrls: t.images }),
+        messages: [{ role: "user", parts: [...(cuts || []), { text: t.tekst }] }], generationConfig: { ...level, maxOutputTokens: { low: 8000, medium: 16000, high: 32000 }[t.poziom] } }, { timeoutMs: PHOTO_TRY_TIMEOUT_MS });
+      if (data?.error) throw new Error(data.error.message || JSON.stringify(data.error));
+      const u = data.usageMetadata || {}, n = cuts ? cuts.length : Number(data.imagesAttached) || 0, raw = (data.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join("");
+      addAiCostUsd(geminiCallCostUsd(t.model, u), "próba", u, n);
+      let ans = null; try { ans = JSON.parse(repairJsonText(raw.match(/\{[\s\S]*\}/)?.[0] || "")); } catch {}
+      return { model: t.model, ans, raw: raw.slice(0, 2500), zdjec: n, sekundy: sekundy(), wejscie: u.promptTokenCount || 0, wyjscie: u.candidatesTokenCount || 0 };
+    } catch (e) { return { model: t.model, error: String(e?.message || e).slice(0, 300), sekundy: sekundy() }; }
+  };
   const askBusyRef = useRef(0); // v6.70: zlecenia z Discorda w toku (tłumacz, ogłoszenie, „Sprawdź rower”) — w ich trakcie karta się nie odświeża
   replyWorkerRef.current = async (job) => {
     const done = (r) => callDiscordBridge("reply-done", { id: job.id, lease: job.lease, ...r }), olx = job.kind === "olx", what = olx ? "Ogłoszenie na OLX" : job.kind === "zdjecia" ? "Próba pytania o zdjęcia" : "Przetłumacz";
@@ -7882,7 +7926,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         return ans;
       };
       let reply = null;
-      if (job.kind === "zdjecia") { // v6.78: POST /api/proba — krótkie pytanie na zdjęciach z ogłoszenia, ten sam model i myślenie co przed weryfikacją okazji
+      if (job.kind === "zdjecia" && Array.isArray(job.proby)) { // v6.81: kilka prób naraz
+        reply = { proby: await Promise.all(job.proby.map(runPhotoTry)) };
+        const u = reply.proby.filter(p => !p.error);
+        addLog(`🧪 Próby zdjęć: ${u.length} z ${reply.proby.length} z odpowiedzią (${[...new Set(reply.proby.map(p => p.model))].join(", ")}), tokenów ${u.reduce((a, p) => a + p.wejscie + p.wyjscie, 0)}`, "info");
+      } else if (job.kind === "zdjecia") { // v6.78: POST /api/proba — krótkie pytanie na zdjęciach z ogłoszenia, ten sam model i myślenie co przed weryfikacją okazji
         // v6.79: { tekst } = własne pytanie (odpowiedź bez obróbki), { poziom } = myślenie, { rola: "an" } = model analizy — do porównywania wersji pytania
         const t0 = Date.now(), images = job.images.slice(0, SHOCK_PHOTOS_MAX), question = shockQuestion;
         const role = job.rola === "an" ? "an" : "ver", m = role === "ver" ? strongModel : geminiModel, lvl = ["medium", "high"].includes(job.poziom) ? job.poziom : "low";

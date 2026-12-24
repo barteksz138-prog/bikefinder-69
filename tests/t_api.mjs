@@ -250,7 +250,7 @@ for (const [extra, url, effort, max] of [[{}, "api.anthropic.com", "xhigh", 6400
   assert.ok(calls[0].url.startsWith("https://cheapdev.ru/"));
   const x = JSON.parse(calls[0].opts.body);
   assert.deepEqual([x.model, x.reasoning_effort, x.max_tokens, "max_completion_tokens" in x, "response_format" in x], ["qwen3.8-max", "high", 32000, false, false]);
-  for (const [provider, model] of [["apiduck-openai", "qwen3.8-max"], ["freemodel-gpt", "qwen3.8-max"], ["cheapdev-openai", "qwen"], ["cheapdev-openai", "qwen3.8-max/../x"], ["cheapdev-openai", "kimi-k3.1-pro"]]) {
+  for (const [provider, model] of [["apiduck-openai", "qwen3.8-max"], ["freemodel-gpt", "qwen3.8-max"], ["cheapdev-openai", "qwen"], ["cheapdev-openai", "qwen3.8-max/../x"], ["cheapdev-openai", "llama-9"], ["apiduck-openai", "gemini-4-hydrogen"]]) {
     calls.length = 0; res = mkRes();
     await handler({ method: "POST", body: { provider, model, apiKey: "k", messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
     assert.equal(res.code, 400, `${provider} ${model}`); assert.equal(calls.length, 0);
