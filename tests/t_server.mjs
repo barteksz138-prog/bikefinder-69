@@ -140,6 +140,12 @@ r = await fetch(`${BASE}/api/wzorce`); assert.deepEqual(await r.json(), { ok: tr
   for (const o of ["https://evil.example", null]) assert.equal((await ask(olx, o)).status, 403, `obca próba: ${o}`); for (const x of ['{"olx":{}}', "{}", '{"olx":5}', '{"rozmowa":{"text":""}}']) { r = await ask(x); assert.equal(r.status, 502, x); assert.match((await r.json()).error, /Podaj rower albo wiadomość/); }
   assert.equal((await ask("null")).status, 400, "samo null nie zostaje bez odpowiedzi"); assert.equal((await ask("{zle")).status, 400); assert.equal((await fetch(`${BASE}/api/proba`)).status, 405); assert.equal((await put(olx)).status, 400, "magazyn przyjmuje tylko listę rowerów");
   assert.ok(!(await (await fetch(`${BASE}/api/magazyn`)).json()).bikes[0].olx);
+  // v6.78: krótkie pytanie o widelec albo amortyzator na zdjęciach z ogłoszenia — tylko adresy zdjęć Kleinanzeigen, najwyżej 8
+  const pic = (n) => `https://img.kleinanzeigen.de/api/v1/prod-ads/images/0${n % 10}/0${n % 10}aa-bb-${n}?rule=$_59.AUTO`, pics = Array.from({ length: 10 }, (_, n) => pic(n)), look = (zdjecia) => ask(JSON.stringify({ zdjecia }));
+  asked = look({ pytanie: "widelec", images: ["https://evil.example/a.jpg", ...pics] }); job = await card({ reply: { ans: { luk: "tyl", napis: null, gdzie: "zdj. 1" }, model: "qwen3.8-max", zdjec: 8, sekundy: 12 } }); r = await (await asked).json();
+  assert.deepEqual([job.kind, job.pytanie, job.images], ["zdjecia", "widelec", pics.slice(0, 8)]); assert.deepEqual([r.ok, r.ans.luk, r.model, r.zdjec], [true, "tyl", "qwen3.8-max", 8]);
+  asked = look({ pytanie: "amortyzator", images: [pic(1)] }); await card({ error: "AI nie odpowiedziała." }); assert.equal((await asked).status, 502);
+  for (const z of [{ pytanie: "rama", images: pics }, { pytanie: "widelec", images: ["https://evil.example/a.jpg", "https://img.kleinanzeigen.de.evil.example/api/v1/prod-ads/images/00/x"] }, { pytanie: "widelec" }]) { r = await look(z); assert.equal(r.status, 502, JSON.stringify(z).slice(0, 60)); assert.match((await r.json()).error, /Podaj rower albo wiadomość/); }
 }
 
 // v6.62: strona ogłoszenia dla bota — ten sam handler co dla karty (kontrola domeny, status 1:1, przekierowania), bez sieci w teście

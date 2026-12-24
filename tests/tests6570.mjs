@@ -57,7 +57,7 @@ const CENNIK = [
   ["specialized", "2016–2018 (starsza rama)", "s2500-2900 ś3000-3500 d3700-4200 p4500-5300 ?"],
   ["specialized", "2019–2020", "s3700-4100 ś4300-4900 d4700-5300 p5500-6500 ?"],
   ["specialized", "2021–2024", "s4200-4700 ś5500-6200 d6900-7700 p8500-10000"],
-  ["specialized", "2017–2019", "s3700-4200 ś4000-4500 d4300-4900 p5000-5800"],
+  ["specialized", "2017–2019 (X-Wing z linkami w ramie)", "s3700-4200 ś4000-4500 d4300-4900 p5000-5800"],
   ["specialized", "2020+ (nowa rama)", "s6800-7500 ś7400-8200 d8300-9300 p9200-10500 ?"],
   ["yt", "2018–2021", "s3800-4300 ś4500-5100 d5500-6200 p6000-6700"],
   ["yt", "2022+ (Core, nowa rama; w sprzedaży od połowy 2021)", "s5700-6300 ś6200-6900 d8500-9300 p9500-10800"],
@@ -145,7 +145,7 @@ await test("Baza: przy każdym paśmie zł zgadza się z euro (4,35)", () => {
 
 await test("Ogólna baza: trzy poprawione kategorie, jedna zasada XS / XXL, luzy nie odrzucają, ostatnie sprzedaże, zasady półek", () => {
   const c = KB.core;
-  assert.equal(KB.version, "12.2026");
+  assert.equal(KB.version, "12.2026-2");
   for (const x of ["marki BEZ własnego wpisu w bazie (Orbea Occam, Scott Genius", "2021+: 4000–5000 zł (≈920–1150 €)", 'karbon 27,5", 2017–2020 | sprzedaż PL 6500–8000 zł', "320–430 Wh), 2020–2023 | sprzedaż PL 6000–7500 zł",
     "(np. Bergamont Straitline) 3000–3800 zł", "Commencal Clash 9000 zł", "Trek Ticket 5800, 5900 i 6100 zł", "zwykły Canyon Stitched 4000 zł (kilka sztuk)", "ROZMIAR XXL I XS", "luzy w zawieszeniu i wgniecenia ramy → NIE odrzucaj",
     "PÓŁKI CENOWE — modele z cenami słaba / średnia / dobra / premium", "Aluminiowego nigdy nie przesuwaj na półkę wersji karbonowej", "pierwsza analiza: średnia, weryfikacja: słaba"]) assert.ok(c.includes(x), x);
@@ -169,7 +169,7 @@ await test("e-MTB: jedna cena na rower — ceny tylko w katalogu, reszta katalog
     assert.ok(!t(id).split("\n").some(l => /sprzedaż PL/.test(l) && /\bWh\b|Bosch|Shimano E|EP8|SyncDrive|Brose/.test(l)), `wpis marki bez cen e-MTB: ${id}`);
   for (const [id, x] of [["emtb_focus", "2021 6.8 Nine / Bosch | AL; Bosch CX gen.4 (BES2), 75/85 Nm; 625 Wh; Fox 34 Rhythm; damper Fox DPS; XT / SLX 12 | sprzedaż PL ~7 200 zł (widełki 6 300–8 100 zł) ≈1660 € (≈1450–1860 €)"],
     ["emtb_trek", "- 2018–2019 (np. Powerfly 5) | AL; Bosch CX gen.2, 75 Nm; 500 Wh; RS Judy Silver Air; Deore 10 | sprzedaż PL ~2 600 zł"], ["emtb_cube", "- 2020 | AL; Bosch CX gen.4 (BES2), 75/85 Nm; 500 Wh; Suntour XCM34, sprężyna; Deore | sprzedaż PL ~4 200 zł"],
-    ["emtb_specialized", "Levo HT (hardtail"], ["emtb_specialized", "Kenevo SL, 2022–2023"], ["emtb_focus", "Thron² 6.7 / 6.8 / 6.9 (2020–2024)"], ["emtb_giant", "Stance E+ | SyncDrive Sport"], ["emtb_cube", "Stereo Hybrid ONE44 / ONE77 (2025+"]]) assert.ok(t(id).includes(x), `${id}: ${x}`);
+    ["emtb_specialized", "Levo HT (hardtail"], ["emtb_specialized", "Kenevo SL, 2022–2023"], ["emtb_focus", "Thron² 6.7 / 6.8 / 6.9 (2020–2024)"], ["emtb_giant", "Stance E+ 1 / E+ 2 / bez podanej wersji | SyncDrive Sport"], ["emtb_giant", "Stance E+ 0 Pro / E+ 1 Pro | SyncDrive Pro"], ["emtb_cube", "Stereo Hybrid ONE44 / ONE77 (2025+"]]) assert.ok(t(id).includes(x), `${id}: ${x}`);
   assert.ok(!/Rail — e-MTB[\s\S]*profil: 5: 625 Wh/.test(t("emtb_trek")), "dawne wiersze Raila usunięte");
   assert.ok(t("ghost").includes("E-Riot Essential") && t("rocky_mountain").includes("Powerplay Alloy"), "marki bez katalogu e-MTB zachowują swoje ceny");
 });

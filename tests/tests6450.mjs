@@ -43,7 +43,7 @@ await test("Baza (wpisy wybierane do polecenia według modelu): najtańsze widel
   assert.match(html, /NAJTAŃSZE WIDELCE [^\n]*RST, Bolany, SR Suntour XCT \/ XCM \/ XCR \/ XCE, Zoom [^\n]*najwyżej ok\. 200 €/);
   assert.ok(!/SR Suntour, RST, RockShox Sektor/.test(html), "RST już nie w paśmie „słabszy widelec”");
   assert.match(html, /Stereo 140 HPC 29\\" \(2022\+\) \| karbon, Race \/ SLX \/ TM \| sprzedaż PL 5000–5500 zł/);
-  assert.match(html, /RAMA ROZSTRZYGA [^\n]*X-Wing albo 27,5" na zdjęciach = 2017–2019/);
+  assert.match(html, /RAMA ROZSTRZYGA [^\n]*X-Wing z linkami w ramie albo 27,5" na zdjęciach = 2017–2019/);
 });
 
 await test("Weryfikacja w CheapDev: Sonnet raz przestawiany na GPT-6.2 Sol; po zmianie ręcznej z powrotem — zostaje", async () => {
