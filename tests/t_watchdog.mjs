@@ -100,5 +100,12 @@ await test("Webhook spoza discord.com nie jest zapamiętywany", async () => {
   assert.equal(a.wd.state().webhook, null);
 });
 
+await test("v6.75: podgląd otwarty w innej przeglądarce nie wyłącza alarmu po zamkniętym skanerze; STOP w skanerze i w tej samej przeglądarce wyłącza", async () => {
+  const a = mk(), run = (o) => a.wd.heartbeat({ webhook: HOOK, ...o }), wait = async (min) => { for (let i = 0; i < min; i++) { a.adv(MIN); await a.wd.tick(); } };
+  await run({ running: true, okno: "okno-A", profil: "chrome" }); await a.wd.tick(); assert.deepEqual(await run({ running: false, okno: "okno-B", profil: "edge" }), { ok: true, ignored: true }); assert.equal(a.wd.state().hb.running, true); await wait(32); assert.equal(a.sent.length, 1); assert.match(a.sent[0].body.content, /skaner stoi/);
+  await run({ running: true, okno: "okno-C", profil: "chrome" }); assert.match(a.sent.at(-1).body.content, /znowu działa/); await run({ running: false, okno: "okno-D", profil: "chrome" }); await wait(40); assert.equal(a.sent.length, 2, "„Nie wznawiaj” w nowej karcie tej samej przeglądarki to świadomy STOP");
+  await run({ running: true, okno: "okno-E", profil: "chrome" }); await run({ running: false, okno: "okno-E", profil: "chrome" }); await wait(40); assert.equal(a.sent.length, 2); await run({ running: true }); await run({ running: false }); await wait(40); assert.equal(a.sent.length, 2, "starsza karta bez numeru okna działa jak dotąd");
+});
+
 console.log(results.join("\n"));
 if (results.some(r => r.startsWith("❌"))) process.exit(1);

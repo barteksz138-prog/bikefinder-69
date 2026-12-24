@@ -105,6 +105,15 @@ Laptop może sam zapisywać, co wisi na OLX: fulle od osób prywatnych za 1500�
 - Gdy OLX nie wpuści albo zmieni stronę, bot robi przerwę do 8:00 następnego dnia i pisze na kanale problemów. Po trzech takich dniach z rzędu wyłącza monitor. Gdy przez dobę nie dojdzie żadna strona (brak internetu), też daje znać.
 - Regulamin OLX zabrania przekazywania zebranych danych innym. Zostają w `data/rynek` na laptopie, a `/rynek` działa tylko u osoby zarządzającej serwerem.
 
+## Stan skanera na telefonie (v6.75)
+
+**`/skaner`** (albo „📡 Skaner” w nowym panelu) pokazuje, czy skaner działa i od kiedy, co teraz robi, ile ofert czeka na ocenę i na wysłanie, ile kosztowała AI w tym miesiącu, który dostawca ma przerwę i jaki był ostatni błąd. Przyciski: **📜 Dziennik** (ze starszymi stronami), **🔴 Błędy**, **📋 Oceny** (12 ostatnich z linkami), **⏳ Kolejka** i **🔄 Odśwież**.
+
+- Działa wszędzie, gdzie masz Discorda, też poza domem. Laptop nie jest przy tym widoczny z sieci.
+- Wiadomość widzisz tylko Ty; polecenie działa u osoby z „Zarządzanie serwerem”.
+- „🟡 Ostatni znak 5 minut temu” znaczy, że laptop zasnął albo okno skanera się zawiesiło. Gdy potrwa to 30 minut, przyjdzie też zwykłe „🔴 skaner stoi”.
+- „🟡 Czekam na znak od skanera” widać do minuty po obudzeniu laptopa i po aktualizacji programu.
+
 ## Przewoźnicy (v6.61, v6.74)
 
 - **🚚 Transport** pod okazją pokazuje (tylko klikającemu) zapytanie do skopiowania i przewoźników dobranych do kodu pocztowego odbioru: telefon, WhatsApp z wpisaną treścią, dni powrotu z Niemiec i cenę, jeśli jest znana. Niżej są wyszukiwania na Facebooku, OLX i Clicktrans oraz **📝 Post na Facebooka** do wklejenia na grupy.

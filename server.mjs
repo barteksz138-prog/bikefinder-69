@@ -4,6 +4,7 @@
 // Dodatkowo:
 //  - /api/migrate — przeniesienie pamięci skanera (localStorage) ze starej strony na Vercelu,
 //  - /api/backup — codzienna kopia pamięci skanera w data/kopie (v6.55),
+//  - /api/skaner — które okno skanuje (tylko jedno naraz) i stan skanera do podglądu (v6.75),
 //  - samoaktualizacja co 10 min z GitHuba (paczka tar.gz, bez Gita),
 //  - log do logs/server.log.
 import http from "node:http";
@@ -82,6 +83,37 @@ export const scrapePage = async (url) => {
   });
 };
 
+// ── v6.75: blokada jednego skanera i jego stan do wglądu (lib/scanner.mjs) — też ładowane dynamicznie ──
+const SCANNER_FILE = path.join(ROOT, "lib", "scanner.mjs");
+let scannerPromise = null;
+export const loadScanner = () => {
+  if (!scannerPromise) {
+    scannerPromise = (async () => {
+      if (!fs.existsSync(SCANNER_FILE)) return null;
+      const m = await import(pathToFileURL(SCANNER_FILE).href);
+      return m.createScanner({ dataDir: DATA_DIR, logDir: LOG_DIR, log });
+    })().catch((e) => { log(`skaner: nie wczytano modułu blokady — ${e?.message || e}`); scannerPromise = null; return null; });
+  }
+  return scannerPromise;
+};
+
+// ── v6.75: alerty już wysłane (lib/sent.mjs) ──
+const SENT_FILE = path.join(ROOT, "lib", "sent.mjs");
+let sentPromise = null;
+const loadSent = () => {
+  if (!sentPromise) {
+    sentPromise = (async () => {
+      if (!fs.existsSync(SENT_FILE)) return null;
+      const m = await import(pathToFileURL(SENT_FILE).href);
+      return { ...m.createSent({ dataDir: DATA_DIR, log }), keyOf: m.alertKey };
+    })().catch((e) => { log(`wysłane alerty: nie wczytano modułu — ${e?.message || e}`); sentPromise = null; return null; });
+  }
+  return sentPromise;
+};
+const LOST = { ok: false, status: 409, lost: true, error: "Skanuje teraz inne okno, więc to nic nie wysyła." };
+// Okno, które straciło blokadę (np. spało, a skanować zaczęło inne), nie wyśle już alertu ani nie zmieni ustawień bota
+const lostLock = async (body) => typeof body?.okno === "string" && (await loadScanner())?.allows(body.okno) === false;
+
 // ── v6.41: bot Discord (lib/discord-service.mjs) — ładowany dynamicznie: brak pliku (np. pierwsza aktualizacja
 // starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
 const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
@@ -91,7 +123,7 @@ export const loadBot = () => {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
       const m = await import(pathToFileURL(BOT_FILE).href);
-      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage });
+      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, scanner: await loadScanner() });
     })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
   }
   return botPromise;
@@ -136,6 +168,8 @@ async function handleHeartbeat(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false });
   if (!localOnly(req, res)) return;
   const body = await readJsonBody(req, res); if (!body) return;
+  // v6.75: o tym, czy skaner działa, mówi tylko okno, które skanuje; „zatrzymany” z podglądu w innej przeglądarce wyłączałby powiadomienie „skaner stoi”
+  if (typeof body.okno === "string" && (await loadScanner())?.allows(body.okno) === false) return res.status(200).json({ ok: true, ignored: true });
   const wd = await loadWatchdog();
   return res.status(200).json(wd ? await wd.heartbeat(body) : { ok: false, error: "moduł powiadomień niedostępny" });
 }
@@ -161,6 +195,24 @@ async function handleBackup(req, res, url) {
   if (text == null) return res.status(404).json({ ok: false, error: "Nie ma takiej kopii" });
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   return res.status(200).end(text);
+}
+// v6.75: POST { action: take | keep | free, id } — okno skanera bierze, odnawia i oddaje blokadę; GET — kto skanuje i jego stan (?patrze=1 = ktoś patrzy, ?mam=N = bez powtarzania tego samego)
+async function handleScanner(req, res, url) {
+  if (!localOnly(req, res)) return;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  if (req.method !== "GET" && req.method !== "POST") return res.status(405).json({ ok: false });
+  let body = null;
+  if (req.method === "POST") {
+    try { body = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString("utf8")); if (!body || typeof body !== "object") throw new Error("nie obiekt"); }
+    catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, error: e.code === 413 ? e.message : "Niepoprawny JSON" }); }
+  }
+  const scanner = await loadScanner();
+  if (!scanner) return res.status(503).json({ ok: false, error: "Moduł blokady niedostępny." });
+  res.setHeader("Cache-Control", "no-store");
+  const q = (k) => url.searchParams.get(k);
+  if (!body) return res.status(200).json(scanner.view({ id: q("okno"), profile: q("profil"), have: Number(q("mam")) || 0, watch: q("patrze") === "1" }));
+  if (!["take", "keep", "free"].includes(body.action)) return res.status(400).json({ ok: false, error: "Nieznana akcja" });
+  return res.status(200).json(scanner[body.action](body));
 }
 // v6.44: uwagi i prompty z Discorda (do odczytu przez Claude z karty skanera); POST { id, done } — oznaczenie jako załatwione
 async function handleNotes(req, res, url) {
@@ -239,10 +291,15 @@ async function handleBridge(req, res) {
   let body;
   try { body = JSON.parse((await readBody(req, 256 * 1024)).toString("utf8") || "{}"); }
   catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, status: 400, error: "Niepoprawny JSON" }); }
+  if (["publish", "config"].includes(body?.action) && await lostLock(body)) return res.status(409).json(body.action === "publish" ? LOST : { ...LOST, error: "Skanuje inne okno i to ono ustawia bota." });
   const bot = await loadBot();
   if (!bot) return res.status(503).json({ ok: false, status: 503, error: "Moduł bota Discord niedostępny — poczekaj na aktualizację serwera (do 10 min)." });
-  const [code, out] = await bot.bridge(body);
-  return res.status(code).json(out);
+  const sent = body?.action === "publish" ? await loadSent() : null, key = sent?.keyOf(body.alert);
+  let reply = null;
+  const send = async () => { reply = await bot.bridge(body); return reply[1]?.ok === true; };
+  if (!key) await send();
+  else if (await sent.once(key, send) === "duplicate") return res.status(200).json({ ok: true, status: 200, duplicate: true });
+  return res.status(reply[0]).json(reply[1]);
 }
 
 // v6.64: tłumacz rozmowy ze sprzedawcą — karta skanera wisi na tym zapytaniu, aż ktoś na Discordzie wklei wiadomość
@@ -339,7 +396,7 @@ export const server = http.createServer(async (req, res) => {
   inFlight++;
   res.on("close", () => {
     inFlight--;
-    if (url.pathname.startsWith("/api/")) log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started} ms`);
+    if (url.pathname.startsWith("/api/") && !(url.pathname === "/api/skaner" && res.statusCode < 400)) log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started} ms`);
     if (restartWanted && inFlight === 0) restartNow();
   });
   try {
@@ -350,11 +407,21 @@ export const server = http.createServer(async (req, res) => {
         try { req.body = raw.length ? JSON.parse(raw.toString("utf8")) : {}; } catch { return res.status(400).json({ error: "Niepoprawny JSON" }); }
       }
       const handler = await loadHandler(name);
+      if (name === "discord" && req.method === "POST") { // v6.75: webhooki — ta sama kontrola okna i powtórzeń co przy bocie
+        if (await lostLock(req.body)) return res.status(409).json(LOST);
+        const sent = await loadSent(), key = sent?.keyOf(req.body?.alert);
+        if (key) {
+          const json = res.json; let ok = false; res.json = (o) => { ok = o?.ok === true; return json(o); };
+          if (await sent.once(key, async () => { await handler(req, res); return ok; }) === "duplicate") return json({ ok: true, status: 200, duplicate: true });
+          return;
+        }
+      }
       return await handler(req, res);
     }
     if (url.pathname === "/api/migrate") return await handleMigrate(req, res, url);
     if (url.pathname === "/api/discord-bridge") return await handleBridge(req, res);
     if (url.pathname === "/api/heartbeat") return await handleHeartbeat(req, res);
+    if (url.pathname === "/api/skaner") return await handleScanner(req, res, url); // v6.75
     if (url.pathname === "/api/uwagi") return await handleNotes(req, res, url);
     if (url.pathname === "/api/backup") return await handleBackup(req, res, url);
     if (url.pathname === "/api/okazje") return await handleDeals(req, res, "deals");
@@ -368,7 +435,7 @@ export const server = http.createServer(async (req, res) => {
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {
       const n = Math.min(2000, Math.max(1, Number(url.searchParams.get("lines")) || 200));
-      let text = ""; try { text = fs.readFileSync(LOG_FILE, "utf8"); } catch {}
+      let text = ""; try { text = fs.readFileSync(url.searchParams.get("co") === "skaner" ? path.join(LOG_DIR, "skaner.log") : LOG_FILE, "utf8"); } catch {} // v6.75: ?co=skaner = dziennik skanera
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       return res.status(200).end(text.split("\n").slice(-n - 1).join("\n"));
     }
