@@ -4,6 +4,7 @@
 // Dodatkowo:
 //  - /api/migrate — przeniesienie pamięci skanera (localStorage) ze starej strony na Vercelu,
 //  - /api/backup — codzienna kopia pamięci skanera w data/kopie (v6.55),
+//  - /api/tlo — skaner w ukrytym oknie Chrome: przeniesienie, powrót, start i stop (v6.76),
 //  - /api/skaner — które okno skanuje (tylko jedno naraz) i stan skanera do podglądu (v6.75),
 //  - samoaktualizacja co 10 min z GitHuba (paczka tar.gz, bez Gita),
 //  - log do logs/server.log.
@@ -97,6 +98,22 @@ export const loadScanner = () => {
   return scannerPromise;
 };
 
+// ── v6.76: skaner w ukrytym oknie Chrome (lib/background.mjs) — też ładowane dynamicznie ──
+const BACKGROUND_FILE = path.join(ROOT, "lib", "background.mjs");
+let backgroundPromise = null;
+export const loadBackground = () => {
+  if (!backgroundPromise) {
+    backgroundPromise = (async () => {
+      const scanner = await loadScanner();
+      if (!scanner || !fs.existsSync(BACKGROUND_FILE)) return null;
+      const m = await import(pathToFileURL(BACKGROUND_FILE).href);
+      const test = JSON.parse(process.env.DDF_TLO_TEST || "{}"); // tylko w testach: krótsze czasy
+      return m.createBackground({ dataDir: DATA_DIR, port: PORT, scanner, log, notify: async (text) => (await loadWatchdog())?.notify(text), ms: test, ...(test.tick ? { tickMs: test.tick } : {}) });
+    })().catch((e) => { log(`skaner w tle: nie wczytano modułu — ${e?.message || e}`); backgroundPromise = null; return null; });
+  }
+  return backgroundPromise;
+};
+
 // ── v6.41: bot Discord (lib/discord-service.mjs) — ładowany dynamicznie: brak pliku (np. pierwsza aktualizacja
 // starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
 const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
@@ -106,7 +123,7 @@ export const loadBot = () => {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
       const m = await import(pathToFileURL(BOT_FILE).href);
-      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, scanner: await loadScanner() });
+      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, scanner: await loadScanner(), background: await loadBackground() });
     })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
   }
   return botPromise;
@@ -119,7 +136,8 @@ const loadWatchdog = () => {
     wdPromise = (async () => {
       if (!fs.existsSync(WATCHDOG_FILE)) return null;
       const m = await import(pathToFileURL(WATCHDOG_FILE).href);
-      return m.createWatchdog({ dataDir: DATA_DIR, log, getBot: loadBot });
+      const background = await loadBackground();
+      return m.createWatchdog({ dataDir: DATA_DIR, log, getBot: loadBot, inBackground: () => background?.isOn() === true });
     })().catch((e) => { log(`watchdog: nie wczytano modułu — ${e?.message || e}`); wdPromise = null; return null; });
   }
   return wdPromise;
@@ -193,9 +211,27 @@ async function handleScanner(req, res, url) {
   if (!scanner) return res.status(503).json({ ok: false, error: "Moduł blokady niedostępny." });
   res.setHeader("Cache-Control", "no-store");
   const q = (k) => url.searchParams.get(k);
-  if (!body) return res.status(200).json(scanner.view({ id: q("okno"), profile: q("profil"), have: Number(q("mam")) || 0, watch: q("patrze") === "1" }));
+  if (!body) return res.status(200).json({ ...scanner.view({ id: q("okno"), profile: q("profil"), have: Number(q("mam")) || 0, watch: q("patrze") === "1" }), tlo: (await loadBackground())?.status() || null });
   if (!["take", "keep", "free"].includes(body.action)) return res.status(400).json({ ok: false, error: "Nieznana akcja" });
   return res.status(200).json(scanner[body.action](body));
+}
+// v6.76: skaner w tle. „start” przynosi, a „stop” oddaje pamięć skanera razem z kluczami, więc odpowiadamy tylko własnej stronie: ten sam adres i port, z którego przyszło zapytanie
+async function handleBackground(req, res, url) {
+  const host = req.headers.host || "";
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host) || (req.headers.origin && req.headers.origin !== `http://${host}`)) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  res.setHeader("Cache-Control", "no-store");
+  if (url.pathname === "/api/tlo/pusta") { res.setHeader("Content-Type", "text/html; charset=utf-8"); return res.status(200).end("<!DOCTYPE html><title>DirtDealFinder</title>"); } // tu serwer wpisuje pamięć, zanim ruszy skaner
+  const bg = await loadBackground();
+  if (!bg) return res.status(503).json({ ok: false, error: "Moduł skanera w tle niedostępny." });
+  if (req.method === "GET") return res.status(200).json({ ok: true, ...bg.status() });
+  if (req.method !== "POST") return res.status(405).json({ ok: false });
+  if (!req.headers.origin) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  let body;
+  try { body = JSON.parse((await readBody(req, MAX_MIGRATE_BODY)).toString("utf8")); if (!body || typeof body !== "object") throw new Error("nie obiekt"); }
+  catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, error: e.code === 413 ? e.message : "Niepoprawny JSON" }); }
+  const todo = { start: () => bg.start(body.memory), stop: () => bg.stop(), received: () => bg.received(), undo: () => bg.undo(), run: () => bg.run(body.on === true) }[body.action];
+  if (!todo) return res.status(400).json({ ok: false, error: "Nieznana akcja" });
+  return res.status(200).json(await todo());
 }
 // v6.44: uwagi i prompty z Discorda (do odczytu przez Claude z karty skanera); POST { id, done } — oznaczenie jako załatwione
 async function handleNotes(req, res, url) {
@@ -393,6 +429,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/discord-bridge") return await handleBridge(req, res);
     if (url.pathname === "/api/heartbeat") return await handleHeartbeat(req, res);
     if (url.pathname === "/api/skaner") return await handleScanner(req, res, url); // v6.75
+    if (url.pathname === "/api/tlo" || url.pathname === "/api/tlo/pusta") return await handleBackground(req, res, url); // v6.76
     if (url.pathname === "/api/uwagi") return await handleNotes(req, res, url);
     if (url.pathname === "/api/backup") return await handleBackup(req, res, url);
     if (url.pathname === "/api/okazje") return await handleDeals(req, res, "deals");
@@ -469,11 +506,12 @@ export function applyFiles(files, root = ROOT) {
   return changed;
 }
 let restarting = false;
-function restartNow() {
+async function restartNow() {
   if (restarting) return;
   if (restartWait() > 0) { setTimeout(restartNow, restartWait()); return; }
   restarting = true;
   log("aktualizacja: restart serwera (start.bat uruchomi go ponownie)");
+  try { await (await backgroundPromise)?.shutdown(20000); } catch (e) { log(`skaner w tle: ${e?.message || e}`); } // v6.76: ukryte okno zapisuje pamięć i wstanie z nowym serwerem
   server.close(); setTimeout(() => process.exit(0), 500);
 }
 export async function checkForUpdate() {
@@ -505,14 +543,16 @@ if (isMain) {
     if (e.code === "EADDRINUSE") { log(`Port ${PORT} jest zajęty — serwer już działa? Zamykam ten.`); process.exit(2); }
     log(`BŁĄD serwera: ${e.message}`); process.exit(1);
   });
+  const background = await loadBackground(); // v6.76: przed pierwszym zapytaniem, żeby karta z autostartem nie zajęła miejsca skanera w tle
   server.listen(PORT, HOST, () => {
     log(`DirtDealFinder działa: http://localhost:${PORT}  (wersja ${readVersion().sha?.slice(0, 7) || "z dysku"})`);
+    background?.resume(); // v6.76: skaner w tle wstaje razem z serwerem
     loadBot(); // v6.41: bot Discord łączy się sam, gdy jest włączony w ustawieniach (data/discord-bot.json)
     // v6.44: co minutę „żyję” + raport po przerwie (pierwsze sprawdzenie po 20 s — bot zdąży się połączyć)
     const wdTick = async () => { try { const wd = await loadWatchdog(); if (wd) await wd.tick(); } catch (e) { log(`watchdog: ${e?.message || e}`); } };
     setTimeout(wdTick, 20000); setInterval(wdTick, 60000);
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
-      try { process.on(sig, async () => { try { const wd = await loadWatchdog(); if (wd) await wd.shutdown(sig === "SIGINT" ? "zatrzymanie ręczne" : "zamykanie systemu"); } finally { process.exit(0); } }); } catch {}
+      try { process.on(sig, async () => { try { const wd = await loadWatchdog(); await Promise.allSettled([wd?.shutdown(sig === "SIGINT" ? "zatrzymanie ręczne" : "zamykanie systemu"), backgroundPromise?.then((bg) => bg?.shutdown(6000))]); } finally { process.exit(0); } }); } catch {}
     }
     if (AUTO_UPDATE) { setTimeout(checkForUpdate, 15000); setInterval(checkForUpdate, UPDATE_EVERY_MS); }
   });
