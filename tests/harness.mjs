@@ -35,7 +35,8 @@ export const getBrowser = async () => (browser ||= await chromium.launch());
 export const closeBrowser = async () => { if (browser) await browser.close(); };
 
 // world: { search(bikeKey, n, st) -> [cards], detail(id, st) -> {desc, price?} | {status}, ai(body, st) -> json | {status, json}, discord(body, st) -> {ok,status,...} }
-export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
+// v6.70: world.version(n, st) → odpowiedź /api/version (brak = 404, jak na Vercelu); world.page(html, n) → strona podana przy n-tym wejściu; test → window.__DDF_TEST od pierwszego wejścia
+export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
   const b = await getBrowser();
   const ctx = keepContext || await b.newContext({ viewport: { width: 1300, height: 900 } });
   const page = await ctx.newPage();
@@ -46,7 +47,15 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
     const url = req.url();
     if (url.includes("cdnjs") && url.includes("react") && !url.includes("react-dom")) return route.fulfill({ body: shim, contentType: "text/javascript" });
     if (url.includes("cdnjs")) return route.fulfill({ body: "", contentType: "text/javascript" });
-    if (url === "http://app.localhost/") return route.fulfill({ body: html, contentType: "text/html" });
+    if (url === "http://app.localhost/") {
+      const nav = req.isNavigationRequest(); if (nav) st.pageLoads = (st.pageLoads || 0) + 1;
+      const r = world?.page ? world.page(html, st.pageLoads, nav) : html;
+      return route.fulfill(typeof r === "string" ? { body: r, contentType: "text/html" } : r);
+    }
+    if (url === "http://app.localhost/api/version" && world?.version) {
+      st.versionAsks = (st.versionAsks || 0) + 1;
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(world.version(st.versionAsks, st)) });
+    }
     if (url.startsWith("http://app.localhost/api/scrape")) {
       const target = decodeURIComponent(new URL(url).searchParams.get("url"));
       if (target.includes("/s-anzeige/")) {
@@ -114,6 +123,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext }) {
       }
     }, { c: fullCfg, extra: ls });
   }
+  if (test) await page.addInitScript((t) => { window.__DDF_TEST = t; }, test);
   await page.goto("http://app.localhost/");
   await page.waitForTimeout(300);
   const api = {

@@ -44,6 +44,16 @@ export const log = (msg) => {
 // ── Wersja (sha z GitHuba) ──
 const VERSION_FILE = path.join(DATA_DIR, "version.json");
 const readVersion = () => { try { return JSON.parse(fs.readFileSync(VERSION_FILE, "utf8")); } catch { return {}; } };
+// v6.70: wersja strony, którą ten serwer teraz poda (APP_VERSION z public/index.html) — karta skanera porównuje ją ze swoją i odświeża się sama
+const PAGE_FILE = path.join(ROOT, "public", "index.html");
+let pageSeen = null;
+const pageVersion = () => {
+  try {
+    const { mtimeMs, size } = fs.statSync(PAGE_FILE), key = `${mtimeMs}:${size}`;
+    if (pageSeen?.key !== key) pageSeen = { key, app: fs.readFileSync(PAGE_FILE, "utf8").match(/const APP_VERSION = "([^"\n]{1,60})"/)?.[1] || null };
+    return pageSeen.app;
+  } catch { return null; }
+};
 
 // ── Handlery API: ładowane na nowo po aktualizacji (import z ?v=…), bez restartu serwera ──
 let handlerGen = 0;
@@ -335,7 +345,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/magazyn") return await handleStock(req, res); // v6.67
     if (url.pathname === "/api/proba") return await handleTry(req, res); // v6.69
     if (url.pathname === "/api/wzorce") return await handleDeals(req, res, "patterns"); // v6.67
-    if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), port: PORT, local: true });
+    if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), app: pageVersion(), restarting: restartWanted, port: PORT, local: true });
     // Ostatnie linie logu serwera — do podglądu z karty skanera (serwer słucha tylko na tym komputerze)
     if (url.pathname === "/api/log") {
       const n = Math.min(2000, Math.max(1, Number(url.searchParams.get("lines")) || 200));

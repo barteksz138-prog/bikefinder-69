@@ -8,7 +8,7 @@ Szczegółowa wiedza (HTML Kleinanzeigen, przebieg analizy, decyzje, historia we
 - **Najpierw ustalamy plan, zakres i rozwiązanie. Kod dopiero na wyraźne polecenie** („rób”, „koduj”, „wdrażaj”). Nie zaczynaj zmian z własnej inicjatywy.
 - Zmiany zawsze na **osobnej gałęzi + pull request**. Nigdy nie wysyłaj prosto na `main`. **Od 23.12.2026 Claude sam scala swoje PR-y** (decyzja właściciela: „sam scalaj i sam odświeżaj”), ale tylko gdy przeszły wszystkie testy, a zakres był wcześniej ustalony; po scaleniu pisze, co weszło. Cudzych i starych PR-ów (np. #31, #48) nie rusza. Od v6.39 serwer na laptopie sam pobiera nową wersję z `main` (do 10 min), wcześniej wdrażał ją Vercel.
 - Przed PR: podbij `APP_VERSION` w `public/index.html`, uruchom testy (`node tests/run-all.mjs`), dopisz testy na nowe zachowanie.
-- Po scaleniu Claude sam odświeża kartę skanera (decyzja z 23.12.2026) i sprawdza wersję oraz log. Autostart wznawia skanowanie, jeśli działało. Bez dostępu do Chrome właściciela prosi go o odświeżenie.
+- Po scaleniu karta skanera odświeża się sama (od v6.70: w przerwie między przeglądami, gdy laptop ma już nową wersję, a nikt nie używa karty od 10 min). Claude sprawdza potem wersję i log; może też odświeżyć kartę od razu (decyzja z 23.12.2026). Autostart wznawia skanowanie, jeśli działało.
 - Gdy coś jest niepewne (np. HTML Kleinanzeigen) — sprawdź na żywo (Chrome / proxy `/api/scrape`), nie zgaduj.
 
 ## Pliki

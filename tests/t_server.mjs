@@ -43,7 +43,10 @@ assert.equal(r.status, 400); assert.match((await r.json()).error, /apiKey/);
 r = await fetch(`${BASE}/api/nieznane`);
 assert.equal(r.status, 404);
 r = await fetch(`${BASE}/api/version`);
-assert.equal((await r.json()).local, true);
+{ // v6.70: wersja strony, którą serwer poda — karta skanera porównuje ją ze swoją
+  const v = await r.json(), page = await (await fetch(`${BASE}/`)).text(); assert.equal(v.local, true); assert.equal(v.restarting, false);
+  assert.match(v.app, /^v\d+\.\d+ \(\d{4}-\d\d-\d\d\)$/); assert.ok(page.includes(`APP_VERSION = "${v.app}"`), "ta sama wersja co w podawanej stronie");
+}
 r = await fetch(`${BASE}/api/log?lines=5`);
 assert.equal(r.status, 200); assert.match(await r.text(), /\/api\/(discord|scrape|gemini) \d{3}/, "log zapytań");
 

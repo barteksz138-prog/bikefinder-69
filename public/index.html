@@ -1498,6 +1498,9 @@ const JOB_AGING_MS = 15 * 60 * 1000;
 // Strony ogłoszeń dalej idą po jednej (kaSlot). Dostawcy nie podają, czy przyjmują dwa zapytania naraz — po odmowie (HTTP 429)
 // skaner sam wraca na godzinę do jednej analizy, a odrzucone zapytanie czeka na swoją kolej u tego samego dostawcy.
 const AI_WORKERS = 2;
+// v6.70: karta odświeża się sama po nowej wersji
+const UPDATE_QUIET_MS = 10 * 60 * 1000;           // nie w ciągu 10 min od ostatniego kliknięcia albo klawisza w karcie
+const UPDATE_DRAIN_MS = 6 * 60 * 1000;            // tyle najwyżej czekamy, aż wykonawcy AI skończą zaczęte oferty
 const PARALLEL_OFF_MS = 60 * 60 * 1000;
 const RELAY_BUSY_RE = /HTTP 429|too many (?:concurrent |parallel )?requests|(?:concurren|parallel)\w* (?:request|limit|call|connection)|одновременн|слишком много запросов/i;
 const EMPTY_SUSPICIOUS_MIN_CARDS = 5;
@@ -2388,7 +2391,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.69 (2026-12-24)";
+const APP_VERSION = "v6.70 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3018,12 +3021,13 @@ function App() {
     const el = logBoxRef.current;
     if (el && logAtBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [logs]);
+  const saveResultsRef = useRef(null); // v6.70: zapis od razu, bez sekundy zwłoki — tuż przed samodzielnym odświeżeniem karty
   useEffect(() => {
-    const t = setTimeout(() => {
+    const save = saveResultsRef.current = () => {
       const slimA = (a) => { const o = { ...a }; delete o._first; if (typeof o.krotki_opis === "string") o.krotki_opis = o.krotki_opis.slice(0, 700); return o; };
       const arr = results.slice(0, RESULTS_MAX).map(r => ({ id: r.id, status: r.status, timestamp: r.timestamp, at: r.at, listing: slimListing(r.listing), analysis: slimA(r.analysis || {}) }));
       try { localStorage.setItem("ddf_results", JSON.stringify(arr)); } catch { try { localStorage.setItem("ddf_results", JSON.stringify(arr.slice(0, 50))); } catch {} }
-    }, 1000);
+    }, t = setTimeout(save, 1000);
     return () => clearTimeout(t);
   }, [results]);
 
@@ -6423,7 +6427,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const release = () => { if (mine != null) { busy.delete(mine); mine = null; } };
     // v6.66: tymczasem drugi wykonawca trafił na brak środków albo serię błędów, albo ten (drugi) ma już nie pracować
     const halted = () => cb.halted || cycleBudgetRef.current?.halted === true; // także w cyklu, który zaczął się w międzyczasie
-    const stopNow = () => halted() || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
+    const stopNow = () => drainRef.current || halted() || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
     try {
       for (const job of candidates) {
         release();
@@ -7579,7 +7583,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     return seen ? { notRated: seen } : null;
   };
   discordWorkerRef.current = async (cb) => {
-    if (!botMode || Date.now() < bridgeNextPollRef.current || cb.halted) return;
+    if (!botMode || drainRef.current || Date.now() < bridgeNextPollRef.current || cb.halted) return;
     bridgeNextPollRef.current = Date.now() + 15000;
     const claim = await callDiscordBridge("claim");
     if (!runningRef.current || !claim.ok || !claim.job) return;
@@ -7646,6 +7650,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // Działa też przy zatrzymanym skanowaniu i obok trwającej analizy; ci sami dostawcy i ten sam budżet.
   // v6.68: tą samą kolejką idzie ogłoszenie na OLX (job.kind === "olx") — z cennikiem dobranym jak do analizy
   const replyWorkerRef = useRef(null);
+  const askBusyRef = useRef(0); // v6.70: zlecenia z Discorda w toku (tłumacz, ogłoszenie, „Sprawdź rower”) — w ich trakcie karta się nie odświeża
   replyWorkerRef.current = async (job) => {
     const done = (r) => callDiscordBridge("reply-done", { id: job.id, lease: job.lease, ...r }), olx = job.kind === "olx", what = olx ? "Ogłoszenie na OLX" : "Przetłumacz";
     try {
@@ -7691,7 +7696,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           r = resp.ok ? await resp.json() : { ok: false };
         } catch {}
         if (stop.signal.aborted) return;
-        if (r?.ok && r.job) await replyWorkerRef.current?.(r.job);
+        if (r?.ok && r.job) { askBusyRef.current++; try { await replyWorkerRef.current?.(r.job); } finally { askBusyRef.current--; } }
         else if (!r?.ok) await new Promise(res => setTimeout(res, r ? 60000 : 5000)); // starszy serwer albo jego restart
       }
     })();
@@ -7702,8 +7707,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       const cb = cycleBudgetRef.current;
       if (cb && (slot === 0 || parallelOn())) {
         // v6.4 (B1): nie wersja z chwili Startu; v6.66: „Sprawdź rower” mogło potrwać — oferty z kolejki już na liczniku bieżącego cyklu
-        try { await discordWorkerRef.current?.(cb); await runStage2Ref.current(cycleBudgetRef.current || cb, { worker: true, slot }); }
-        catch (e) { if (runningRef.current) addLog(`❌ Nieoczekiwany błąd analizy w tle: ${e?.message || e} — oferty zostają w kolejce`, "error"); }
+        try {
+          askBusyRef.current++; try { await discordWorkerRef.current?.(cb); } finally { askBusyRef.current--; }
+          await runStage2Ref.current(cycleBudgetRef.current || cb, { worker: true, slot });
+        } catch (e) { if (runningRef.current) addLog(`❌ Nieoczekiwany błąd analizy w tle: ${e?.message || e} — oferty zostają w kolejce`, "error"); }
       }
       if (!runningRef.current) break;
       await new Promise(res => { const w = () => { aiWakersRef.current.delete(w); res(); }; aiWakersRef.current.add(w); setTimeout(w, 1000); });
@@ -7776,6 +7783,54 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     return () => { alive = false; clearInterval(t); };
   }, [running, statusWebhook, discordWebhook, discordThread]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── v6.70 (właściciel, 23.12.2026: „sam odświeżaj”): KARTA ODŚWIEŻA SIĘ SAMA PO NOWEJ WERSJI ──
+  // Serwer na laptopie pobiera nową wersję z GitHuba, ale otwarta karta do odświeżenia działa na starej. Dlatego w przerwie między skanami karta pyta
+  // serwer, jaką wersję strony poda. Gdy inną niż jej własna: wykonawcy AI kończą zaczęte oferty (nowych nie biorą), stan idzie do pamięci,
+  // karta się odświeża, a autostart wznawia skanowanie. Przy zatrzymanym skanerze to samo robi zegar co 2 min (skaner zostaje zatrzymany).
+  const drainRef = useRef(false);    // true = wykonawcy AI nie biorą następnych ofert
+  const autorunOn = () => { try { return localStorage.getItem("ddf_autorun") === "1"; } catch { return false; } }; // nikt nie wcisnął STOP
+  const lastTouchRef = useRef(0);    // ostatnie kliknięcie, klawisz albo przewinięcie w tej karcie
+  // Wersja, na którą warto teraz przejść, albo null: ta sama, serwer właśnie się restartuje, ktoś używa karty, na tę wersję już raz przeszliśmy
+  const newerVersion = async () => {
+    if (Date.now() - lastTouchRef.current < testOverride("updateQuietMs", UPDATE_QUIET_MS)) return null;
+    try {
+      const r = await fetch("/api/version", { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      const v = r.ok ? await r.json() : null;
+      if (!v?.local || !v.app || v.restarting || v.app === APP_VERSION) return null;
+      return sessionStorage.getItem("ddf_reloaded_to") === v.app ? null : v.app;
+    } catch { return null; } // brak serwera, stara wersja na Vercelu, przeglądarka bez sessionStorage
+  };
+  const finishForReload = async (next) => {
+    addLog(`🔁 Na laptopie jest nowa wersja ${next.split(" ")[0]} — kończę zaczęte analizy i odświeżam kartę`, "info");
+    drainRef.current = true;
+    for (const since = Date.now(); runningRef.current && Date.now() - since < UPDATE_DRAIN_MS && (busyJobsRef.current.size > 0 || askBusyRef.current > 0);) await sleep(1000);
+    if (runningRef.current && (await newerVersion()) === next) return true;
+    drainRef.current = false; // w tym czasie STOP, restart serwera albo właściciel wrócił do karty
+    return false;
+  };
+  // Na końcu sprawdzamy, czy serwer naprawdę poda tę stronę — inaczej zamiast skanera zostałby w karcie błąd „nie można połączyć”
+  const reloadTo = async (next) => {
+    try {
+      const r = await fetch("/", { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (!r.ok || !(await r.text()).includes(`APP_VERSION = "${next}"`)) return false;
+      sessionStorage.setItem("ddf_reloaded_to", next);
+    } catch { return false; }
+    saveResultsRef.current?.();
+    location.reload();
+    return true;
+  };
+  useEffect(() => {
+    const touch = () => { lastTouchRef.current = Date.now(); }, kinds = ["pointerdown", "keydown", "wheel"];
+    for (const k of kinds) window.addEventListener(k, touch, { capture: true, passive: true });
+    const free = () => !runningRef.current && !startingRef.current && !autostartTimerRef.current && askBusyRef.current === 0;
+    const t = setInterval(async () => {
+      if (!free()) return;
+      const next = await newerVersion();
+      if (next && free()) await reloadTo(next);
+    }, testOverride("updateEveryMs", 2 * 60 * 1000));
+    return () => { clearInterval(t); for (const k of kinds) window.removeEventListener(k, touch, { capture: true }); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── Continuous loop ────────────────────────────────────────────────────
   const startLoop = async () => {
     if (!hasAiRoute(geminiModel)) { addLog(`❌ ${noAiRouteMsg(geminiModel, "an")}`, "error"); setTab("settings"); return; }
@@ -7784,7 +7839,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (botMode) {
       const bridge = await callDiscordBridge("config", { setup: discordBot, buyer: { ...buyer, rate: plnRate } });
       setBotStatus(bridge);
-      if (!bridge.ok) { addLog("❌ Bot Discord: " + describeDiscordError(bridge), "error"); setTab("settings"); return; }
+      if (!bridge.ok) { addLog("❌ Bot Discord: " + describeDiscordError(bridge), "error"); setTab("settings"); botNotReadyRef.current = true; return; }
       bridgeChannelsRef.current = bridge.channels;
     } else if (!discordWebhook) { addLog("❌ Brak ustawień Discord", "error"); setTab("settings"); return; }
     if (runningRef.current || startingRef.current) return;
@@ -7811,7 +7866,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (kbDupCount > 0) addLog(`ℹ️ ${kbDupCount} przypiętych wpisów „BAZA CEN — …” to stare kopie bazy wbudowanej — nie wysyłam ich do AI (możesz je usunąć: Chat → 📌 Baza wiedzy)`, "info");
     addLog("🚀 Uruchamiam skanowanie — wyszukiwania sprawdzane pierwszy raz tylko zapamiętują istniejące oferty; po przerwie do 24 h analizuję wszystko, co się w tym czasie pojawiło (po dłuższej — tylko oferty z ostatnich 24 h)", "success");
 
-    let n = 1;
+    let n = 1, reloadNext = null; // v6.70
+    drainRef.current = false;
     cycleBudgetRef.current = null;
     busyJobsRef.current.clear();
     const workerDone = Promise.allSettled(Array.from({ length: AI_WORKERS }, (_, slot) => aiWorkerLoop(slot))); // v6.3: analizy AI w tle; v6.66: dwie naraz
@@ -7831,6 +7887,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           }
         }
         if (!runningRef.current) break;
+        const next = await newerVersion(); // v6.70
+        if (next && await finishForReload(next)) { reloadNext = next; break; }
+        if (!runningRef.current) break;
         const waitMs = fastLaneRef.current.on ? FAST_LANE_PAUSE_MS : 60000; // v6.53: 60 s przerwy także w szybkim torze
         setScanStatus({ phase: "pause", until: Date.now() + waitMs, fast: fastLaneRef.current.on });
         await sleepOrStop(waitMs); // v6.4 (B2): jedno odliczanie zamiast 60 po 1 s
@@ -7845,9 +7904,14 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       sessionAbortRef.current = null;
       persistPending();
       persistOutbox();
-      setRunning(false);
-      setStopping(false);
-      addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
+      if (reloadNext && autorunOn()) {
+        // v6.70: do odświeżenia nie zgłaszamy serwerowi „zatrzymany” — gdyby nowa strona nie wstała, po 30 min przyjdzie na Discorda „skaner stoi”
+        if (!(await reloadTo(reloadNext))) setTimeout(() => { if (autorunOn()) startLoopRef.current?.(); else { setRunning(false); setStopping(false); } }, 1000); // serwer akurat nie odpowiada → dalej na tej wersji
+      } else {
+        setRunning(false);
+        setStopping(false);
+        addLog(`⏹ Zatrzymano${pendingRef.current.size > 0 ? ` — w kolejce zostało ${pendingRef.current.size} ofert, dokończę je po następnym starcie` : ""}${outboxRef.current.length > 0 ? ` · ${outboxRef.current.length} powiadomień czeka na wysłanie` : ""}`, "info");
+      }
     }
   };
 
@@ -7856,7 +7920,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // anuluje pracę (i koszt) po stronie dostawcy AI, jeśli zapytanie już do niego dotarło.
   const stopLoop = () => {
     try { localStorage.removeItem("ddf_autorun"); } catch {} // świadomy STOP — bez autostartu po odświeżeniu
-    if (autostartTimerRef.current) { clearTimeout(autostartTimerRef.current); autostartTimerRef.current = null; addLog("⏹ Autostart anulowany", "info"); }
+    if (autostartTimerRef.current) { clearTimeout(autostartTimerRef.current); autostartTimerRef.current = null; if (!runningRef.current) addLog("⏹ Autostart anulowany", "info"); }
     if (!runningRef.current) return;
     runningRef.current = false;
     setStopping(true);
@@ -7869,15 +7933,23 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const startLoopRef = useRef(null);
   startLoopRef.current = startLoop;
   const autostartTimerRef = useRef(null);
+  const botNotReadyRef = useRef(false); // v6.70: start przerwany, bo serwer albo bot jeszcze nie odpowiadał
   useEffect(() => {
     let flag = null;
     try { flag = localStorage.getItem("ddf_autorun"); } catch {}
     if (flag !== "1") return;
     addLog("🔁 Autostart: skaner działał przed odświeżeniem strony — wznawiam za 5 s", "info");
-    autostartTimerRef.current = setTimeout(() => {
-      autostartTimerRef.current = null;
-      if (!runningRef.current) startLoopRef.current?.();
-    }, 5000);
+    // v6.70: po odświeżeniu nikt nie patrzy na kartę — gdy serwer albo bot jeszcze nie odpowiada, próbujemy co minutę, do 10 razy
+    const plan = (ms, left) => {
+      autostartTimerRef.current = setTimeout(() => {
+        autostartTimerRef.current = null;
+        if (runningRef.current || !autorunOn()) return;
+        botNotReadyRef.current = false;
+        startLoopRef.current?.();
+        if (left > 0) autostartTimerRef.current = setTimeout(() => { autostartTimerRef.current = null; if (botNotReadyRef.current && !runningRef.current && autorunOn()) plan(0, left - 1); }, testOverride("autostartRetryMs", 60000));
+      }, ms);
+    };
+    plan(5000, 10);
     return () => { if (autostartTimerRef.current) clearTimeout(autostartTimerRef.current); };
   }, []);
 
