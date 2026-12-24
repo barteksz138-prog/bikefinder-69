@@ -86,12 +86,16 @@ export const scrapePage = async (url) => {
 // starszym serwerem, który nie pobierał lib/) nie może zatrzymać serwera skanera ──
 const BOT_FILE = path.join(ROOT, "lib", "discord-service.mjs");
 let botPromise = null;
+// v6.72: modele z listy wyszukiwań skanera (BIKE_MODELS w stronie) — do zestawienia rynku OLX, żeby nie prowadzić drugiej listy
+export const searchModels = () => {
+  try { const s = fs.readFileSync(PAGE_FILE, "utf8"), i = s.indexOf("const BIKE_MODELS = ["); return i < 0 ? [] : [...s.slice(i, s.indexOf("\n];", i)).matchAll(/\blabel:\s*"([^"]{3,60})"/g)].map((m) => m[1]); } catch { return []; }
+};
 export const loadBot = () => {
   if (!botPromise) {
     botPromise = (async () => {
       if (!fs.existsSync(BOT_FILE)) return null;
       const m = await import(pathToFileURL(BOT_FILE).href);
-      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage });
+      return m.createDiscordService({ dataDir: DATA_DIR, log, scrape: scrapePage, models: searchModels });
     })().catch((e) => { log(`discord-bot: nie wczytano modułu — ${e?.message || e}`); botPromise = null; return null; });
   }
   return botPromise;
@@ -205,6 +209,20 @@ async function handleStock(req, res) {
   if (bot.stock.error()) return res.status(503).json({ ok: false, error: bot.stock.error() });
   if (!rows) return res.status(200).json({ ok: true, rate: bot.stock.rate(), bikes: bot.stock.list() });
   const out = bot.stock.importBikes(rows); return res.status(out.ok ? 200 : 400).json(out);
+}
+// v6.72: rynek OLX — odczyt dla Claude (poprawki cennika) z karty skanera na tym komputerze; ?rower=… = jeden model, ?pelne=1 = całe zapisy, ?proba=1 = czy OLX wpuszcza. Włącza i wyłącza tylko /rynek.
+async function handleMarket(req, res, url) {
+  if (!localOnly(req, res)) return;
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || "")) return res.status(403).json({ ok: false, error: "Niedozwolony adres" });
+  if (req.method !== "GET") return res.status(405).json({ ok: false });
+  const bot = await loadBot(), title = (url.searchParams.get("rower") || "").slice(0, 80);
+  if (!bot?.market) return res.status(503).json({ ok: false, error: "Moduł rynku niedostępny." });
+  res.setHeader("Cache-Control", "no-store");
+  if (bot.market.error()) return res.status(503).json({ ok: false, error: bot.market.error() });
+  if (url.searchParams.get("proba") === "1") return res.status(200).json(await bot.market.probe()); // jedna strona, bez zapisu
+  const clean = (r) => ({ ...r, _n: undefined, q: undefined });
+  if (title) { const hit = bot.market.find(title); return res.status(200).json({ ok: true, level: hit.level, ads: hit.ads.map(clean), gone: hit.gone.map(clean) }); }
+  return res.status(200).json({ ok: true, status: bot.market.status(), ...(url.searchParams.get("pelne") === "1" ? bot.market.dump() : { models: bot.market.models() }) });
 }
 // v6.69: próba polecenia dla AI (ogłoszenie, tłumacz) bez Discorda i bez zapisu — tylko z karty skanera na tym komputerze
 async function handleTry(req, res) {
@@ -347,6 +365,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/przewoznicy") return await handleDeals(req, res, "carriers");
     if (url.pathname === "/api/magazyn") return await handleStock(req, res); // v6.67
     if (url.pathname === "/api/proba") return await handleTry(req, res); // v6.69
+    if (url.pathname === "/api/rynek") return await handleMarket(req, res, url); // v6.72
     if (url.pathname === "/api/wzorce") return await handleDeals(req, res, "patterns"); // v6.67
     if (url.pathname === "/api/version" && url.searchParams.get("odswiezam") === "1" && !restartWanted) holdRestartUntil = Date.now() + RELOAD_HOLD_MS; // v6.71
     if (url.pathname === "/api/version") return res.status(200).json({ ...readVersion(), app: pageVersion(), restarting: restartWanted, port: PORT, local: true });

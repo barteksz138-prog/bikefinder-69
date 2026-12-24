@@ -92,6 +92,19 @@ Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc 
 - **Kto co widzi:** osoba z uprawnieniem **Zarządzanie serwerem** cały magazyn, osoba dodana komendą `/ustaw osoba` tylko rowery, które sama kupiła. Kwoty są wyłącznie w prywatnych wiadomościach. Na kanale przypomnienie podaje tytuł ogłoszenia (albo nazwę wpisaną ręcznie, bez kwot) i liczbę dni.
 - Dane: `data/magazyn.json` na laptopie, nigdy w repo. Raz dziennie bot robi kopię w `data/kopie/magazyn-RRRR-MM-DD.json` (14 ostatnich) i sam z niej korzysta, gdy plik się zepsuje.
 
+## Rynek OLX (v6.72)
+
+Laptop może sam zapisywać, co wisi na OLX: fulle od osób prywatnych za 1500–10 000 zł, także elektryczne, i dirtówki od 1000 zł. **Na początku jest to wyłączone.** Włącza się w `/rynek` → **▶️ Włącz**, tam samo się wyłącza.
+
+- **`/rynek`**: ile ogłoszeń jest na liście, które modele schodzą najszybciej, a które stoją najdłużej.
+- **`/rynek rower:Canyon Spectral 2021`**: ile takich wisi i po ile, jak długo, ile zniknęło i po jakim czasie, obniżki, cztery najtańsze z linkami. Rowery z silnikiem i bez są liczone osobno; dopisz „E+” albo „elektryczny”, żeby zobaczyć te z silnikiem.
+- **📊 Rynek** na karcie roweru w `/magazyn`: to samo dla Twojego roweru.
+- Czyta jedną stronę co ok. 6 minut (pierwszego dnia co 3) od 7:00 do 23:00, ok. 160 stron na dobę. Ceny widać po pierwszym dniu, a tempo sprzedaży po kilku tygodniach, bo ogłoszenia muszą najpierw zacząć znikać.
+- **Tempo** („w 30 dni schodzi ok. 40%”) liczy też rowery, które stoją. Dlatego jest uczciwsze niż sam czas tych, które się sprzedały.
+- Rower wystawiony od nowa liczy się od pierwszego ogłoszenia.
+- Gdy OLX nie wpuści albo zmieni stronę, bot robi przerwę do 8:00 następnego dnia i pisze na kanale problemów. Po trzech takich dniach z rzędu wyłącza monitor. Gdy przez dobę nie dojdzie żadna strona (brak internetu), też daje znać.
+- Regulamin OLX zabrania przekazywania zebranych danych innym. Zostają w `data/rynek` na laptopie, a `/rynek` działa tylko u osoby zarządzającej serwerem.
+
 ## Przewoźnicy (v6.61)
 
 - **🚚 Transport** pod okazją pokazuje (tylko klikającemu) zapytanie do skopiowania i przewoźników dobranych do kodu pocztowego odbioru: telefon, WhatsApp z wpisaną treścią, dni powrotu z Niemiec i cenę, jeśli jest znana. Niżej są wyszukiwania na Facebooku, OLX i Clicktrans oraz **📝 Post na Facebooka** do wklejenia na grupy.
