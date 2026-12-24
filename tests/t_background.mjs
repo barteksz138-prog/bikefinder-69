@@ -29,7 +29,7 @@ const mk = ({ dir = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-tlo-")), how = {}
     const win = { id, exe, page: null, urls: [], store, exited, gone: () => gone, crashed: () => win.dead === true, closed: 0, die(code = 1) { gone = "Chrome się zamknął"; done({ code }); }, pageUp() {
       const api = { p: { app: "v6.76", running: false, starting: false, closing: false, autorun: store.ddf_autorun === "1", waiting: 0, activityAt: w.t, said: how.said || "" },
         ping: () => ({ ...api.p }), start: () => { api.p.autorun = true; api.p.running = w.scanner.take({ id, profile: "profil-tlo", kind: "tlo", browser: "Chrome", webLock: true }).ok; return true; },
-        stop: () => { api.p.autorun = api.p.running = false; store.ddf_autorun = ""; w.scanner.free({ id }); return true; }, give: () => { if (how.noGive) throw new Error("okno wisi"); const was = api.p.running; api.stop(); return JSON.stringify({ ...store, ...(was ? { ddf_autorun: "1" } : {}) }); }, pause: () => { win.paused = true; w.scanner.free({ id }); return true; } };
+        stop: () => { api.p.autorun = api.p.running = false; store.ddf_autorun = ""; w.scanner.free({ id }); return true; }, give: () => { if (how.noGive) throw new Error("okno wisi"); const was = api.p.running; api.stop(); return JSON.stringify({ ...store, ...(was ? { ddf_autorun: "1" } : {}) }); }, settings: (text) => { if (text == null) return JSON.stringify({ ddf_cfg: store.ddf_cfg, ddf_price_knowledge: null }); const n = JSON.parse(text); if (n.ddf_cfg === store.ddf_cfg) return "same"; store.ddf_cfg = n.ddf_cfg; return api.p.running ? "later" : "now"; }, pause: () => { win.paused = true; w.scanner.free({ id }); return true; } };
       win.page = api; if (store.ddf_autorun === "1" && !how.noScan) api.start();
     },
     async onEveryPage(src) { win.mark = src; }, async goto(url) { if (gone) throw new Error(gone); win.urls.push(new URL(url).pathname); win.page = null; if (new URL(url).pathname === "/" && !how.noPage) win.pageUp(); },
@@ -121,6 +121,13 @@ await test("/skaner przy skanerze w tle: stan, „Zatrzymaj” i „Uruchom” z
   assert.match(ask("skan:stop", { manager: false }).data.content, /tylko osoba zarządzająca/); assert.equal(w.bg.status().running, true);
   w.how.noStart = true; w.last().die(1); await wait(() => w.bg.status().phase === "waiting", "czekanie"); const t = homeText(w.scanner.view(), w.bg.status()); assert.match(t, /Skaner w tle się uruchamia/); assert.match(t, /Powód: Chrome się zamknął|Powód: nie da się uruchomić/); assert.match((await ask("skan:stop")).content, /właśnie się uruchamia/);
   const env = { DISCORD_GUILD_ID: "g" }, member = { user: { id: "1" }, permissions: "32" }; let work = null; const r = interactionResponse({ type: 3, guild_id: "g", member, data: { custom_id: "skan:stop" }, message: {} }, { env, scanner: w.scanner, background: w.bg, defer: (f) => { work = f; return { type: 5 }; } }); assert.equal(r.type, 5); assert.equal(typeof work, "function");
+});
+
+await test("v6.77: ustawienia z karty: odczyt, zmiana, bez zmian; gdy okno nie działa, karta dowiaduje się, że ma poczekać", async () => {
+  const w = mk(); assert.match((await w.bg.settings()).error, /nie działa w tle/); await w.bg.start(memory()); assert.deepEqual(await w.bg.settings(), { ok: true, data: { ddf_cfg: memory().ddf_cfg, ddf_price_knowledge: null } });
+  const next = { ddf_cfg: JSON.stringify({ claudeKey: KEY, x: 2, s: `cudzysłów " i 'apostrof' \\ \u2028` }), ddf_seen: "[]" }; assert.deepEqual(await w.bg.settings(next), { ok: true, how: "later" }); assert.equal(w.last().store.ddf_cfg, next.ddf_cfg); assert.deepEqual(await w.bg.settings(next), { ok: true, how: "same" });
+  for (const bad of [{}, { ddf_cfg: "[]" }, { ddf_price_knowledge: "[]" }, "x"]) assert.equal((await w.bg.settings(bad)).ok, false); await w.bg.run(false); assert.equal((await w.bg.settings(memory())).how, "now"); assert.ok(!w.said.join("\n").includes(KEY));
+  w.last().hang = true; assert.match((await w.bg.settings()).error, /nie odpowiada/); w.how.noStart = true; w.last().hang = false; w.last().die(1); await wait(() => w.bg.status().phase === "waiting", "okno padło"); assert.match((await w.bg.settings(next)).error, /właśnie się uruchamia/);
 });
 
 console.log(results.join("\n"));

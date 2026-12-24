@@ -251,7 +251,7 @@ async function handleBackground(req, res, url) {
   let body;
   try { body = JSON.parse((await readBody(req, MAX_MIGRATE_BODY)).toString("utf8")); if (!body || typeof body !== "object") throw new Error("nie obiekt"); }
   catch (e) { return res.status(e.code === 413 ? 413 : 400).json({ ok: false, error: e.code === 413 ? e.message : "Niepoprawny JSON" }); }
-  const todo = { start: () => bg.start(body.memory), stop: () => bg.stop(), received: () => bg.received(), undo: () => bg.undo(), run: () => bg.run(body.on === true) }[body.action];
+  const todo = { start: () => bg.start(body.memory), stop: () => bg.stop(), received: () => bg.received(), undo: () => bg.undo(), run: () => bg.run(body.on === true), settings: () => bg.settings(body.data || null) }[body.action];
   if (!todo) return res.status(400).json({ ok: false, error: "Nieznana akcja" });
   return res.status(200).json(await todo());
 }

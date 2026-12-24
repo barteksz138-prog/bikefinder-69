@@ -1595,6 +1595,7 @@ const randomId = () => { try { return crypto.randomUUID(); } catch { return `${D
 const browserProfileId = () => { // numer profilu przeglądarki; bez „ddf_” w nazwie, żeby nie wszedł do kopii pamięci i nie trafił do innej przeglądarki
   try { const old = localStorage.getItem("okno_profil"); if (/^[\w-]{8,64}$/.test(old || "")) return old; const id = randomId(); localStorage.setItem("okno_profil", id); return id; } catch { return randomId(); }
 };
+const SHARED_KEYS = ["ddf_cfg", "ddf_price_knowledge"]; // v6.77: to karta zmienia także skanerowi w tle: ustawienia i notatki z Chatu
 const browserName = () => { const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : ""; return /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : "Chrome"; };
 const SCANNER_KEEP_MS = 20 * 1000;        // co ile okno odnawia blokadę
 const SCANNER_STATE_MS = 60 * 1000;       // co ile oddaje przy tym stan (dziennik, kolejka, wyniki); częściej tylko, gdy ktoś patrzy
@@ -2408,7 +2409,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.76 (2026-12-24)";
+const APP_VERSION = "v6.77 (2026-12-24)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2544,7 +2545,7 @@ function DraftRange({ value, onCommit, render, ...rest }) {
 }
 
 function App() {
-  const [tab, setTab] = useState("scanner");
+  const [tab, setTab] = useState(() => { try { const t = sessionStorage.getItem("okno_zakladka"); sessionStorage.removeItem("okno_zakladka"); return ["settings", "chat"].includes(t) ? t : "scanner"; } catch { return "scanner"; } }); // v6.77: po wczytaniu ustawień skanera w tle karta wraca tam, gdzie była
 
   const [cfg] = useState(() => {
     try { return JSON.parse(localStorage.getItem("ddf_cfg") || "{}"); } catch { return {}; }
@@ -2735,9 +2736,10 @@ function App() {
     safeSetItem("ddf_chat", JSON.stringify(msgs.slice(-200)));
   };
 
+  const pushSettingsRef = useRef(null); // v6.77: gdy skaner działa w tle, zapisane ustawienia i notatki idą też do niego
   const savePriceKnowledge = (entries) => {
     try { localStorage.setItem("ddf_price_knowledge", JSON.stringify(entries)); } catch {}
-    setPriceKnowledge(entries);
+    setPriceKnowledge(entries); pushSettingsRef.current?.();
   };
 
   const addKnowledgeFromMessage = (content) => {
@@ -3060,6 +3062,7 @@ function App() {
     const data = { claudeKey, freemodelKey, apiduckKey, cheapdevKey, strongModel: RELAY_SEL, geminiModel: RELAY_SEL, relayModels, relayOrder, solV645: true, verV655: true, verV657: true, verV660: true, discordBot, buyer, discordWebhook, discordThread, uncertainWebhook, statusWebhook, nearWebhook, filterKeywords, groqClassifierKey, maxGeminiPerCycle, minUncertainPrice, minListingPrice, selectedBikes, knownBikes: BIKE_MODELS.map(b => b.id), provider: "relays", minProfit, profitTiers, excludeElektryk, analyzePhotos, maxBuyPrice, aiBudgetPln, transportCostEur, repairs, plnRate, nightCheckEnabled, nightCheckHour, nightCheckMax, nightOverMaxCap, roadEnabled, roadMaxBuyPrice, roadFilterKeywords, roadWebhook, selectedRoad, knownRoad: ROAD_SEARCHES.map(b => b.id), filterMigratedV56: true, filterV655: true, giantV649: true, fastLane, unknownNet, aiParallel, ...(cfg.feedTrial === false ? { feedTrial: false } : {}) };
     try { localStorage.setItem("ddf_cfg", JSON.stringify(data)); } catch (e) { addLog(`❌ Ustawień nie udało się zapisać (${e?.name || "błąd"}): pamięć przeglądarki jest pełna albo zablokowana. Po odświeżeniu wrócą poprzednie.`, "error"); return; } // v6.63: wcześniej błąd ginął
     if (!silent) addLog("💾 Ustawienia zapisane", "success");
+    pushSettingsRef.current?.();
   };
   // v5.11: ustawienia zapisują się same chwilę po każdej zmianie (wcześniej tylko przyciskiem — odświeżenie strony je gubiło)
   const settingsReadyRef = useRef(false);
@@ -7983,6 +7986,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // serwer, jaką wersję strony poda. Gdy inną niż jej własna: wykonawcy AI kończą zaczęte oferty (nowych nie biorą), stan idzie do pamięci,
   // karta się odświeża, a autostart wznawia skanowanie. Przy zatrzymanym skanerze to samo robi zegar co 2 min (skaner zostaje zatrzymany).
   const drainRef = useRef(false);    // true = wykonawcy AI nie biorą następnych ofert
+  // v6.77 (krok 5 planu): ustawienia i notatki z karty dla skanera w tle. Ukryte okno bierze je między przeglądami: zapisuje i odświeża się jak przy nowej wersji.
+  const newSettingsRef = useRef(null); // { ddf_cfg?, ddf_price_knowledge? } — czekają na koniec przeglądu
+  const applySettings = () => {
+    const next = newSettingsRef.current; if (!next) return false;
+    saveResultsRef.current?.(); for (const [k, v] of Object.entries(next)) if (!safeSetItem(k, v)) return false;
+    newSettingsRef.current = null; reloadingRef.current = true; location.reload(); return true;
+  };
   const loopRef = useRef(false);     // v6.76: pętla skanera jeszcze żyje (od startu do ostatniego zapisu; po STOP runningRef gaśnie od razu, a pętla kończy zaczęty krok)
   const closingRef = useRef(false);  // v6.71: pętla skanera się kończy (oddaje oferty do kolejki i zapisuje stan)
   const lastTouchRef = useRef(0);    // ostatnie kliknięcie, klawisz albo przewinięcie w tej karcie
@@ -8002,10 +8012,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     } catch { return null; } // brak serwera, stara wersja na Vercelu, przeglądarka bez sessionStorage
   };
   const finishForReload = async (next) => {
-    addLog(`🔁 Na laptopie jest nowa wersja ${next.split(" ")[0]} — kończę zaczęte analizy i odświeżam kartę`, "info");
+    addLog(next ? `🔁 Na laptopie jest nowa wersja ${next.split(" ")[0]} — kończę zaczęte analizy i odświeżam kartę` : "⚙️ Są nowe ustawienia z karty — kończę zaczęte analizy i odświeżam okno", "info");
     drainRef.current = true;
     for (const since = Date.now(); runningRef.current && Date.now() - since < testOverride("updateDrainMs", UPDATE_DRAIN_MS) && workLeft();) await sleep(1000);
-    if (runningRef.current && !workLeft() && (await newerVersion()) === next) return true;
+    if (runningRef.current && !workLeft() && (next ? (await newerVersion()) === next : newSettingsRef.current)) return true;
     drainRef.current = false; // STOP, restart serwera, właściciel wrócił do karty albo analiza trwa za długo (v6.71) — następna próba po kolejnym przeglądzie
     return false;
   };
@@ -8122,7 +8132,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     if (kbDupCount > 0) addLog(`ℹ️ ${kbDupCount} przypiętych wpisów „BAZA CEN — …” to stare kopie bazy wbudowanej — nie wysyłam ich do AI (możesz je usunąć: Chat → 📌 Baza wiedzy)`, "info");
     addLog("🚀 Uruchamiam skanowanie — wyszukiwania sprawdzane pierwszy raz tylko zapamiętują istniejące oferty; po przerwie do 24 h analizuję wszystko, co się w tym czasie pojawiło (po dłuższej — tylko oferty z ostatnich 24 h)", "success");
 
-    let n = 1, reloadNext = null; // v6.70
+    let n = 1, reloadNext = null, settingsNext = false; // v6.70; v6.77
+    const takeSettings = async () => Boolean(newSettingsRef.current) && await finishForReload(null);
     drainRef.current = false;
     cycleBudgetRef.current = null;
     busyJobsRef.current.clear();
@@ -8146,10 +8157,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const next = await newerVersion(); // v6.70
         if (next && await finishForReload(next)) { reloadNext = next; break; }
         if (!runningRef.current) break;
+        if (await takeSettings()) { settingsNext = true; break; }
+        if (!runningRef.current) break;
         const waitMs = fastLaneRef.current.on ? FAST_LANE_PAUSE_MS : 60000; // v6.53: 60 s przerwy także w szybkim torze
         setScanStatus({ phase: "pause", until: Date.now() + waitMs, fast: fastLaneRef.current.on });
         await sleepOrStop(waitMs); // v6.4 (B2): jedno odliczanie zamiast 60 po 1 s
         if (!fastNow) n++;
+        if (runningRef.current && await takeSettings()) { settingsNext = true; break; } // przyszły w przerwie
       }
     } finally {
       closingRef.current = true;
@@ -8163,8 +8177,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         sessionAbortRef.current = null;
         persistPending();
         persistOutbox();
+        if (reloadNext || settingsNext) try { await keepServerRef.current(true); } catch {} // v6.77: ostatnie linie dziennika, inaczej przepadłyby przy odświeżeniu
         // v6.70: do odświeżenia nie zgłaszamy serwerowi „zatrzymany” — gdyby nowa strona nie wstała, po 30 min przyjdzie na Discorda „skaner stoi”
-        if (!(reloadNext && autorunOn() && await reloadTo(reloadNext, autorunOn))) {
+        if (!(autorunOn() && (reloadNext ? await reloadTo(reloadNext, autorunOn) : settingsNext && applySettings()))) {
           if (reloadNext && autorunOn()) planResume(testOverride("autostartRetryMs", 60000)); // odświeżenie się nie udało → po zwykłej przerwie skanujemy dalej na tej wersji
           else {
             setRunning(false);
@@ -8224,7 +8239,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         said: withoutKeys([...logRingRef.current].reverse().find(l => l.type === "error")?.msg || "", secretsRef.current).slice(0, 200) }),
       start: () => { if (settled()) void startLoopRef.current?.(); return true; },
       stop: () => { stopLoopRef.current?.(); return true; },
-      give: async () => { const { was, done } = await haltRef.current(); if (!done) throw new Error("skaner nie skończył zaczętego kroku"); return JSON.stringify({ ...allMemory(), ...(was ? { ddf_autorun: "1" } : {}) }); },
+      give: async () => { const { was, done } = await haltRef.current(); if (!done) throw new Error("skaner nie skończył zaczętego kroku"); return JSON.stringify({ ...allMemory(), ...newSettingsRef.current, ...(was ? { ddf_autorun: "1" } : {}) }); },
+      settings: (text) => { // null = odczyt; inaczej JSON z ustawieniami i notatkami z karty
+        if (text == null) return JSON.stringify({ ...Object.fromEntries(SHARED_KEYS.map(k => [k, localStorage.getItem(k)])), ...newSettingsRef.current });
+        const next = JSON.parse(text), changed = SHARED_KEYS.filter(k => typeof next[k] === "string" && next[k] !== localStorage.getItem(k));
+        newSettingsRef.current = changed.length ? Object.fromEntries(changed.map(k => [k, next[k]])) : null;
+        if (!changed.length) return "same";
+        if (loopRef.current || startingRef.current) return "later";
+        setTimeout(applySettings, 50); return "now"; // skaner zatrzymany: od razu
+      },
       pause: async () => { const { was } = await haltRef.current(10000); saveResultsRef.current?.(); if (was) goOn(); return true; }, // przed restartem serwera: po powrocie skanuje dalej
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -8256,6 +8279,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   });
   const moveHere = () => moveStep("Ukryte okno kończy zaczęty krok i oddaje pamięć. To trwa do minuty…", async () => {
     if (runningRef.current) return;
+    if (!(await sendSettings())) { addLog("❌ Ostatnia zmiana ustawień nie doszła jeszcze do skanera w tle — spróbuj za chwilę", "error"); return; } // inaczej wróciłyby stare
     const r = await callBackground("stop", {}, 3 * 60 * 1000);
     if (!r.ok || !r.memory?.ddf_cfg) { addLog(`❌ Skanowanie nie wróciło do karty: ${r.error || "brak pamięci w odpowiedzi"}`, "error"); return; }
     const mine = allMemory(), put = (data) => { for (const k of Object.keys(localStorage)) if (/^ddf_/.test(k)) localStorage.removeItem(k); for (const [k, v] of Object.entries(data)) localStorage.setItem(k, v); };
@@ -8264,6 +8288,40 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     reloadingRef.current = true; location.reload(); // od razu: stary stan tej karty nie może się już zapisać na wczytanej pamięci
     await new Promise(() => {});
   });
+  // Karta jako ustawienia skanera w tle: przy wejściu w Ustawienia albo Chat wczytuje to, co ma ukryte okno, a potem oddaje mu każdą zmianę
+  const [tloSettings, setTloSettings] = useState(null); // null = jeszcze nie sprawdzone; { ok } | { error } | { saving }
+  const tloReadyRef = useRef(false), pushTimerRef = useRef(null), unsentRef = useRef(false);
+  const mySettings = () => Object.fromEntries(SHARED_KEYS.map(k => [k, localStorage.getItem(k)]));
+  const pullSettings = async (where) => {
+    const r = await callBackground("settings");
+    if (!r.ok || !r.data?.ddf_cfg) { setTloSettings({ error: r.error || "ukryte okno nie podało ustawień." }); return false; }
+    const mine = mySettings(), diff = SHARED_KEYS.filter(k => typeof r.data[k] === "string" && r.data[k] !== mine[k]); let once = "";
+    try { once = sessionStorage.getItem("okno_wczytane") || ""; } catch {}
+    if (diff.length && Date.now() - Number(once || 0) > 60000) { // najwyżej raz na minutę: gdyby ta karta zapisywała je trochę inaczej, odświeżałaby się w kółko
+      try { for (const k of diff) localStorage.setItem(k, r.data[k]); sessionStorage.setItem("okno_wczytane", String(Date.now())); sessionStorage.setItem("okno_zakladka", where); } catch (e) { setTloSettings({ error: `nie udało się ich zapisać w tej karcie (${e?.name || e}).` }); return false; }
+      reloadingRef.current = true; location.reload(); return false;
+    }
+    tloReadyRef.current = true; setTloSettings({ ok: true }); return true;
+  };
+  const sendSettings = async () => {
+    clearTimeout(pushTimerRef.current); if (!unsentRef.current) return true;
+    unsentRef.current = false; setTloSettings({ saving: true });
+    const r = await callBackground("settings", { data: mySettings() });
+    if (!r.ok) { unsentRef.current = true; setTloSettings({ error: r.error }); pushTimerRef.current = setTimeout(sendSettings, testOverride("scannerRetryMs", 3000) * 3); return false; }
+    if (!unsentRef.current) setTloSettings({ ok: true, how: r.how }); return true;
+  };
+  pushSettingsRef.current = () => {
+    if (!behind || !tloReadyRef.current) return;
+    unsentRef.current = true; setTloSettings({ saving: true }); clearTimeout(pushTimerRef.current); pushTimerRef.current = setTimeout(sendSettings, 1200);
+  };
+  useEffect(() => {
+    if (!behind) { tloReadyRef.current = false; setTloSettings(null); return; }
+    if (!["settings", "chat"].includes(tab) || tloReadyRef.current) return;
+    let alive = true, timer = null;
+    const ask = async () => { if (!(await pullSettings(tab)) && alive) timer = setTimeout(ask, testOverride("scannerRetryMs", 3000)); };
+    void ask();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [Boolean(behind), tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const runBackground = (on) => moveStep(on ? "Uruchamiam skanowanie w tle…" : "Zatrzymuję skanowanie w tle…", async () => { const r = await callBackground("run", { on }, 90000); if (!r.ok) addLog(`❌ ${r.error}`, "error"); });
   useEffect(() => { // pamięć z ukrytego okna już wczytana i karta wstała — kopię w ukrytym profilu można skasować
     try { if (sessionStorage.getItem("okno_przejete") !== "1") return; } catch { return; }
@@ -8900,7 +8958,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             <div className="settings-main">
               {!running && (otherTabActive || elsewhere || behind) && (
                 <div data-testid="view-settings" className="card" style={{ borderColor: "#f59e0b55", color: "#f59e0b", fontSize: 13, lineHeight: 1.5 }}>
-                  {behind ? "⚠️ Skaner działa w tle i ma własne ustawienia. Żeby je zmienić, kliknij na stronie Skaner „Skanuj w tej karcie”, popraw ustawienia tutaj i przenieś skanowanie z powrotem w tło. Zmiany zrobione teraz przepadną, gdy skaner wróci do tej karty."
+                  {behind ? (tloSettings?.error ? `⏳ Ustawienia skanera w tle są chwilowo niedostępne: ${tloSettings.error} Próbuję dalej, poczekaj ze zmianami.` : tloSettings?.saving ? "⏳ Zapisuję i oddaję skanerowi w tle…" : !tloSettings ? "⏳ Wczytuję ustawienia skanera w tle…"
+                      : tloSettings.how === "later" ? "✅ Zapisane. Skaner w tle przejdzie na nowe ustawienia po bieżącym przeglądzie, zwykle w ciągu kilku minut." : `🌙 To są ustawienia skanera, który działa w tle. Zmiany zapisują się same i przechodzą do niego po bieżącym przeglądzie.`)
                     : `⚠️ Skaner działa ${elsewhere ? placeOf(elsewhere) : "w innej karcie tej przeglądarki"} i ma własne ustawienia. Zmiany zrobione tutaj zadziałają dopiero, gdy skanowanie ruszy w tej karcie.`}
                 </div>
               )}

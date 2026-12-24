@@ -1,0 +1,27 @@
+import { closeBrowser, analysisJson, geminiResp } from "./harness.mjs";
+import assert from "node:assert/strict";
+import { openLaptop } from "./laptop.mjs";
+// v6.77 (krok 5 planu „skaner w tle”): karta jako ustawienia skanera, który działa w ukrytym oknie. Prawdziwy serwer i prawdziwy Chromium.
+const KEY = "tajny-klucz-anthropic-0001", ads = [["1000000001", "Canyon Torque AL alt"], ["2000000001", "Canyon Torque CF jeden"], ["2000000002", "Canyon Torque CF dwa"], ["2000000003", "Canyon Torque CF trzy"]].map(([id, title], i) => ({ id, title, price: 900 + i }));
+const FAST = { scannerKeepMs: 250, scannerStateMs: 400, scannerWatchedMs: 300, viewEveryMs: 300, scannerRetryMs: 300, autostartRetryMs: 700, updateQuietMs: 0 };
+const results = [];
+async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 700)}`); } }
+
+await test("Zmiana ustawień w karcie przechodzi do skanera w tle; inna przeglądarka wczytuje jego ustawienia zamiast swoich; po zatrzymaniu działa od razu; wracają razem z pamięcią", async () => {
+  let n = 1; const world = { search: (k) => (k === "torque" ? ads.slice(0, n) : []), detail: (id) => ({ desc: `Sehr gepflegtes Bike, Gabel und Bremsen top, regelmäßig gewartet, Rechnung vorhanden, kleine Kratzer am Rahmen, sonst top. Abholung ${id}`, images: 4, imgSet: id.slice(-2), seller: id }), ai: (b) => (b.action ? {} : geminiResp(analysisJson(), { imagesAttached: 4 })) };
+  const lap = await openLaptop({ world, test: FAST, env: { DDF_TLO_TEST: JSON.stringify({ tick: 400, poll: 100, after: [400, 800, 1500] }) } }), click = (a, name) => a.page.getByRole("button", { name, exact: true }).click();
+  const deals = () => lap.st.discord.filter((d) => d.payload.embeds && /OKAZJA/.test(d.payload.embeds[0].title)).map((d) => ads.find((x) => d.payload.embeds[0].title.includes(x.title))?.id), fresh = async () => { const { id } = ads[n++]; await lap.wait(() => deals().includes(id), 25000, `alert ${id}`); };
+  const on = () => lap.wait(async () => (await lap.get("/api/tlo")).running, 40000, "tło działa"), theirs = () => lap.wait(async () => { const r = await lap.post("/api/tlo", { action: "settings" }); return r.ok && JSON.parse(r.data.ddf_cfg); }, 15000, "odczyt ustawień tła"), note = async (a) => (await a.page.getByTestId("view-settings").innerText()).replace(/\s+/g, " "), town = (a) => a.page.getByLabel("Dokąd przywożą rower");
+  try {
+    const a = await lap.tab({ cfg: { claudeKey: KEY } }); await a.start(); await a.waitLog(/Cykl #1 zakończony/); await click(a, "🌙 Przenieś skanowanie w tło"); await click(a, "Przenieś"); await on(); await fresh();
+    await click(a, "⚙️ Ustawienia"); await lap.wait(async () => /To są ustawienia skanera, który działa w tle/.test(await note(a)), 8000, "ustawienia tła w karcie"); await town(a).fill("Nowe Testowo"); await lap.wait(async () => /✅ Zapisane\. Skaner w tle przejdzie/.test(await note(a)), 8000, "potwierdzenie"); await lap.wait(async () => { const c = await theirs(); return c.buyer?.town === "Nowe Testowo" && c.claudeKey === KEY; }, 10000, "ustawienia u skanera w tle"); // w trakcie odświeżania okno chwilę nie odpowiada
+    await lap.wait(async () => /⚙️ Są nowe ustawienia z karty/.test(JSON.stringify((await lap.get("/api/skaner")).logs)), 15000, "okno bierze ustawienia"); await on(); await fresh(); await lap.wait(async () => { const v = await lap.get("/api/skaner"); return v.tlo.running && v.logs.filter((l) => /🚀 Uruchamiam/.test(l.msg)).length >= 2; }, 20000, "skanuje po odświeżeniu"); assert.equal((await theirs()).buyer.town, "Nowe Testowo", "zapisane na stałe");
+    const b = await lap.tab({ cfg: { claudeKey: "inny-klucz-0002", buyer: { pay: "cash", town: "Stare Testowo", name: "" } } }); await lap.wait(async () => /działa w tle/.test(await b.text()), 8000, "podgląd w drugiej przeglądarce"); assert.equal((await theirs()).buyer.town, "Nowe Testowo"); await click(b, "⚙️ Ustawienia"); await lap.wait(async () => (await town(b).inputValue()) === "Nowe Testowo", 12000, "wczytane ustawienia tła"); assert.equal(JSON.parse(await b.ls("ddf_cfg")).claudeKey, KEY); await b.page.waitForTimeout(1500); assert.equal((await theirs()).claudeKey, KEY, "stare ustawienia tej przeglądarki niczego nie nadpisały");
+    await click(b, "🔍 Skaner"); await click(b, "⏹ Zatrzymaj"); await lap.wait(async () => (await lap.get("/api/tlo")).stopped, 15000, "zatrzymany"); await click(b, "⚙️ Ustawienia"); await lap.wait(async () => /To są ustawienia skanera/.test(await note(b)), 8000, "gotowe"); await town(b).fill("Trzecie Testowo"); await lap.wait(async () => (await theirs()).buyer?.town === "Trzecie Testowo", 10000, "zmiana przy zatrzymanym"); await lap.wait(async () => (await lap.get("/api/tlo")).stopped, 10000, "dalej zatrzymany");
+    await click(b, "🔍 Skaner"); await click(b, "▶ Uruchom w tle"); await on(); await fresh(); await b.page.close(); await click(a, "🔍 Skaner"); await click(a, "↩️ Skanuj w tej karcie"); await a.waitLog(/Skanowanie wróciło do tej karty/, 40000); assert.equal(JSON.parse(await a.ls("ddf_cfg")).buyer.town, "Trzecie Testowo"); assert.deepEqual(deals().sort(), ads.slice(1).map((x) => x.id).sort(), "każda okazja raz"); assert.deepEqual(lap.st.errors, []);
+  } finally { await lap.close(); }
+});
+
+console.log(results.join("\n"));
+await closeBrowser();
+process.exit(results.some((r) => r.startsWith("❌")) ? 1 : 0);
