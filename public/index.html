@@ -1255,38 +1255,51 @@ const BROKEN_SAID_RE = (() => { // i pisze w opisie, co mu jest: część roweru
   const bad = "(?:defekt|kaputt|gerissen|gebroch|abgeriss|verbogen|fehl(?:t|en)|undicht|verliert|verschliss|runter(?![a-zäöüß])|m(?:u|ü|ue)ss|ohne funktion|(?<![a-zäöüß])riss)";
   return new RegExp(`${part}[^.!?\\n]{0,45}${bad}|${bad}[^.!?\\n]{0,25}${part}`, "i");
 })();
-// ── v6.86 (decyzja właściciela 25.12.2026, Haibike XDURO AllMtn 6.0 za 220 €): SILNIK I BATERIA E-MTB ── z opisu, ze zdjęć albo z modelu. Sprzedawca o nich nie napisał,
+// ── v6.86 (decyzja właściciela 25.12.2026, Haibike XDURO AllMtn 6.0): SILNIK I BATERIA E-MTB ── z opisu, ze zdjęć albo z modelu. Sprzedawca o nich nie napisał,
 // choć było je widać na zdjęciu, i okazja poszła do „niepewnych”. Nieznany silnik niczego już nie wstrzymuje: jest ostrzeżenie i pytanie do sprzedawcy.
 const DRIVE_SOURCES = { opis: "z opisu", zdjecie: "ze zdjęć", model: "z modelu" };
 const normalizeEmtbDrive = (d, adText = "") => {
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
-  const name = String(d.silnik ?? "").replace(/\s+/g, " ").replace(/[,;(]?\s*\d+(?:\/\d+)?\s*Nm.*$/i, "").trim(), said = Number(String(adText).match(/(?<!\d)([2-9]\d{2}|1[0-4]\d{2})\s*wh(?![a-z])/i)?.[1]) || null;
-  const wh = Number(String(d.bateria_wh ?? "").match(/\d{3,4}/)?.[0]), bateria_wh = wh >= 200 && wh < 1500 ? wh : said; // pojemność napisana w ogłoszeniu nie może wyjść jako nieznana
-  const silnik = !name || /^(?:null|none|brak|nieznan|nie ?wiadomo|nie ?podan|-|\?)/i.test(name) ? null : name.slice(0, 40);
+  const name = String(d.silnik ?? "").replace(/\s+/g, " ").replace(/[,;(]?\s*\d+(?:\/\d+)?\s*Nm.*$/i, "").trim();
+  const one = (nums) => { const u = [...new Set(nums.map(Number))]; return u.length === 1 && u[0] >= 200 && u[0] < 1500 ? u[0] : null; }; // „500–625 Wh” = nie wiadomo
+  const said = one([...String(adText).matchAll(/(?<!\d)(\d{3,4})\s*wh(?![a-z])/gi)].map((m) => m[1])), bateria_wh = one(String(d.bateria_wh ?? "").match(/\d{3,4}/g) || []) ?? said; // pojemność napisana w ogłoszeniu nie może wyjść jako nieznana
+  const silnik = !name || /^(?:null|none|brak|nieznan|nie ?wiadomo|nie ?podan|-|\?)/i.test(name) ? null : name.length <= 40 ? name : `${name.replace(/\s*[(,;].*$/, "")} `.slice(0, 41).replace(/\s+\S*$/, ""); // długa nazwa: bez dopisku w nawiasie, do całego słowa
   return { silnik, bateria_wh, zrodlo: silnik || bateria_wh ? (DRIVE_SOURCES[d.zrodlo] ? d.zrodlo : !silnik && said ? "opis" : null) : null };
 };
 const driveText = (d) => d?.silnik || d?.bateria_wh ? `${[d.silnik, d.bateria_wh ? `${d.bateria_wh} Wh` : null].filter(Boolean).join(", ")}${d.zrodlo ? ` (${DRIVE_SOURCES[d.zrodlo]})` : ""}` : "";
 const emtbDriveWarn = (d) => !d ? null : !d.silnik && !d.bateria_wh ? "nieznany silnik i bateria, zapytaj sprzedawcę" : !d.silnik ? "nieznany silnik, zapytaj sprzedawcę" : !d.bateria_wh ? "nieznana pojemność baterii, zapytaj sprzedawcę" : null;
-// Czy AI ma wątpliwość TYLKO dlatego, że nie podano silnika albo baterii. Silnik, który nie działa, rower bez baterii i każda inna wątpliwość (model, stan, osprzęt…) zostają „niepewne”.
+// Czy AI ma wątpliwość TYLKO dlatego, że nie podano silnika albo baterii. Sprawdzane od drugiej strony (po przeglądzie przez Gemini): każde słowo powodu musi być
+// z listy niżej, więc jedno obce („rama”, „amortyzator”, „nie działa”, „czy”, „na zdjęciach”) i rower zostaje „niepewny”. Podejrzanie niska cena i brak rocznika to nie wątpliwości.
 const DRIVE_UNKNOWN_RE = (() => {
-  const what = "(?:silnik|bateri|akumulator)", not = "nieznan|niepodan|nie ?wiadomo|nie ?(?:jest |są |został[ay]? )?(?:poda|określ|wymieni)";
-  return new RegExp(`(?:(?:brak|bez) (?:danych|informacji|info|opisu|wzmianki|specyfikacji|szczegół|podan|znan)|${not}|nie ?(?:da|można)[^.;!?]{0,20}(?:ustal|określ|rozpozna))[^.;!?]{0,45}${what}`
-    + `|${what}[^.;!?]{0,35}(?:${not})|(?:brak|bez)[^.;!?]{0,30}${what}[^.;!?]{0,30}w (?:opisie|ogłoszeniu|tekście|treści)`, "i");
+  const what = "(?:silnik|bateri|akumulator)", not = "nieznan|niepodan|nieokreśl|nie wiadomo|nie (?:jest |są |został[ay]? )?(?:poda|określ|wymieni)|nie da się (?:ustal|określ|rozpozna)|nie można (?:ustal|określ|rozpozna)";
+  return new RegExp(`(?:(?:brak|bez|mało) (?:danych|informacji|info|opisu|wzmianki|specyfikacji|szczegół|podan|znan|model|mark|typ|rodzaj|pojemn)|${not})[^.;!?]{0,45}${what}|${what}[^.;!?]{0,35}(?:${not})|(?:brak|bez)[^.;!?]{0,30}${what}[^.;!?]{0,30}w (?:opisie|ogłoszeniu|tekście|treści)`);
 })();
-const DRIVE_TROUBLE_RE = /(?:silnik|bateri|akumulator|wspomagani)[^.;!?]{0,35}(?:nie ?(?:dział|wspomag|włącz|ładuj)|uszkodz|zepsu|martw|niesprawn|wadliw|w zestawie|w komplecie)|(?:nie ?dział|uszkodz|zepsu|martw|niesprawn|wadliw)[^.;!?]{0,35}(?:silnik|bateri|akumulator)|zdję[^.;!?]{0,30}(?:brak|nie ma|bez) bateri|(?:brak|nie ma|bez) bateri[^.;!?]{0,30}zdję/i;
-const DRIVE_OTHER_DOUBT_RE = (() => {
-  const L = "[a-ząćęłńóśźż]", ofDrive = `(?!${L})(?! (?:techniczn${L}+ )?(?:silnik|bateri|akumulator|napęd))`;
-  return new RegExp(`blisko|na granicy|(?:nieznan|nierozpozn)${L}* (?:model|mark|ram|producent)${L}*${ofDrive}|(?:model|mark)${L}* (?:jest )?(?:nieznan|nierozpozn|nie ?(?:da|wiadomo|można))`
-    + `|(?<!${L})stan(?:u|ie|em)?${ofDrive}|osprzę|wyposaż|no-?name|egzotycz|custom|prze(?:rób|rob)|konwers|składak|hardtail|sztywn|pękn|uszkodzon|sprzeczn|brak(?:uje)? (?:kó?ł|widelc|amortyz|hamul)`, "i");
+const DRIVE_PHRASES_RE = (() => { // „stan silnika” i „możliwe uszkodzenie lub kradzież” wolno, samo „stan” i „uszkodzenie” nie
+  const L = "[a-ząćęłńóśźż]", fear = "(?:uszkodzeni[ea]|kradzież[y]?|oszustw[oa]|(?:ukryt[ey] )?wad[ay])";
+  return new RegExp(`(?<!${L})(?:model|mark|typ|rodzaj|stan|kondycj)${L}*(?: techniczn${L}+)? (?=silnik|bateri|akumulator)|(?<!${L})(?:możliw[ea]|ewentualn[ea]|ryzyko|podejrzenie) ${fear}(?:(?:, ?| i | lub | albo |/)${fear})*(?!${L}| (?:silnik|bateri|akumulator))|\\d+(?: ?wh)? czy \\d+ ?wh`, "g");
 })();
-const DRIVE_MISSING_RE = /(?<![a-zäöüß])(?:ohne|keine?n?|fehlt|fehlende?r?)\s+(?:[a-zäöüß]+\s+){0,2}(?:akku|batterie|motor)(?![a-zäöüß])|(?<![a-zäöüß])(?:akku|batterie|motor)\s+(?:[a-zäöüß]+\s+){0,3}(?:fehlt|nicht (?:dabei|vorhanden|enthalten|mit))/i;
-const driveRepair = (repairs) => Boolean(repairs?.items?.some((x) => /^(?:silnik|bateria)_/.test(x.id)));
+const DRIVE_WORDS_RE = new RegExp(`^(?:${["\\d{3,}(?:wh|km)?|wh|km|o|i|a|w|we|z|ze|od|to|oraz|ani|lub|albo|bo|ale|że|więc|dlatego|też|także|tylko|za|są|jest|ich|nich",
+  "brak|bez|nie|dan(?:e|ych)|info|informacj[iea]|szczegół(?:y|ów)|specyfikacj[iae]|wzmianki|mało|skąp[yae]|krótki|ubogi|opis(?:u|ie|em)?|ogłoszeni[uea]|treści|tekście|tekst|sprzedawc[aęy]|sprzedając(?:y|ego)",
+  "poda(?:no|je|ł|ła|n[yaei]|nego|nej)|niepodan[yaei]|określ(?:ono|a|ić|on[yaei])|nieokreślon[yaei]|wymieni(?:a|ono|on[yaei])|został[yao]?|ustalić|rozpoznać|da|się|można|wiadomo|znan(?:y|a|e|ego|ej)|nieznan(?:y|a|e|ego|ej|i)",
+  "silnik(?:a|u|iem|i|ów)?|bateri[aięą]?|bateriami|akumulator(?:a|ze|em|y|ów)?|pojemnoś(?:ć|ci|cią)|moc[yą]?|przebieg(?:u|iem)?|ładowar(?:ka|ki|kę|ce)|reguł[aęy]|zasad[aęy]|e-?mtb|e-?bike|niepewn[yaei]",
+  "wycen(?:a|y|ę|iam|iono|ić)|doln(?:a|ej|ą|y)|granic[aęy]|pasm[oa]|ostrożn(?:a|ie)|cen[aęy]|podejrzan(?:ie|a|ej)|niewiarygodnie|bardzo|zbyt|nisk(?:a|ą|iej)|rocznik[ua]?|roku?|oszacowan[ya]|utrudnia|uniemożliwia|dokładn[aąe]j?|pewn[aąe]j?|ocen[aęy]|zależy"].join("|")})$`);
+// Sprzedawca pisze, że baterii (silnika) nie ma albo że coś z nią (nim) jest nie tak, a AI nie policzyła takiej naprawy
+const driveAdTrouble = (adText, repairs) => [["akku|batterie", "bateria_"], ["motor|antrieb", "silnik_"]].some(([names, id]) => {
+  if (repairs?.items?.some((x) => String(x.id).startsWith(id))) return false;
+  const what = `[a-zäöüß\\d-]*(?:${names})(?![a-zäöüß])`, which = "(?:de[rnm]|die|das|ein(?:en|em|e)?|orig(?:inal)?(?:e[rnm]?)?|passende[rnm]?|funktionierende[rnm]?|neue[rnm]?|bosch|yamaha|shimano|brose|fazua|tq|\\d{3,4}(?: ?wh)?)";
+  const bad = "(?<!(?:nicht|nie|kein|keine) )(?:fehlt|defekt|kaputt|gestohlen|geklaut|leer|tot|tiefentladen|ungetestet|ungepr(?:ü|ue)ft|nicht (?:mehr )?(?:dabei|vorhanden|enthalten|getestet|gepr(?:ü|ue)ft)|(?:l(?:ä|ae)dt|geht|h(?:ä|ae)lt|funktioniert|l(?:ä|ae)uft|startet) (?:leider )?nicht)(?![a-zäöüß])";
+  return new RegExp(`(?<![a-zäöüß])(?:ohne|keine?n?|fehlende?r?|defekte?[rn]?)\\s+(?:${which}\\s+){0,4}${what}|(?<![a-zäöüß\\d-])${what}(?:[^.,;!?\\n]|, ?(?=aber|leider|jedoch|ist )){0,40}(?<![a-zäöüß])${bad}`, "i").test(String(adText || ""));
+});
 const driveOnlyDoubt = (reason, adText, repairs) => {
-  const why = String(reason || "").replace(/^\s*baza:[^;]*;/i, " "); // sam wpis z bazy (np. „[słabe dopasowanie]”) to nie wątpliwość
-  return DRIVE_UNKNOWN_RE.test(why) && !DRIVE_TROUBLE_RE.test(why) && !DRIVE_OTHER_DOUBT_RE.test(why) && (driveRepair(repairs) || !DRIVE_MISSING_RE.test(String(adText || "")));
+  const why = String(reason || "").toLowerCase().replace(/^\s*baza:(?![^;,→]*(?:(?<![a-ząćęłńóśźż])(?:nie|bez|czy)|brak|blisko|pr[oó]g|opłac|hardtail|pęk|możliw|uszk))[^;,→]*[;,→]/, " "); // sam wpis z bazy (np. „[słabe dopasowanie]”) to nie wątpliwość
+  // „brak danych o baterii” i „brak silnika i baterii w opisie” to niewiedza; „brak baterii” to rower bez baterii
+  const gone = /(?:brak|bez) (?!danych|informacji|info|opisu|wzmianki|specyfikacji|szczegół|podan|znan|model|mark|typ|rodzaj|pojemn|roczni|roku)(?!(?:(?:silnik|bateri|akumulator|pojemnoś|przebieg)[a-ząćęłńóśźż]*(?: i | oraz | ani | lub |, ?|\/| ))+w (?:opisie|ogłoszeniu|tekście|treści))/.test(why);
+  const words = why.replace(DRIVE_PHRASES_RE, " ").match(/[a-ząćęłńóśźż\d]+(?:-[a-ząćęłńóśźż\d]+)*/g) || [];
+  return DRIVE_UNKNOWN_RE.test(why) && !gone && words.every((w) => DRIVE_WORDS_RE.test(w)) && !driveAdTrouble(adText, repairs);
 };
-const driveQuestion = (d) => !d ? null : !d.silnik && !d.bateria_wh ? "Welcher Motor und welcher Akku sind verbaut, und wie gut hält der Akku noch?"
-  : !d.silnik ? "Welcher Motor ist verbaut, und wie gut hält der Akku noch?" : !d.bateria_wh ? "Wie viel Wh hat der Akku, und wie gut hält er noch?" : null;
+// O co zapytać sprzedawcę; stan baterii tylko wtedy, gdy sam o nim nie pisze (akku)
+const driveQuestion = (d, akku) => { const how = akku ? "?" : ", und wie gut hält der Akku noch?";
+  return !d ? null : !d.silnik && !d.bateria_wh ? `Welcher Motor und welcher Akku sind verbaut${how}` : !d.silnik ? `Welcher Motor ist verbaut${how}` : !d.bateria_wh ? `Wie viel Wh hat der Akku${akku ? "?" : ", und wie gut hält er noch?"}` : null; };
 // Pytanie z listy zależy od numeru ogłoszenia, więc kolejne wiadomości nie są takie same
 const sellerQuestion = ({ text = "", typ = null, id = "", naprawy = null, pekniecie = null, hardtail = false, broken = false, drive = null } = {}) => {
   if (pekniecie) return "Wo genau ist der Riss, und wie lang ist er?";
@@ -1294,14 +1307,14 @@ const sellerQuestion = ({ text = "", typ = null, id = "", naprawy = null, peknie
   if (naprawy?.items?.some((x) => x.id === "silnik_nie_dziala")) return motorQuestion(t);
   if (broken) return BROKEN_SAID_RE.test(t.split("\n").slice(1).join(" ")) ? "Gibt es außer dem, was Sie beschrieben haben, noch weitere Mängel?" : "Was genau ist an dem Rad defekt?";
   if (typ === "elektryk_gorski") {
-    const about = naprawy?.items?.some((x) => /^bateria_/.test(x.id)) || DRIVE_MISSING_RE.test(t) ? null : driveQuestion(drive); // v6.86: czego nie wiadomo o silniku i baterii
-    if (about) return about;
     // „Akku schafft 70 km” to zasięg, a nie przebieg — patrzę na to samo zdanie albo jego część
     const km = said(/kilometerstand|laufleistung|tacho/i) || [...t.matchAll(/\d[\d.]*\s*(?:km|kilometer)(?![a-zäöüß/])/gi)].some((m) => {
       const before = t.slice(0, m.index).split(/[,.;!?\n]/).pop().slice(-60), after = t.slice(m.index + m[0].length).split(/[,.;!?\n]/)[0].slice(0, 25);
       return /gefahren|gelaufen|gesamt/i.test(after) || !/reichweite|schafft|schaffe|eco|reicht|h(?:ä|ae)lt|weit|ladung|akku (?:für|noch)|bis zu/i.test(before + after);
     });
     const akku = naprawy?.items?.some((x) => /^bateria_/.test(x.id)) || said(/(?:kein(?:e|en)?|ohne) (?:akku|batterie)|reichweite|kapazit|ladezykl|(?<![a-z])soh(?![a-z])|(?:akku|batterie|power ?(?:tube|pack))(?![^.!?\n]{0,12}\d+\s*wh\b[^.!?\n]{0,3}(?:[.!?\n]|$))[^.!?\n]{0,70}(?:neu|top|gut|super|hält|haelt|prima|zustand|prozent|%|einwandfrei|defekt|fehlt|nicht|tot|gestohlen|schafft|reicht|genutzt|geladen)/i);
+    const about = driveAdTrouble(t, naprawy) || naprawy?.items?.some((x) => /^bateria_/.test(x.id)) ? null : driveQuestion(drive, akku); // v6.86: czego nie wiadomo o silniku i baterii
+    if (about) return about;
     if (!akku) return km ? "Wie gut hält der Akku noch?" : "Wie viele Kilometer hat das Rad, und wie gut hält der Akku?";
     if (!km) return "Wie viele Kilometer ist das Rad gelaufen?";
   }
@@ -4911,7 +4924,7 @@ Do tej analizy dołączono do ${n} pierwszych zdjęć z galerii ogłoszenia (pie
 • rozpoznać model i generację (kształt ramy, układ amortyzatora, prowadzenie linek, malowanie typowe dla rocznika), rozmiar kół i materiał ramy (karbon czy alu);
 • sprawdzić napęd: przednia przerzutka albo 2–3 zębatki przy korbie w fullu = rower sprzed 2017 (zasada PRZEDNIA PRZERZUTKA z KROKU 1 — wpisz to w "rocznik" i "rocznik_zakres");
 • sprawdzić widoczny osprzęt i zgodność z opisem (np. złote lagi Kashima na widelcu z logo Fox = Fox Factory; czarne lagi mają i Foxy Rhythm / Performance / Performance Elite, i prawie wszystkie RockShoxy — markę i rocznik widelca ustalaj z czytelnego napisu według ŚCIĄGI WIDELCÓW; złote lagi RockShoxa i innych marek to NIE Kashima; liczba zębatek kasety; silnik / bateria = e-bike);
-${["full", "dirt"].includes(groqType) ? "" : `• w e-MTB ustalić silnik i baterię: napis albo logo na osłonie silnika przy korbie (Yamaha, Bosch, Shimano, Brose, TQ, Fazua) i na baterii, jej miejsce (nałożona na ramę albo schowana w rurze), wyświetlacz oraz wersję na ramie (np. „6.0”, „9.7”). Z wersji i rocznika wynika, jaki silnik i jaką baterię rower miał z fabryki. Wpisz je w "naped_e";
+${["full", "dirt"].includes(groqType) ? "" : `• w e-MTB ustalić silnik i baterię: napis albo logo na osłonie silnika przy korbie (Yamaha, Bosch, Shimano, Brose, TQ, Fazua) i na baterii, jej miejsce (nałożona na ramę albo schowana w rurze), wyświetlacz oraz wersję na ramie (np. „6.0”, „9.7”). Z wersji i rocznika wynika, jaki silnik i jaką baterię rower miał z fabryki (wiersz tego modelu w katalogu e-MTB). Wpisz je w "naped_e";
 `}• ocenić widoczny stan: rdza, głębokie rysy, wgniecenia, pęknięcia (rama albo wahacz → zasady PĘKNIĘTA RAMA), braki części, krzywe koło;
 • wykryć zdjęcia katalogowe / stockowe zamiast prawdziwych (studyjne, białe tło, identyczne jak u producenta) — wpisz to w "ostrzezenia" (NIE zmieniaj przez to decyzji — użytkownik sam weryfikuje sprzedawcę).
 Ze zdjęć NIE odczytasz pewnie drobnych napisów ani ukrytych wad (luzy łożysk, stan amortyzatora od środka) — nie zgaduj ich. Gdy zdjęcia przeczą opisowi (inny model lub generacja, alu zamiast karbonu, uszkodzenia), ufaj zdjęciom i napisz to w "powod_decyzji". Opis nadal jest głównym źródłem informacji — zdjęcia go uzupełniają.
@@ -5527,14 +5540,16 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             }
           }
 
-          // ── v6.86: nieznany silnik albo bateria też NIE jest powodem do „niepewne” ── gdy AI i tak tak odpowie, a podała liczby, decydują liczby
+          // ── v6.86: nieznany silnik albo bateria też NIE jest powodem do „niepewne” ani do „nie” ── gdy AI i tak tak odpowie, a podała liczby, decydują liczby
           let driveDoubt = false;
-          if (typ === "elektryk_gorski" && parsed.decyzja === "niepewne" && !parsed.odrzucenie && [null, "inne", "za_malo_opisu"].includes(parsed.niepewne_kategoria)
-            && cenaNum > 0 && zyskLiczony != null && driveOnlyDoubt(parsed.powod_decyzji, adTxt, parsed.naprawy)) {
+          const drivePct = typ === "elektryk_gorski" && !parsed.odrzucenie && cenaNum > 0 && zyskLiczony != null ? (zyskLiczony / cenaNum) * 100 : null;
+          if (drivePct != null && (parsed.decyzja === "niepewne" ? [null, "inne", "za_malo_opisu"].includes(parsed.niepewne_kategoria) : parsed.decyzja === "nie" && opts.verify && drivePct >= progZysku)
+            && driveOnlyDoubt(parsed.powod_decyzji, adTxt, parsed.naprawy)) {
+            const said = parsed.decyzja;
             driveDoubt = true;
-            parsed.decyzja = (zyskLiczony / cenaNum) * 100 >= progZysku ? "tak" : "nie";
+            parsed.decyzja = drivePct >= progZysku ? "tak" : "nie";
             parsed.niepewne_kategoria = null;
-            addLog(`ℹ️ ${aiName(data?._decisionModel || modelForCall || geminiModel)}: "niepewne" tylko dlatego, że nie podano silnika albo baterii („${String(parsed.powod_decyzji).slice(0, 140)}”) — decyduję z liczb: "${parsed.decyzja}" — ${listing.title}`, "info");
+            addLog(`ℹ️ ${aiName(data?._decisionModel || modelForCall || geminiModel)}: "${said}" tylko dlatego, że nie podano silnika albo baterii („${String(parsed.powod_decyzji).slice(0, 140)}”) — decyduję z liczb: "${parsed.decyzja}" — ${listing.title}`, "info");
             parsed.powod_decyzji = "sprzedawca nie podaje silnika albo baterii, zdecydowały liczby";
           }
 
@@ -5743,7 +5758,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             ? parsed.ostrzezenia.trim().slice(0, 200) : null;
           // v6.86: nieznany silnik albo bateria nie wstrzymuje okazji, ale trzeba o nie zapytać
           const askDrive = parsed.odrzucenie || typ !== "elektryk_gorski" ? null : emtbDriveWarn(drive) || (driveDoubt && !drive ? "sprzedawca nie podaje silnika albo baterii, zapytaj" : null);
-          if (askDrive) parsed.ostrzezenia = [askDrive, ...String(parsed.ostrzezenia || "").split(/;\s*/).filter((x) => x && !DRIVE_UNKNOWN_RE.test(x))].join("; ").slice(0, 240); // to samo zdanie od AI — bez powtórki
+          if (askDrive) parsed.ostrzezenia = [askDrive, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v5.13: w dircie widelec decyduje o cenie — nierozpoznany albo rozpoznany tylko z wyglądu → do sprawdzenia
           // v5.14: także sama marka bez modelu (RockShox / Fox / Manitou / Marzocchi — od modelu zależy półka)
           let forkWarn = typ !== "dirt" || parsed.odrzucenie || forkDoubt?.cut ? null : forkNeedsCheck(parsed.widelec);

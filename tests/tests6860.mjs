@@ -10,7 +10,7 @@ import { homeText } from "../lib/scanner-interactions.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const block = (n) => src.slice(src.indexOf(`// ==${n}_START==`), src.indexOf(`// ==${n}_END==`));
-const S = new Function(`${block("SELLER")}\nreturn { normalizeEmtbDrive, driveText, emtbDriveWarn, driveOnlyDoubt, driveQuestion, sellerQuestion };`)();
+const S = new Function(`${block("SELLER")}\nreturn { normalizeEmtbDrive, driveText, emtbDriveWarn, driveOnlyDoubt, driveAdTrouble, sellerQuestion };`)();
 const KB = JSON.parse(block("KB").replace(/^[\s\S]*?const KB = /, "").replace(/;\s*$/, ""));
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
 const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI");
@@ -57,6 +57,9 @@ await test("silnik i bateria z odpowiedzi AI: nazwa bez momentu, pojemność tak
   assert.equal(S.driveText(n({ silnik: "Bosch Performance CX gen.4 (BES2), 75/85 Nm", bateria_wh: "625 Wh", zrodlo: "zdjecie" })), "Bosch Performance CX gen.4 (BES2), 625 Wh (ze zdjęć)");
   assert.deepEqual(n(NIC), { silnik: null, bateria_wh: null, zrodlo: null }); assert.equal(S.driveText(n(NIC)), "");
   assert.deepEqual(n(NIC, "Akku 625Wh, top"), { silnik: null, bateria_wh: 625, zrodlo: "opis" }, "pojemność z ogłoszenia nie może wyjść jako nieznana");
+  assert.equal(n({ silnik: "Yamaha XDURO (PW-X/PW-X2/PW-X3, model nieczytelny)", zrodlo: "zdjecie" }).silnik, "Yamaha XDURO", "długi dopisek nie idzie do alertu");
+  assert.equal(n({ silnik: "Bosch Performance Line CX Gen 4 Smart System" }).silnik, "Bosch Performance Line CX Gen 4 Smart");
+  assert.equal(n({ silnik: "Bosch", bateria_wh: "500–625 Wh" }).bateria_wh, null, "zakres to nie pojemność"); assert.equal(n({ silnik: "Bosch" }, "500 Wh oder 625 Wh").bateria_wh, null); assert.equal(n({ silnik: "Bosch" }, "625Wh Akku, 625 Wh").bateria_wh, 625);
   for (const x of ["brak", "Brak danych", "nie podano", "null", "?", "", null]) assert.equal(n({ silnik: x, bateria_wh: 90 }).silnik, null, String(x));
   for (const x of [null, undefined, "Bosch", 5, ["Bosch"]]) assert.equal(n(x, "500 Wh"), null);
   assert.equal(S.emtbDriveWarn(n(YAM)), null); assert.equal(S.emtbDriveWarn(null), null, "starsza odpowiedź bez pola niczego nie zmienia");
@@ -65,25 +68,40 @@ await test("silnik i bateria z odpowiedzi AI: nazwa bez momentu, pojemność tak
 });
 
 await test("wątpliwość tylko o silnik albo baterię — tak; usterka, brak baterii i każdy inny powód zostają „niepewne”", () => {
-  for (const t of [WHY, "Nieznany silnik i pojemność baterii", "Sprzedawca nie podaje silnika ani baterii", "brak danych o silniku, baterii i przebiegu", "Brak informacji o modelu silnika i pojemności baterii",
-    "bateria nieznana, wycena od dolnej granicy", "Nie podano pojemności baterii, stan baterii nieznany", "nieznany model silnika i baterii", "Silnik i bateria nie są podane w opisie", "Nie da się ustalić silnika ani baterii"])
+  for (const t of [WHY, "Baza: AllMtn 2019 [słabe dopasowanie], nie podano silnika", "e-MTB: nieznana pojemność baterii i stan silnika, skąpy opis, cena niewiarygodnie niska", "Nieznany silnik i pojemność baterii",
+    "Sprzedawca nie podaje silnika ani baterii", "brak danych o silniku, baterii i przebiegu", "Brak informacji o modelu silnika i pojemności baterii", "bateria nieznana, wycena od dolnej granicy", "nieznana bateria (500 czy 625 Wh)",
+    "Nie podano pojemności baterii, stan baterii nieznany", "nieznany model silnika i baterii", "brak modelu silnika i pojemności baterii", "Silnik i bateria nie są podane w opisie", "Nie da się ustalić silnika ani baterii",
+    "nieznany silnik i bateria, możliwe uszkodzenie lub kradzież", "Silnik nie został podany, cena podejrzanie niska", "Brak informacji o silniku i baterii, rocznik oszacowany", "brak rocznika, brak danych o silniku i baterii", "brak silnika, baterii i przebiegu w opisie"])
     assert.equal(S.driveOnlyDoubt(t, DESC, null), true, t);
-  for (const t of ["brak baterii", "na zdjęciu brak baterii", "silnik nie działa, nie podano kodu", "nieznany model roweru, brak danych o silniku", "brak danych o silniku i stanie roweru", "zysk blisko progu, nieznana bateria",
-    "nie wiadomo, czy bateria jest w zestawie", "możliwy hardtail, nieznany silnik", "opis nie mówi nic o stanie/wyposażeniu", "brak danych o osprzęcie i silniku", "nieznana marka, brak danych o baterii", "pęknięta rama, nieznany silnik", "", null])
+  for (const t of ["brak baterii", "nieznany silnik, brak baterii", "nieznany silnik i brak akumulatora", "na zdjęciu brak baterii", "nieznany silnik, na zdjęciu brak akumulatora", "na zdjęciach brak silnika, nie podano baterii",
+    "silnik nie działa, nie podano kodu", "nieznany silnik, błąd silnika", "nieznany silnik, uszkodzenie silnika", "nieznany silnik, bateria nie trzyma", "nieznany silnik, bateria padła", "nieznany silnik, niesprawne wspomaganie", "silnik nietestowany, nie podano modelu", "bateria do wymiany, nieznana pojemność",
+    "nie wiadomo, czy bateria jest w zestawie", "nie wiadomo, czy to e-bike czy zwykły rower, brak danych o silniku", "nie wiadomo, czy rower ma silnik",
+    "nieznany model roweru, brak danych o silniku", "Brak danych o modelu roweru i silniku", "nieznany silnik; nie rozpoznano modelu roweru", "nieznana marka, brak danych o baterii", "Baza: nieznany model; brak silnika i baterii w opisie", "Baza: blisko progu; brak silnika i baterii w opisie",
+    "brak danych o silniku i stanie roweru", "nieznany silnik; brak informacji o stanie technicznym silnika i roweru", "nieznany silnik; brak informacji o stanie napędu i ramy", "brak danych o osprzęcie i silniku", "opis nie mówi nic o stanie/wyposażeniu",
+    "zysk blisko progu, nieznana bateria", "możliwy hardtail, nieznany silnik", "nieznany silnik, brak tylnego amortyzatora", "nieznany silnik, brak też baterii", "nieznany silnik, brak ładowarki i baterii", "brak baterii i nie podano silnika w opisie", "nieznany silnik, kondycja baterii 40%", "nieznany silnik, możliwe uszkodzenie silnika", "Baza: pęknięta rama, brak danych o silniku",
+    "Baza: możliwy hardtail; brak danych o silniku i baterii", "Baza: nie rozpoznano modelu; brak danych o silniku", "Baza: na granicy opłacalności; nie podano silnika", "pęknięta rama, nieznany silnik", "nieznany silnik, pękła rama", "nieznany silnik; widoczne uszkodzenie ramy", "niejasny rok produkcji", "niepewne", "", null])
     assert.equal(S.driveOnlyDoubt(t, DESC, null), false, String(t));
-  // sprzedawca pisze, że baterii nie ma: bez policzonej naprawy to prawdziwa strata
-  assert.equal(S.driveOnlyDoubt(WHY, "E-Bike ohne Akku", null), false); assert.equal(S.driveOnlyDoubt(WHY, "Akku ist leider nicht dabei", { items: [{ id: "opony" }] }), false);
-  assert.equal(S.driveOnlyDoubt(WHY, "E-Bike ohne Akku", { items: [{ id: "bateria_stara" }] }), true); assert.equal(S.driveOnlyDoubt(WHY, "kein Motorschaden, Akku top", null), true);
 });
 
-await test("pytanie do sprzedawcy: o to, czego nie wiadomo; gdy silnik i bateria są znane albo brak baterii jest opisany — jak dotąd", () => {
+await test("sprzedawca pisze, że nie ma baterii albo silnik nie działa, a AI tego nie policzyła → zostaje „niepewne”; policzona naprawa musi dotyczyć tej części", () => {
+  const R = (...ids) => ({ items: ids.map(id => ({ id })) });
+  for (const t of ["E-Bike ohne Akku", "ohne 500Wh Akku", "ohne Bosch-Akku", "ohne Rahmenakku", "Akku: fehlt", "Akku ist leider nicht mehr dabei", "Akku tiefentladen", "defekter Akku", "kein Akku vorhanden", "Akku lädt nicht mehr", "Akku, leider defekt", "Akku hält nicht lange", "ohne den originalen Bosch 500 Wh Akku", "Motor läuft nicht", "Motor ungetestet", "Motor wurde nicht getestet", "Mittelmotor defekt"]) {
+    assert.equal(S.driveAdTrouble(t, null), true, t); assert.equal(S.driveOnlyDoubt(WHY, t, R("opony")), false, t);
+  }
+  for (const t of [DESC, "Akku 500 Wh top, Motor läuft super", "kein Motorschaden, Akku top", "Akku wurde 2023 erneuert", "Motor und Akku einwandfrei", "Akku hält noch 80 km, Bremse defekt", "Akku voll funktionsfähig", "ohne Mängel, Motor leise", "Kein Defekt am Motor", "Keine Mängel am Akku", "Defekte Bremse und Akku top",
+    "Motor läuft super, wird nicht mehr genutzt.", "Akku ist super, nicht mit Hochdruckreiniger gewaschen.", "Akku ist nicht kaputt", "Akku nie tiefentladen", "Akku top, Ladegerät fehlt", "Akku 500 Wh, Reifen leer"]) assert.equal(S.driveAdTrouble(t, null), false, t);
+  assert.equal(S.driveOnlyDoubt(WHY, "E-Bike ohne Akku", R("bateria_stara")), true);
+  assert.equal(S.driveAdTrouble("Motor defekt und ohne Akku", R("silnik_nie_dziala")), true, "bateria nie jest policzona"); assert.equal(S.driveAdTrouble("Motor defekt und ohne Akku", R("silnik_nie_dziala", "bateria_stara")), false);
+});
+
+await test("pytanie do sprzedawcy: o to, czego nie wiadomo, bez pytania o stan baterii, gdy sam go opisuje; reszta jak dotąd", () => {
   const q = (drive, text = DESC, o = {}) => S.sellerQuestion({ text, typ: "elektryk_gorski", drive: drive && S.normalizeEmtbDrive(drive, text), ...o });
-  assert.equal(q(NIC), "Welcher Motor und welcher Akku sind verbaut, und wie gut hält der Akku noch?");
-  assert.equal(q({ silnik: "Bosch CX" }), "Wie viel Wh hat der Akku, und wie gut hält er noch?");
-  assert.equal(q({ bateria_wh: 500 }), "Welcher Motor ist verbaut, und wie gut hält der Akku noch?");
+  assert.equal(q(NIC), "Welcher Motor und welcher Akku sind verbaut, und wie gut hält der Akku noch?"); assert.equal(q(NIC, "Haibike, Akku top"), "Welcher Motor und welcher Akku sind verbaut?");
+  assert.equal(q({ silnik: "Bosch CX" }), "Wie viel Wh hat der Akku, und wie gut hält er noch?"); assert.equal(q({ silnik: "Bosch CX" }, "Akku top, 2000 km gelaufen"), "Wie viel Wh hat der Akku?");
+  assert.equal(q({ bateria_wh: 500 }), "Welcher Motor ist verbaut, und wie gut hält der Akku noch?"); assert.equal(q({ bateria_wh: 500 }, "Akku vor 2 Monaten neu, SoH 98%, schafft 90 km."), "Welcher Motor ist verbaut?");
   const usual = "Wie viele Kilometer hat das Rad, und wie gut hält der Akku?";
   assert.equal(q(YAM), usual); assert.equal(q(null), usual); assert.equal(q(undefined), usual);
-  assert.ok(!/Welcher|Wie viel Wh/.test(q(NIC, "E-Bike ohne Akku")));
+  for (const t of ["E-Bike ohne Akku", "ohne 500Wh Akku", "Akku ist leider nicht mehr dabei"]) assert.ok(!/Welcher|Wie viel Wh/.test(q(NIC, t)), t);
   assert.ok(!/Welcher|Wie viel Wh/.test(q(NIC, DESC, { naprawy: { items: [{ id: "bateria_stara", zrodlo: "opis" }] } })));
   assert.match(q(NIC, DESC, { naprawy: { items: [{ id: "silnik_nie_dziala" }] } }), /Fehlercode/, "niesprawny silnik ma swoje pytanie");
   assert.equal(S.sellerQuestion({ text: "Rad", typ: "full", id: "1", drive: S.normalizeEmtbDrive(NIC) }), S.sellerQuestion({ text: "Rad", typ: "full", id: "1" }), "tylko e-MTB");
@@ -119,14 +137,18 @@ await test("weryfikacja pisze „niepewne” tylko dlatego, że nie podano silni
   });
 });
 
-await test("nieznany silnik w obu analizach → okazja z ostrzeżeniem i pytaniem do sprzedawcy (bez powtórki tego samego od AI); starsza odpowiedź bez pola też przechodzi", async () => {
-  await twoPhase({ cards: [H], world: world(() => eb({ ...DOUBT, naped_e: NIC, ostrzezenia: "cena podejrzanie niska; brak danych o silniku i baterii" })) }, async (app) => {
+await test("nieznany silnik w obu analizach → okazja z ostrzeżeniem i pytaniem do sprzedawcy, ostrzeżenia od AI zostają; starsza odpowiedź bez pola też przechodzi", async () => {
+  await twoPhase({ cards: [H], world: world(() => eb({ ...DOUBT, naped_e: NIC, ostrzezenia: "cena podejrzanie niska, brak danych o silniku i baterii" })) }, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
     const r = await resOf(app, H.id);
-    assert.equal(r.ostrzezenia.split("; ").filter(x => /silnik/.test(x)).join("|"), "nieznany silnik i bateria, zapytaj sprzedawcę"); assert.match(r.ostrzezenia, /cena podejrzanie niska/);
+    assert.match(r.ostrzezenia, /^nieznany silnik i bateria, zapytaj sprzedawcę; cena podejrzanie niska, brak danych o silniku i baterii$/);
     assert.match(fieldsOf(deals(app.st)[0])["⚠️ Do sprawdzenia"], /nieznany silnik i bateria, zapytaj sprzedawcę/);
     assert.equal(r.pytanie, "Welcher Motor und welcher Akku sind verbaut, und wie gut hält der Akku noch?"); assert.ok(!/ · silnik| · bateria/.test(r.krotki_opis));
     assert.equal(await app.countLogs(/"niepewne" tylko dlatego, że nie podano silnika albo baterii/), 2, "pierwsza analiza i weryfikacja");
+  });
+  // weryfikator może też napisać „nie” z tego samego powodu — liczby dalej decydują, a inne „nie” przy dobrym zysku ogląda człowiek
+  for (const [why, want] of [[WHY, "tak"], ["rama wygląda na starszą, brak silnika w opisie", "niepewne"]]) await twoPhase({ cards: [H], world: world((b) => eb(isVer(b) ? { decyzja: "nie", powod_decyzji: why } : {})) }, async (app) => {
+    assert.equal((await resOf(app, H.id)).decyzja, want, why);
   });
   await twoPhase({ cards: [H], world: world(() => eb({ ...DOUBT, naped_e: undefined })) }, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
