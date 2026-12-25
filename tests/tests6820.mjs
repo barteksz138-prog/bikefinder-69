@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 // v6.82 (właściciel, 24.12.2026: „pomyśl, jak zrobić, aby jednak dobrze rozpoznawał, może inny model do weryfikacji, zobacz, co ma CheapDev, i zrób testy”):
-// osobne pytanie o widelec dirta do Gemini 4 Hydrogen (CheapDev). Dane w testach są zmyślone.
+// osobne pytanie o widelec dirta do modelu Gemini przez CheapDev (v6.83: najpierw Helium, w razie błędu Hydrogen). Dane w testach są zmyślone.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
@@ -19,14 +19,15 @@ const ask = (...a) => F.normalizeForkAsk(SEEN(...a));
 // ── 1. Pytanie i odczyt odpowiedzi ──
 await test("treść pytania jest dokładnie ta sprawdzona na 32 rowerach; model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
   assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "a14a866bc4475cb1", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
-  assert.deepEqual(F.FORK_ASK, { model: "gemini-4-hydrogen", level: "medium", timeoutMs: 120000 });
+  assert.deepEqual(F.FORK_ASK, { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 90000 });
   assert.match(F.forkQuestion(1), /^Na zdjęciu jest rower/); assert.match(F.forkQuestion(3), /^Na zdjęciach \(3\) jest rower/); assert.ok(!/okazj|dirt|cen[aęy]\b/i.test(F.forkQuestion(3)));
 });
 
 await test("odczyt: pisownia z ogonkami, „brak” i „nie widać” = nic, łuk bez zdjęcia albo przy sprzecznych zdjęciach = nie widać", async () => {
   const n = F.normalizeForkAsk, none = { luk: "nie_widac", gdzie: null, zdjec: 0, napis: null, napisZdj: null, marka: null, model: null };
   assert.deepEqual(n({ luk: "tył", zdjecia: [{ nr: 2, widac: "goła opona,  łuk za nią", luk: "tył" }, { nr: 5, luk: "tyl" }], napis: "manitou  CIRCUS", napis_zdj: 4, marka: "Manitou", model: "Circus" }), { luk: "tyl", gdzie: "zdj. 2: goła opona, łuk za nią", zdjec: 2, napis: "manitou CIRCUS", napisZdj: 4, marka: "Manitou", model: "Circus" });
-  for (const v of [{ luk: "przod" }, { luk: "przod", zdjecia: [{ nr: 1, luk: "przod" }, { nr: 2, luk: "tyl" }] }, { luk: "tyl", zdjecia: [{ nr: 1, luk: "przod" }] }, { luk: "przod", zdjecia: "zdj. 1" }, { luk: "przod", zdjecia: [null, 7], napis: "null", marka: "null", model: "brak napisu" }, { napis: "nie widać", marka: "inna", model: "nie_wiem" }, "bzdura", null]) assert.deepEqual(n(v), none, JSON.stringify(v));
+  for (const v of [{ luk: "przod" }, { luk: "tyl", zdjecia: [{ nr: 1, luk: "przod" }] }, { luk: "przod", zdjecia: "zdj. 1" }, { luk: "przod", zdjecia: [null, 7], napis: "null", marka: "null", model: "brak napisu" }, { napis: "nie widać", marka: "inna", model: "nie_wiem" }, "bzdura", null]) assert.deepEqual(n(v), none, JSON.stringify(v));
+  assert.deepEqual(n({ luk: "przod", zdjecia: [{ nr: 1, luk: "przod" }, { nr: 2, luk: "tyl" }] }), { ...none, lukSprzeczny: true }, "v6.83: sprzeczność zostaje zapisana");
   for (const [t, m] of [["Rock Shox", "RockShox"], ["SR Suntour", "Suntour"], ["X Fusion", "X-Fusion"], ["FOX", "Fox"], ["DVO", null], ["nie RockShox, RST", null]]) assert.equal(n({ marka: t }).marka, m, t);
   assert.equal(n({ napis: ["PIKE", "DJ"] }).napis, "PIKE DJ"); assert.equal(n({ napis: 831 }).napis, "831"); assert.equal(n({ napis: { a: 1 } }).napis, null);
   for (const t of ["nieczytelny", "napis nieczytelny", "nieznany", "niewidoczny", "unknown", "nie da się odczytać", "-", "?"]) assert.deepEqual([n({ napis: t }).napis, n({ model: t }).model], [null, null], t);
@@ -86,7 +87,7 @@ await test("widelec w alercie: ze zdjęć, bez „sprawdź”; dopisek do polece
 
 // ── 2. Aplikacja ──
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n") || b.messages?.[0]?.content || "";
-const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI"), isFork = (b) => b.model === "gemini-4-hydrogen", isRedo = (b) => promptOf(b).includes("WIDELEC ZE ZDJĘĆ — SPRAWDZONY OSOBNO");
+const isVer = (b) => promptOf(b).includes("TRYB WERYFIKACJI"), isFork = (b) => /^gemini-4-/.test(b.model || ""), isRedo = (b) => promptOf(b).includes("WIDELEC ZE ZDJĘĆ — SPRAWDZONY OSOBNO");
 const ofTitle = (b, t) => promptOf(b).includes(`Tytuł: ${t}`);
 const deals = (st) => st.discord.filter(d => d.payload?.embeds && /OKAZJA/.test(d.payload.embeds[0].title)), nears = (st) => st.discord.filter(d => d.payload?.embeds && /granicy/i.test(JSON.stringify(d.payload.embeds[0])));
 const A = { id: "6820000001", title: "Canyon Torque AL alt", price: 1000 };
@@ -115,7 +116,7 @@ await test("okazja z „Pike DJ” z wyglądu, na goleni czytelne „PIKE DJ”:
     const q = reqs[1]; assert.equal(q.provider, "cheapdev-openai"); assert.equal(q.apiKey, "cd-test"); assert.equal(q.generationConfig.reasoningEffort, "medium"); assert.equal(q.generationConfig.maxOutputTokens, 16000); assert.equal(q.imageUrls.length, 3); assert.equal(promptOf(q), F.forkQuestion(3)); assert.ok(!promptOf(q).includes("NS Decade"), "pytanie bez nazwy roweru");
     assert.match(promptOf(reqs[2]), /7c\. WIDELEC ZE ZDJĘĆ — sprawdzony osobno przez model, który czyta zdjęcia pewniej od Ciebie: RockShox Pike DJ, napis „PIKE DJ” na zdj\. 3, łuk goleni z przodu[^\n]*Przyjmij ten wynik przy wycenie\./);
     assert.equal(r.decyzja, "tak"); assert.deepEqual([r.widelec.model, r.widelec.zrodlo], ["RockShox Pike DJ", "napis"]); assert.ok(!/widel/.test(r.ostrzezenia || ""), r.ostrzezenia); assert.equal(deals(app.st).length, 1); assert.match(JSON.stringify(deals(app.st)[0].payload), /RockShox Pike DJ \(napis na zdjęciu\)/);
-    await app.waitLog(/🔩 Widelec ze zdjęć \(Gemini 4 Hydrogen\): RockShox Pike DJ, napis „PIKE DJ” na zdj\. 3, łuk goleni z przodu \(zdj\. 2: poprzeczka nad oponą\) — NS Decade 26 Dirt/); await app.waitLog(/💲 gemini-4-hydrogen przez CheapDev \[widelec\]: wejście 9000 tok/);
+    await app.waitLog(/🔩 Widelec ze zdjęć \(Gemini 4 Helium\): RockShox Pike DJ, napis „PIKE DJ” na zdj\. 3, łuk goleni z przodu \(zdj\. 2: poprzeczka nad oponą\) — NS Decade 26 Dirt/); await app.waitLog(/💲 gemini-4-helium przez CheapDev \[widelec\]: wejście 9000 tok/);
   });
 });
 
@@ -165,7 +166,7 @@ await test("nazwy nie widać albo model dwa razy nie odpowiada → „niepewne�
     assert.equal(r.decyzja, "niepewne"); assert.equal(r.powod_decyzji, "obejrzyj widelec: „RockShox Pike DJ” rozpoznała AI, ale sprzedawca go nie podaje, a na zdjęciach nie widać nazwy; ze słabszym zysk ~65€"); assert.equal(deals(app.st).length, 0);
   });
   await run({ title: "NS Decade 26 Dirt", price: 500, ai: (b) => isFork(b) ? { __status: 502, __json: { error: { message: "fetch failed" } } } : dirt(500, 980, PIKE) }, async (app, r, reqs) => {
-    assert.equal(reqs.filter(isFork).length, 2); assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /ale sprzedawca go nie podaje; ze słabszym/); await app.waitLog(/⚠️ Widelec ze zdjęć \(Gemini 4 Hydrogen\): fetch failed — pytam jeszcze raz/); await app.waitLog(/⚠️ Widelec ze zdjęć \(Gemini 4 Hydrogen\): fetch failed — oceniam bez tego pytania/);
+    assert.deepEqual(reqs.filter(isFork).map(b => b.model), ["gemini-4-helium", "gemini-4-hydrogen"], "za drugim razem inny model"); assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /ale sprzedawca go nie podaje; ze słabszym/); await app.waitLog(/⚠️ Widelec ze zdjęć \(Gemini 4 Helium\): fetch failed — pytam Gemini 4 Hydrogen/); await app.waitLog(/⚠️ Widelec ze zdjęć \(Gemini 4 Hydrogen\): fetch failed — oceniam bez tego pytania/);
   });
   let k = 0;
   // po JSON-ie dopisane zdanie z klamrami czytamy bez powtórki; „{}” i odpowiedź z błędem to brak odpowiedzi
@@ -197,8 +198,8 @@ await test("próba z /api/proba: pytanie „widelec” idzie tym samym modelem i
   const app = await openApp({ cfg: { discordBot: BOT, cheapdevKey: "cd-test" }, world: { search: () => [], discord: bridge, replyJob: (n) => jobs[n - 1] || null, ai: () => LOOK("tył", "CIRCUS", "Manitou", "Circus") } });
   try {
     const done = () => app.st.discord.filter(b => b.action === "reply-done"); await app.waitUntil(() => done().length === 1, 20000, "wynik");
-    const { reply } = done()[0], q = app.st.aiReqs.filter(b => !b.action)[0]; assert.equal(q.model, "gemini-4-hydrogen"); assert.equal(promptOf(q), F.forkQuestion(2)); assert.deepEqual(q.imageUrls, images);
-    assert.deepEqual(reply.werdykt, { rodzaj: "slabszy", model: "Manitou Circus", zrodlo: "napis" }); assert.match(reply.opis, /^Manitou Circus, napis „CIRCUS” na zdj\. 3, łuk goleni z tyłu/); assert.equal(reply.model, "gemini-4-hydrogen"); assert.equal(reply.zdjec, 3); assert.equal(await app.ls("ddf_results"), null);
+    const { reply } = done()[0], q = app.st.aiReqs.filter(b => !b.action)[0]; assert.equal(q.model, "gemini-4-helium"); assert.equal(promptOf(q), F.forkQuestion(2)); assert.deepEqual(q.imageUrls, images);
+    assert.deepEqual(reply.werdykt, { rodzaj: "slabszy", model: "Manitou Circus", zrodlo: "napis" }); assert.match(reply.opis, /^Manitou Circus, napis „CIRCUS” na zdj\. 3, łuk goleni z tyłu/); assert.equal(reply.model, "gemini-4-helium"); assert.equal(reply.zdjec, 3); assert.equal(await app.ls("ddf_results"), null);
   } finally { await app.close(); }
 });
 
