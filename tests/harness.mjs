@@ -103,6 +103,11 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
       const r = await aiReply(world, st, JSON.parse(req.postData()));
       return route.fulfill({ status: r.status, contentType: "application/json", body: JSON.stringify(r.json) }).catch(() => {});
     }
+    if (url.startsWith("http://app.localhost/api/siec")) { // v6.84: world.net(st) → czy jest internet; bez niego 404, jak na Vercelu i starszym serwerze
+      if (!world?.net) return route.fulfill({ status: 404, body: "" });
+      st.netAsks = (st.netAsks || 0) + 1;
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, net: world.net(st) }) }).catch(() => {});
+    }
     if (url.startsWith("http://app.localhost/api/skaner")) { // v6.75: world.scanner = moduł blokady, wspólny dla kilku okien; bez niego 404, jak na Vercelu i starszym serwerze. world.scannerDown() = serwer nie odpowiada
       if (!world?.scanner) return route.fulfill({ status: 404, body: "" });
       if (world.scannerDown?.()) return route.abort();

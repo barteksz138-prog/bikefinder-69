@@ -95,6 +95,9 @@ r = await fetch(`${BASE}/api/reply-wait`, { method: "POST", headers: { Origin: "
   assert.equal(await new Promise((ok, bad) => http.get({ host: "127.0.0.1", port: PORT, path: "/api/skaner", headers: { Host: "evil.example:8069" } }, (x) => { x.resume(); ok(x.statusCode); }).on("error", bad)), 403, "podstawiona domena");
   assert.equal((await (await sk({ action: "free", id: "okno-pierwsze" })).json()).held, true); assert.equal((await get()).holder, null);
 }
+// v6.84: czy laptop ma internet — tu „internetem” jest ten sam serwer; pytania co 15 s nie zapełniają logu
+process.env.DDF_NET_HOSTS = `127.0.0.1:9,localhost:${PORT}`; // „localhost” idzie przez pytanie o nazwę
+r = await fetch(`${BASE}/api/siec`); assert.equal(r.status, 200); assert.deepEqual(await r.json(), { ok: true, net: true }); assert.ok(!/api\/siec/.test(await (await fetch(`${BASE}/api/log?lines=50`)).text()));
 // v6.44: znak życia karty i odczyt uwag / promptów
 r = await fetch(`${BASE}/api/heartbeat`, { method: "POST", body: JSON.stringify({ running: false, webhook: "" }) });
 assert.equal(r.status, 200); assert.equal((await r.json()).ok, true);
