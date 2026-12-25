@@ -1216,6 +1216,7 @@ const aiName = (m) => isGptModel(m) ? "GPT" : isDeepseekModel(m) ? "DeepSeek" : 
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;   // po przerwie dłuższej niż 24 h analizujemy tylko oferty z ostatnich 24 h
 const PENDING_MAX = 300;                          // maks. ofert w kolejce
 const PENDING_MAX_AGE_MS = 48 * 60 * 60 * 1000;   // starsze oferty wypadają z kolejki (pewnie już nieaktualne)
+const RETRY_FAILED_MIN_AGE_MS = 30 * 60 * 1000, RETRY_FAILED_MAX_AGE_MS = 48 * 60 * 60 * 1000; // v6.84: rower, którego AI nie oceniła 3 razy, wraca raz do kolejki, gdy AI znowu działa
 const MAX_ANALYSIS_ATTEMPTS = 3;                  // po tylu nieudanych analizach oferta trafia do "niepewnych"
 const OUTBOX_MAX = 200;                           // maks. powiadomień czekających na wysyłkę
 const OUTBOX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -1655,11 +1656,17 @@ const STATUS_LABELS = {
   detail_blocked: "strony ogłoszeń Kleinanzeigen", detail_price: "odczyt ceny na stronach ogłoszeń",
   ai_down: "analizy AI", ai_fatal: "analizy AI (klucz / saldo)", budget: "budżet AI", groq_tpd: "Groq (etap 1)", cycle_error: "cykl skanowania",
   offline: "połączenie z internetem", // v6.46
+  ka_down: "Kleinanzeigen", // v6.84: internet działa, a Kleinanzeigen nie odpowiada
 };
 // v6.46: klucz dnia dla statystyk (czas lokalny laptopa)
 const localDayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 // v6.46: tyle błędów połączenia z rzędu (serwer nie dosięga Kleinanzeigen: HTTP 500 / 502 / 504 / brak odpowiedzi) = brak internetu
 const OFFLINE_AFTER_ERRORS = 3;
+// v6.84: potwierdzony brak internetu (serwer na laptopie sprawdza to na żądanie) — skaner czeka i pyta co 15 s; komunikat na Discorda po powrocie, gdy trwało to
+// co najmniej 3 min; od 10 min zaczyna od pełnego przejścia wyszukiwań, bo listy kategorii sięgają tylko 3 strony wstecz
+const NET_POLL_MS = 15 * 1000, NET_NOTE_MS = 3 * 60 * 1000, NET_FULL_PASS_MS = 10 * 60 * 1000;
+const NET_UNKNOWN_MS = 2 * 60 * 1000; // serwer przestał odpowiadać na to pytanie → 2 min po ostatnim „nie ma internetu” skaner próbuje dalej sam, żeby nie czekał bez końca
+const NET_ERR_RE = /HTTP (?:500|502|504)|Failed to fetch|NetworkError|Load failed|TimeoutError|timed out/i;
 const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wyszukiwaniami (+ losowo do 1,5 s); w v5.11 było 3 s — za szybko (blokady)
 const VERLOG_MAX = 400;                           // v6.67: dziennik weryfikacji okazji (ddf_verlog)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
@@ -2633,7 +2640,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.83 (2026-12-25)";
+const APP_VERSION = "v6.84 (2026-12-25)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2728,6 +2735,7 @@ function ScanStatus({ statusRef, activityRef, aiRef }) {
   else if (st.phase === "feed") main = `⚡ Lista kategorii: ${st.label}`; // v6.48
   else if (st.phase === "detail") main = `Strona ogłoszenia: ${st.title}`;
   else if (st.phase === "night") main = `🌙 Nocne sprawdzanie cen ${st.i}/${st.n}`;
+  else if (st.phase === "offline") main = `🔌 Brak internetu od ${new Date(st.since).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} — czekam, ruszę sam`; // v6.84
   else if (st.phase === "ai") main = `Analiza AI: ${st.title}`;
   else if (st.phase === "pause") {
     const left = Math.round((st.until - now) / 1000);
@@ -3435,6 +3443,7 @@ function App() {
         if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : xhigh ? " (extra high)" : "", ms: Date.now() - t0 };
       }
+      if (isOffline()) throw new Error("brak internetu"); // v6.84: zawodzą wszyscy naraz — bez przerw dla dostawców i bez pytania zapasu
       lastErr = err; lastThrown = thrown;
       // v6.66: odmowa, gdy trwa drugie zapytanie → to samo zapytanie jeszcze raz u tego samego dostawcy (raz), gdy tamto się skończy
       if (me.overlapped && !timedOut && !busyRetried.has(i) && RELAY_BUSY_RE.test(String(err)) && !RELAY_NO_BALANCE_RE.test(String(err))) {
@@ -3682,17 +3691,70 @@ function App() {
     return typeof AbortSignal.any === "function" ? AbortSignal.any(signals) : signals[0];
   };
   const callProxy = async (body, { timeoutMs = AI_FETCH_TIMEOUT_MS, session = false } = {}) => {
-    const resp = await fetch("/api/gemini", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: requestSignal(timeoutMs, session),
-    });
-    const ct = resp.headers.get("content-type") || "";
-    if (!ct.includes("application/json")) {
-      throw new Error(`Proxy zwróciło HTML zamiast JSON (HTTP ${resp.status}) — sprawdź czy plik api/gemini.js jest wgrany na serwer`);
+    try {
+      const resp = await fetch("/api/gemini", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: requestSignal(timeoutMs, session),
+      });
+      const ct = resp.headers.get("content-type") || "";
+      if (!ct.includes("application/json")) {
+        throw new Error(`Proxy zwróciło HTML zamiast JSON (HTTP ${resp.status}) — sprawdź czy plik api/gemini.js jest wgrany na serwer`);
+      }
+      const data = await resp.json();
+      if (data?.error && RELAY_OUTAGE_RE.test(String(data.error.message || data.error))) await netOk(); // v6.84: awaria dostawcy czy brak internetu?
+      return data;
+    } catch (e) {
+      if (e?.name !== "AbortError") await netOk();
+      throw e;
     }
-    return resp.json();
+  };
+
+  // ── v6.84: BRAK INTERNETU ── 25.12.2026 sieć padła o 3:07 i wróciła o 10:15. Skaner przez ten czas trzy razy próbował ocenić każdą ofertę z kolejki (12 odłożył
+  // z „analiza AI nie powiodła się”), a ok. 1000 ogłoszeń z nocnego sprawdzania cen przeszło na pusto. Teraz po błędzie połączenia pyta serwer na laptopie
+  // (/api/siec), czy to internet. Gdy go nie ma: nic nie zużywa prób, oferty zostają tam, gdzie były, a pętla czeka i sama rusza dalej.
+  // gen rośnie przy każdej zmianie: ocena, w trakcie której sieć padła, wraca do kolejki (jak po STOP), a nie idzie dalej bez części pytań.
+  const netRef = useRef({ since: 0, gen: 0, last: null, asking: null });
+  const isOffline = () => runningRef.current && netRef.current.since > 0;
+  const mustWait = () => !runningRef.current || isOffline();
+  // true / false = odpowiedź serwera na laptopie, null = nie wiadomo (Vercel, starszy serwer, serwer właśnie się restartuje)
+  const askNet = () => fetch("/api/siec", { cache: "no-store", signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.json() : null).then(j => typeof j?.net === "boolean" ? j.net : null, () => null);
+  // true = można działać (internet jest albo nie wiadomo)
+  const netOk = async () => {
+    if (!runningRef.current) return true;
+    const n = netRef.current;
+    n.asking ||= askNet().finally(() => { n.asking = null; });
+    n.last = await n.asking;
+    if (!runningRef.current || netRef.current !== n) return true;
+    if (n.last === false) n.noAt = Date.now();
+    if (n.last === false && !n.since) {
+      n.since = Date.now(); n.gen++;
+      addLog("🔌 Brak internetu — wyszukiwania, oceny i nocne sprawdzanie cen czekają, ruszę sam, gdy wróci", "error");
+    } else if (n.since && (n.last === true || (n.last === null && Date.now() - n.noAt > testOverride("netUnknownMs", NET_UNKNOWN_MS)))) {
+      const took = Date.now() - n.since;
+      if (took >= testOverride("netNoteMs", NET_NOTE_MS)) openProblemsRef.current.offline ||= { since: n.since };
+      n.since = 0; n.gen++;
+      // czekanie na internet nie liczy się do 48 h w kolejce ani do 2 h, po których oferta idzie dalej bez strony ogłoszenia
+      for (const j of pendingRef.current.values()) { j.pausedMs = (j.pausedMs || 0) + took; if (j.detailsMissingSince) j.detailsMissingSince += took; }
+      for (const o of outboxRef.current) if (o.refreshFailedSince) o.refreshFailedSince += took;
+      persistPending(); persistOutbox();
+      if (took >= testOverride("netFullPassMs", NET_FULL_PASS_MS)) fastLaneRef.current.lastFullAt = 0;
+      addLog(n.last ? `🔌 Internet wrócił po ${fmtDuration(took)} — skanuję dalej` : "🔌 Program na laptopie nie odpowiada na pytanie o internet — próbuję skanować dalej", n.last ? "success" : "error");
+      if (n.last) resolveStatus("offline");
+      wakeAiWorker();
+    }
+    return !n.since;
+  };
+  const waitForNet = async () => {
+    while (isOffline()) {
+      const { since } = netRef.current;
+      if (!openProblemsRef.current.offline && Date.now() - since >= testOverride("netNoteMs", NET_NOTE_MS)) { openProblemsRef.current.offline = { since }; persistOpenProblems(); } // odświeżenie okna w trakcie awarii nie zgubi komunikatu
+      setScanStatus({ phase: "offline", since });
+      touchActivity(); // skaner działa i czeka — bez „skaner stoi” i bez ponownego otwierania ukrytego okna
+      await sleepOrStop(testOverride("netPollMs", NET_POLL_MS));
+      await netOk();
+    }
   };
 
   // Wywołanie AI — obsługuje Gemini i Groq przez backend proxy /api/gemini
@@ -4264,6 +4326,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
           const ms = Date.now() - startedAt;
 
           if (data?.error) {
+            if (mustWait()) return "niedostepny"; // v6.84: STOP albo brak internetu — oferta zostaje na etapie 1
             const msg = data.error?.message || "błąd";
             const isDailyLimit = /tokens per day|TPD/i.test(msg);
             const isRateLimit = /rate limit|429|too many requests/i.test(msg);
@@ -4317,7 +4380,7 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
           return typ;
         } catch (e) {
           const ms = Date.now() - startedAt;
-          if (!runningRef.current) return "niedostepny"; // STOP — zapytanie przerwane
+          if (mustWait()) return "niedostepny"; // STOP albo brak internetu (v6.84) — oferta zostaje na etapie 1
           if (attempt < 3) {
             addLog(`⏳ Groq: błąd sieci (${e.message}, ${ms}ms) — ponawiam za 2s, próba ${attempt + 1}/3 — ${listing.title}`, "error");
             await sleep(2000);
@@ -4401,7 +4464,8 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
   // Pobieramy go TYLKO dla rowerów, które przeszły wszystkie tanie filtry i idą do analizy AI
   // (faza 2), z odstępem między zapytaniami, limitem na cykl i bezpiecznikiem na wypadek blokady.
   const DETAIL_FETCH_DELAY_MS = 4000;            // min. odstęp między stronami ogłoszeń (+ losowo do 2 s)
-  const MAX_DETAIL_FETCHES_PER_CYCLE = 15;       // twardy limit pobrań na cykl; oferty ponad limit czekają w kolejce (nie są oceniane z fragmentu)
+  const MAX_DETAIL_FETCHES_PER_CYCLE = 15;       // twardy limit pobrań na cykl, a w długim cyklu na 5 min (v6.84); oferty ponad limit czekają w kolejce (nie są oceniane z fragmentu)
+  const DETAIL_WINDOW_MS = 5 * 60 * 1000;
   const DESC_MAX_CHARS = 6000;                   // dłuższe opisy przycinamy (koszt tokenów) — 6000 znaków to ok. 2 tys. tokenów
   const DETAIL_BLOCK_PAUSE_MS = 30 * 60 * 1000;  // po wykryciu blokady: 30 min przerwy w pobieraniu
 
@@ -4452,10 +4516,10 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
       }
       if (resp.status === 403 || resp.status === 429) return { ok: false, blocked: true, reason: `HTTP ${resp.status}` };
       if (resp.status === 404 || resp.status === 410) return { ok: false, gone: true, reason: "ogłoszenie usunięte" };
-      if (!resp.ok) return { ok: false, reason: `HTTP ${resp.status}` };
+      if (!resp.ok) return { ok: false, ...(NET_ERR_RE.test(`HTTP ${resp.status}`) && !(await netOk()) ? { offline: true } : {}), reason: `HTTP ${resp.status}` };
       html = await resp.text();
     } catch (e) {
-      return { ok: false, reason: `błąd sieci: ${e.message}` };
+      return { ok: false, ...(e?.name !== "AbortError" && !(await netOk()) ? { offline: true } : {}), reason: `błąd sieci: ${e.message}` };
     }
     if (AD_DELETED_RE.test(html)) return { ok: false, gone: true, reason: "ogłoszenie usunięte („Gelöscht”)" }; // v6.55
     const doc = new DOMParser().parseFromString(html, "text/html");
@@ -4709,6 +4773,8 @@ FORMAT ODPOWIEDZI: Najpierw, w JEDNEJ linii, krótkie uzasadnienie (maks. 15 sł
   // resume (v5.14) — wynik pierwszej analizy ("tak") z poprzedniego podejścia, gdy przerwała go weryfikacja (STOP / krytyczny
   // błąd) i dane ogłoszenia się nie zmieniły: od razu weryfikacja, bez płacenia drugi raz za pierwszą analizę.
   const analyzeWithGemini = async (listing, groqType, resume = null, routeMode = null) => {
+    // v6.84: STOP albo zmiana stanu internetu w trakcie tej oceny (padł, także na chwilę) — pytania, które nie doszły, zadamy po powrocie sieci
+    const net0 = netRef.current.gen, cut = () => mustWait() || netRef.current.gen !== net0;
     const chatInfo = ""; // v6.34: pole „Kontekst” usunięte
     const road = isRoad(listing); // v6.16: szosy / gravele — własna część stała polecenia, baza KB_ROAD i reguły
 
@@ -5030,7 +5096,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       let photoLogged = false; // log o zdjęciach raz na analizę (przy pierwszej odpowiedzi bez błędu)
       let badJsonRetried = false; // v6.3: jedna natychmiastowa powtórka przy zepsutej składni JSON
       for (let attempt = 1; attempt <= 3; attempt++) {
-        if (!runningRef.current) return { _aborted: true }; // STOP — oferta zostaje w kolejce
+        if (cut()) return { _aborted: true }; // STOP — oferta zostaje w kolejce
         try {
           const data = await callGemini(dyn, effectiveOverrides, null, modelForCall, images, staticPrefix, !modelForCall, opts.stage || "analiza", callMode);
           if (images && !photoLogged && !data?.error) {
@@ -5669,7 +5735,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
 
         } catch (e) {
           if (e?.budget) return { _budget: true, reason: e.message };   // twardy limit budżetu — nic nie wysłano
-          if (!runningRef.current) return { _aborted: true };          // STOP przerwał zapytanie
+          if (cut()) return { _aborted: true };          // STOP przerwał zapytanie
           const msg = e.message || "";
           // Zapisany cache Gemini wygasł / został usunięty po stronie Google — zapomnij go i ponów z pełnym promptem
           // Limit zapytań (429 / quota) — callGemini RZUCA błąd, więc obsługa musi być tutaj, nie wyżej.
@@ -5780,7 +5846,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       addDirtKb();
       if (!current.odrzucenie) {
         addLog(`🔧 Rozpoznano dirta — powtarzam analizę z wpisem bazy o dirtach, ściągą widelców${allPhotos.length > 0 ? ` i wszystkimi zdjęciami (${allPhotos.length})` : ""} — ${listing.title}`, "info");
-        if (!runningRef.current) return { _aborted: true };
+        if (cut()) return { _aborted: true };
         const redo = await attemptAnalysis(firstOv, { ...firstOpts, images: allPhotos.length > 0 ? allPhotos : null, stage: "analiza (dirt)" });
         if (redo?._aborted || redo?._fatal) return redo;
         if (redo && !redo._budget) { noteConflict(redo); current = redo; photosSeen = allPhotos.length; }
@@ -5809,7 +5875,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         : null;
       addLog(`🧠 ${aiName(geminiModel)}: ${why} — druga, dokładniejsza analiza (${stepLabel(plan.esc)}${escImages.length > 0 ? `, zdjęć: ${escImages.length}` : ""}) — ${listing.title}`, "info");
       const [escOv, escOpts] = stepConfig(plan.esc);
-      if (!runningRef.current) return { _aborted: true };
+      if (cut()) return { _aborted: true };
       const esc = await attemptAnalysis(escOv, { ...escOpts, extra: escNote, images: escImages.length > 0 ? escImages : null, stage: "dokładna" });
       if (esc?._aborted || esc?._fatal) return esc; // STOP / krytyczny błąd — oferta zostaje w kolejce i będzie dokończona później
       if (esc?._budget) {
@@ -5843,7 +5909,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       const { models, level, timeoutMs } = FORK_ASK;
       let outages = 0;
       for (const [n, model] of models.entries()) {
-        if (!runningRef.current) return null;
+        if (cut()) return null;
         const label = RELAY_MODEL_LABELS[model], next = models[n + 1];
         try {
           const text = forkQuestion(photos.length);
@@ -5855,7 +5921,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           addLog(`🔩 Widelec ze zdjęć (${label}): ${fmtForkAsk(ask)} — ${listing.title}`, "info");
           return ask;
         } catch (e) {
-          if (!runningRef.current) return null;
+          if (cut()) return null;
           const why = e?.name === "TimeoutError" ? `brak odpowiedzi w ${Math.round(timeoutMs / 1000)} s` : String(e?.message || e).slice(0, 120);
           addLog(`⚠️ Widelec ze zdjęć (${label}): ${why} — ${next ? `pytam ${RELAY_MODEL_LABELS[next]}` : "oceniam bez tego pytania"} — ${listing.title}`, "info");
           if (e?.name === "TimeoutError" || RELAY_OUTAGE_RE.test(why) || RELAY_NO_BALANCE_RE.test(why)) outages++;
@@ -5879,10 +5945,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       const unread = (a) => !a.sprzeczne && !forkSelfClash(a) && (forkAskVerdict(a).rodzaj === "nie_wiem" || (canBePro && forkMaybePro(a))) && (current.decyzja !== "tak" || !!dirtForkDoubt(current.widelec, { weak: weakFork, stock: stockFork, adText: adTxt, ask: a }));
       let { ask, n } = current._forkPart || { ask: null, n: 0 }; // STOP między porcjami: po wznowieniu od następnej
       while (n < batches.length && (n === 0 || unread(ask))) {
-        if (!runningRef.current) return null;
+        if (cut()) return null;
         if (n > 0) addLog(`🔩 ${forkMaybePro(ask) ? "Wersji Manitou nie widać" : "Widelca nie da się rozpoznać"} na ${batches.slice(0, n).flat().length} zdjęciach — pytam o kolejne (${batches[n].length}) — ${listing.title}`, "info");
         const got = await askForkPhotos(batches[n]);
-        if (!got && !runningRef.current) return null;
+        if (!got && cut()) return null;
         if (!got) break; // zostaje to, co wiadomo z pierwszych zdjęć
         ask = ask ? mergeForkAsk(ask, got) : got; n++;
         current = { ...current, _forkPart: { ask, n } };
@@ -5891,10 +5957,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     };
     let forkAsk = current._forkAsk || null; // STOP w trakcie: po wznowieniu odpowiedź już jest i nie płacimy za nią drugi raz
     if (!current._forkUsed && (forkAsk || forkMatters(current))) {
-      if (!runningRef.current) return { _aborted: true, _first: current };
+      if (cut()) return { _aborted: true, _first: current };
       forkAsk = forkAsk || await askFork();
       if (forkAsk) current = { ...current, _forkAsk: forkAsk };
-      if (!runningRef.current) return { _aborted: true, _first: current };
+      if (cut()) return { _aborted: true, _first: current };
       const seen = forkAsk ? forkAskVerdict(forkAsk) : null, inPrice = forkInPrice(current), yes = current.decyzja === "tak";
       if (seen && (seen.rodzaj === "drogi" ? !inPrice && !yes : seen.rodzaj === "slabszy" && inPrice && yes && !forkNamedIn(current.widelec.model, adTxt))) {
         // Wycena stała na innym widelcu, niż widać na zdjęciach, i to zmienia decyzję → ta sama analiza jeszcze raz, już z odczytanym widelcem
@@ -5925,7 +5991,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       return current;
     }
     // v5.14: STOP przed weryfikacją — zapamiętujemy wynik pierwszej analizy, żeby po starcie nie płacić za nią drugi raz
-    if (!runningRef.current) return { _aborted: true, _first: current }; // okazja bez weryfikacji nie jest wysyłana, wróci w kolejce
+    if (cut()) return { _aborted: true, _first: current }; // okazja bez weryfikacji nie jest wysyłana, wróci w kolejce
     // Bez pełnego opisu (strona ogłoszenia niedostępna) okazja nie przechodzi jako "tak" — do ręcznego sprawdzenia
     if (!listing.fullDesc) {
       addLog(`⚠️ Okazja oceniona tylko z krótkiego fragmentu (pełny opis niedostępny) — przenoszę do niepewnych — ${listing.title}`, "error");
@@ -5953,10 +6019,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         if (ans) shockAsk = normalizeShock(ans);
         if (shockAsk) addLog(`🔩 Tylny amortyzator — krótkie pytanie do ${aiName(model)}: ${{ tak: "jest", nie: "nie ma", nie_widac: "nie widać" }[shockAsk.jest]}${shockAsk.gdzie ? ` (${shockAsk.gdzie})` : ""} — ${listing.title}`, "info");
       } catch (e) {
-        if (!runningRef.current) return { _aborted: true, _first: current };
+        if (cut()) return { _aborted: true, _first: current };
         addLog(`⚠️ Krótkie pytanie o tylny amortyzator bez wyniku (${String(e?.message || e).slice(0, 80)}) — rozstrzygnie sama weryfikacja — ${listing.title}`, "info");
       }
-      if (!runningRef.current) return { _aborted: true, _first: current };
+      if (cut()) return { _aborted: true, _first: current };
     }
 
     // ── Weryfikacja okazji — "adwokat diabła" ─────────────────────────────────────────────
@@ -6082,6 +6148,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // albo pole) — jeszcze raz jako zwykły tekst, żeby powiadomienie nie wisiało w kolejce przez tydzień.
   const postWithRetry = async (send, payload, fallbackText) => {
     let r = await send(payload);
+    if (!r.ok && (!r.status || r.status >= 500) && !(await netOk())) return { ...r, stopped: true }; // v6.84: bez internetu powiadomienie zostaje w kolejce
     if (!r.ok && r.status === 429 && r.retryAfter != null && r.retryAfter <= 15) {
       if (!(await sleepWhileRunning(Math.ceil(r.retryAfter * 1000) + 300))) return r; // STOP — nie ponawiamy, zostaje w kolejce
       r = await send(payload);
@@ -6431,6 +6498,26 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     removeJob(job.listing.listingId); pushResult(job.listing, analysis);
   };
 
+  // v6.84: ROWERY, KTÓRYCH AI NIE OCENIŁA (trzy nieudane próby: awaria dostawców, a do v6.83 także brak internetu — 12 takich w noc 24/25.12.2026) wracają raz
+  // do kolejki, gdy oceny znowu działają. Najnowszy wynik ogłoszenia musi być tą porażką; drugi raz ten sam rower nie wraca (_again).
+  const retryFailed = () => {
+    if (mustWait() || openProblemsRef.current.ai_down || openProblemsRef.current.ai_fatal || isAiStalled()) return;
+    const now = Date.now(), newest = new Set(), again = new Set();
+    for (const r of resultsRef.current) {
+      const id = r.listing?.listingId;
+      if (!id || newest.has(id)) continue;
+      newest.add(id);
+      if (r.status !== "error" || r.analysis?._again || !(now - r.at > RETRY_FAILED_MIN_AGE_MS && now - r.at < RETRY_FAILED_MAX_AGE_MS)) continue;
+      if (pendingRef.current.has(id)) continue; // i tak będzie oceniony; bez cofania ceny do tej z tamtej próby
+      if (enqueueJob({ ...r.listing }, "retry", seenIdsRef.current.get(id)?.type || null)) again.add(r.id);
+    }
+    const n = again.size;
+    if (!n) return;
+    setResults(prev => prev.map(r => again.has(r.id) ? { ...r, analysis: { ...r.analysis, _again: true } } : r));
+    persistPending();
+    addLog(`🔁 ${n} ${n === 1 ? "rower" : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "rowery" : "rowerów"} bez oceny, bo AI wcześniej nie odpowiadała — oceniam jeszcze raz`, "info");
+  };
+
   // Usuń z kolejki i z listy do wysłania pozycje tak stare, że i tak są już nieaktualne
   // v6.11: czas, w którym analizy AI stoją (brak środków / zły klucz / budżet / przerwa po błędach), nie liczy się do 48 h —
   // oferty czekają na wznowienie, tak jak obiecują komunikaty na Discordzie. Zapisywane w ofercie (pausedMs), więc przetrwa odświeżenie.
@@ -6470,7 +6557,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     return p;
   };
   const flushOutboxNow = async ({ deals = true, uncertain = true } = {}) => {
-    if (!runningRef.current) return; // po STOP nic nie wysyłamy — wyślemy po następnym starcie
+    if (mustWait()) return; // po STOP (i bez internetu, v6.84) nic nie wysyłamy — wyślemy po następnym starcie
     if (deals) {
       for (const item of outboxRef.current.filter(o => o.kind === "deal")) {
         if (!runningRef.current) return;
@@ -6493,6 +6580,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           const det = await fetchListingDetails(item.listing);
           touchActivity();
           if (!runningRef.current) return;
+          if (det.offline) { delete item.lastRefreshTryAt; return; } // v6.84: brak internetu nie przenosi okazji do niepewnych
           if (det.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
           if (det.gone) {
             outboxRef.current = outboxRef.current.filter(o => o.id !== item.id);
@@ -6678,7 +6766,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const jobs = [...pendingRef.current.values()].filter(j => j.stage === "new").sort((a, b) => a.addedAt - b.addedAt);
     try {
       for (const job of jobs) {
-        if (!runningRef.current) return;
+        if (mustWait()) return;
         if (!pendingRef.current.has(job.listing.listingId)) continue;
         const listing = job.listing;
         if (job.source === "price_drop") {
@@ -6737,7 +6825,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           addLog(`💾 Typ z pamięci (bez Groq): "${typ}" — ${listing.title}`, "info");
         } else {
           typ = await classifyWithGroq(listing);
-          if (!runningRef.current) return; // STOP w trakcie — oferta zostaje na etapie 1
+          if (mustWait()) return; // STOP albo brak internetu w trakcie — oferta zostaje na etapie 1
           await sleep(2500); // margines poniżej limitu 30 RPM darmowego Groqa
           if (goodTypesOf(listing).includes(typ)) updateSeenType(listing.listingId, typ);
         }
@@ -6850,7 +6938,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const parallelOn = () => aiParallelRef.current && Date.now() >= parallelOffUntilRef.current; // przełącznik i przerwa po odmowie dostawcy
   const runStage2 = async (cb, { final = false, worker = false, slot = 0 } = {}) => {
     purgeRoadJobsIfOff(); // v6.16
-    if (cb.halted) return; // brak środków / zły klucz / budżet — w tym cyklu już nie próbujemy
+    if (cb.halted || isOffline()) return; // brak środków / zły klucz / budżet — w tym cyklu już nie próbujemy; v6.84: brak internetu
     if (!cb.attempted) cb.attempted = new Set();
     // v5.14: po serii nieudanych analiz (awaria dostawcy AI) — wspólna przerwa zamiast zużywania prób kolejnych ofert
     if (Date.now() < aiPauseUntilRef.current) {
@@ -6883,7 +6971,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const release = () => { if (mine != null) { busy.delete(mine); mine = null; } };
     // v6.66: tymczasem drugi wykonawca trafił na brak środków albo serię błędów, albo ten (drugi) ma już nie pracować
     const halted = () => cb.halted || cycleBudgetRef.current?.halted === true; // także w cyklu, który zaczął się w międzyczasie
-    const stopNow = () => drainRef.current || halted() || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
+    const stopNow = () => drainRef.current || isOffline() || halted() || Date.now() < aiPauseUntilRef.current || (slot > 0 && !parallelOn());
     try {
       for (const job of candidates) {
         release();
@@ -6919,6 +7007,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         };
         if (!listing.fullDesc && detailsPaused && waitForDetails()) { deferred++; continue; }
         if (!listing.fullDesc && !detailsPaused) {
+          // v6.84: limit na 5 min, a nie na cały przegląd — pełne przejście trwa ok. 20 min i 25.12.2026, po awarii sieci, 41 rowerów czekało 13 min na jego koniec
+          if (Date.now() - (cb.detailWindowAt || 0) > testOverride("detailWindowMs", DETAIL_WINDOW_MS)) { cb.detailWindowAt = Date.now(); cb.detailFetches = 0; }
           if (cb.detailFetches >= MAX_DETAIL_FETCHES_PER_CYCLE) { deferred++; continue; }
           cb.attempted.add(listing.listingId); // v5.14: nieudane pobranie strony nie powtarza się w tym samym cyklu
           // v6.66: termin zajmowany z góry — drugi wykonawca liczy odstęp od niego, więc strony ogłoszeń nie idą parami
@@ -6927,13 +7017,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           cb.detailFetches++;
           if (fetchAt > Date.now()) await sleep(fetchAt - Date.now());
           if (!runningRef.current) return;
+          const giveBack = () => { cb.detailFetches = Math.max(0, cb.detailFetches - 1); cb.attempted.delete(jobId); }; // v6.84: licznik mógł w tym czasie zacząć następne 5 min
+          if (isOffline()) { giveBack(); return; } // v6.84
           if (changed()) continue;
-          if (Date.now() < detailBlockedUntilRef.current) { cb.detailFetches--; cb.attempted.delete(jobId); waitForDetails(); deferred++; continue; } // v6.66: blokada przyszła, gdy czekaliśmy na termin
+          if (Date.now() < detailBlockedUntilRef.current) { giveBack(); waitForDetails(); deferred++; continue; } // v6.66: blokada przyszła, gdy czekaliśmy na termin
           setAiStatus({ phase: "detail", title: listing.title }, slot);
           const det = await fetchListingDetails(listing);
           touchActivity();
           if (!runningRef.current) return;
           if (changed()) { if (det.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS); continue; } // v6.66
+          if (det.offline) { giveBack(); return; } // v6.84: brak internetu to nie „strona niedostępna od 2 h”, po której idzie ocena z fragmentu
           if (det.ok) {
             listing.fullDesc = det.desc;
             listing.fullDescTruncated = det.truncated === true;
@@ -7114,6 +7207,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         const resume = job.firstResult && job.firstResultKey === cKey ? job.firstResult : null;
         if (job.firstResult && !resume) { delete job.firstResult; delete job.firstResultKey; }
         setAiStatus({ phase: "ai", title: listing.title }, slot);
+        const net0 = netRef.current.gen;
         const analysis = asked || await analyzeWithGemini(listing, groqType, resume);
         touchActivity();
         // v6.3: w trakcie analizy pętla zbierania zmieniła ofertę (nowy tytuł → ocena od początku) albo usunęła ją z kolejki
@@ -7124,7 +7218,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if ((analysis?._aborted || analysis?._fatal) && analysis._first) {
           job.firstResult = analysis._first; job.firstResultKey = cKey; persistPending();
         }
-        if (analysis?._aborted) return; // STOP — oferta zostaje w kolejce
+        if (analysis?._aborted || (!analysis && (isOffline() || netRef.current.gen !== net0))) { // STOP — oferta zostaje w kolejce; v6.84: tak samo, gdy w trakcie padł internet, i nie jest to nieudana próba
+          if (runningRef.current) { cb.attempted.delete(listing.listingId); cb.analyses = Math.max(0, cb.analyses - 1); addLog(`🔌 Internet padł w trakcie oceny — oferta zostaje w kolejce${job.firstResult ? ", dokończę od miejsca przerwania" : ""}: ${listing.title}`, "info"); }
+          return;
+        }
         if (analysis?._budget) {
           cb.halted = true; aiStalledRef.current = true;
           addLog(`💰 ${analysis.reason || "Budżet AI wyczerpany"} — wstrzymuję analizy. ${pendingRef.current.size} ofert czeka w kolejce: zwiększ budżet w Ustawieniach albo poczekaj do 1. dnia miesiąca`, "error");
@@ -7150,9 +7247,9 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           }
           if (job.attempts >= MAX_ANALYSIS_ATTEMPTS) {
             removeJob(listing.listingId);
-            if (!listing.reprice) addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: `analiza AI nie powiodła się ${job.attempts}× — sprawdź ręcznie` });
+            if (!listing.reprice && job.source !== "retry") addToOutbox({ kind: "uncertain", listing: slimListing(listing), reason: `analiza AI nie powiodła się ${job.attempts}× — sprawdź ręcznie` });
             addLog(`⚠️ Analiza nie powiodła się ${job.attempts}× — przenoszę do niepewnych: ${listing.title}`, "error");
-            pushResult(listing, { typ_roweru: "?", decyzja: "niepewne", oplaca_sie: false, krotki_opis: `Analiza AI nie powiodła się ${job.attempts}× — do ręcznego sprawdzenia` }, "error");
+            pushResult(listing, { typ_roweru: "?", decyzja: "niepewne", oplaca_sie: false, krotki_opis: `Analiza AI nie powiodła się ${job.attempts}× — do ręcznego sprawdzenia`, ...(job.source === "retry" ? { _again: true } : {}) }, "error");
             await flushOutbox({ deals: false }); // v6.48: niepewne od razu, nie na końcu cyklu
           } else {
             addLog(`🔁 Analiza nie powiodła się — oferta zostaje w kolejce (próba ${job.attempts}/${MAX_ANALYSIS_ATTEMPTS}, następna za ${job.attempts === 1 ? 10 : 30} min) — ${listing.title}`, "error");
@@ -7242,7 +7339,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       release();
       setAiStatus(null, slot);
       persistPending();
-      if (final && deferred > 0) addLog(`⏳ ${deferred} ofert czeka w kolejce na następny cykl (limit ${maxGeminiPerCycle} analiz i ${MAX_DETAIL_FETCHES_PER_CYCLE} stron ogłoszeń na cykl)`, "info");
+      if (final && deferred > 0) addLog(`⏳ ${deferred} ofert czeka w kolejce na następny cykl (limit ${maxGeminiPerCycle} analiz na cykl i ${MAX_DETAIL_FETCHES_PER_CYCLE} stron ogłoszeń na 5 min)`, "info");
     }
   };
 
@@ -7305,7 +7402,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     return m ? m.label : "Nocne sprawdzanie cen";
   };
   const runNightCheck = async ({ batch = NIGHT_BATCH, discoverBatch = NIGHT_DISCOVER_BATCH } = {}) => { // v6.48: mniejsze porcje w szybkim przeglądzie
-    if (!nightCheckEnabled || !inNightWindow()) return;
+    if (!nightCheckEnabled || !inNightWindow() || isOffline()) return;
     const key = nightKey();
     let st = nightStateRef.current;
     if (!st || st.key !== key) {
@@ -7346,6 +7443,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           if (!runningRef.current) break;
           if (e.message === "Scrape HTTP 402") break;
           if (/Scrape HTTP (403|429)/.test(e.message)) blocked = true;
+          else if (NET_ERR_RE.test(e.message) && !(await netOk())) break; // v6.84: to wyszukiwanie wróci po powrocie internetu
           else { st.discover.shift(); addLog(`⚠️ Nocne szukanie „za drogich” — ${bike.label}: ${String(e.message).slice(0, 120)} — pomijam to wyszukiwanie tej nocy`, "error"); continue; }
         }
         if (blocked) {
@@ -7387,7 +7485,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       addLog(`🌙 Nocne sprawdzanie cen: ${st.queue.length} ogłoszeń (z wyceną do obserwacji i „za drogie” do ${nightOverMaxCap} €; im mniejsza obniżka wystarczy, tym częściej) — po ${batch} na cykl, bez AI, chyba że obniżka coś zmienia${rest ? ` · ${rest}` : ""}`, "info");
     }
     let n = 0;
-    while (st.queue.length > 0 && n < batch && runningRef.current) {
+    while (st.queue.length > 0 && n < batch && !mustWait()) {
       const id = st.queue.shift(); n++; st.checked++;
       const e = seenIdsRef.current.get(id);
       if (!e) continue;
@@ -7403,7 +7501,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         notifyStatus("detail_blocked", `⛔ Kleinanzeigen blokuje strony ogłoszeń (${det.reason || "403"}) podczas nocnego sprawdzania cen. Pobieranie stron wstrzymane na 30 min — oferty czekają w kolejce.`);
         break;
       }
-      if (det.paused) { st.queue.unshift(id); st.checked--; break; } // v6.66: blokadę zauważył w tym czasie wykonawca AI
+      if (det.paused || det.offline || (!det.ok && !det.gone && isOffline())) { st.queue.unshift(id); st.checked--; break; } // v6.66: blokadę zauważył w tym czasie wykonawca AI; v6.84: internet padł — ciąg dalszy po powrocie
       if (det.gone) { seenIdsRef.current.delete(id); st.gone++; continue; }
       if (!det.ok || det.price == null) {
         // v6.66: strona otwarta, ale bez ceny → próba na ten cennik zużyta, żeby takie ogłoszenia nie zajmowały co noc miejsca następnym
@@ -7570,6 +7668,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     let queued = 0, problems = 0, netQueued = 0;
     for (const kind of kinds) {
       if (!runningRef.current) return { queued };
+      if (isOffline()) break; // v6.84
       const prev = new Set(fl.last[kind] || []);
       const firstRun = prev.size === 0;
       const got = [];
@@ -7584,7 +7683,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           cards = parseListings(await resp.text(), "Lista kategorii");
           touchActivity();
-        } catch (e) { if (e?.name === "AbortError") return { queued }; err = String(e?.message || e).slice(0, 80); break; }
+        } catch (e) { if (e?.name === "AbortError") return { queued }; err = String(e?.message || e).slice(0, 80); if (NET_ERR_RE.test(err)) await netOk(); break; }
         if (cards.blocked) { err = "blokada (captcha)"; break; }
         if (cards.priceParseBroken) { err = "nie odczytano cen"; break; }
         got.push(...cards);
@@ -7592,6 +7691,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (page >= FEED_MAX_PAGES) { fl.gaps++; break; }
         page++;
       }
+      if (err && isOffline()) break; // v6.84: wróci do tej listy po powrocie internetu
       if (err) {
         problems++; parts.push(`${FEED_KIND_NAMES[kind]}: błąd (${err})`);
         if (/blokada|HTTP (403|429)/.test(err)) { // jak bezpiecznik wyszukiwań: przerwa we wszystkich zapytaniach do Kleinanzeigen
@@ -7603,7 +7703,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         }
         continue;
       }
-      if (got.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline");
+      if (got.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline", "ka_down");
       if (got.length) {
         const ids = [...new Set(got.map(c => c.listingId))];
         fl.last[kind] = ids;
@@ -7660,16 +7760,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const startedAt = Date.now();
     setScanStatus({ phase: "start" });
     cleanupQueues();
+    retryFailed(); // v6.84
     const cb = { analyses: 0, detailFetches: 0, lastDetailFetchAt: 0, halted: false, attempted: new Set(), cap: Math.max(5, Math.ceil(maxGeminiPerCycle / 4)) };
     cycleBudgetRef.current = cb;
     await flushOutbox();
-    if (!runningRef.current) return;
+    if (mustWait()) return;
     try { await runNightCheck({ batch: NIGHT_FAST_BATCH, discoverBatch: NIGHT_FAST_DISCOVER_BATCH }); } catch (e) { addLog(`⚠️ Nocne sprawdzanie cen: błąd ${String(e?.message || e).slice(0, 150)} — spróbuję w następnym cyklu`, "error"); }
-    if (!runningRef.current) return;
+    if (mustWait()) return;
     await runStage1(newPhase1Stats());
     wakeAiWorker();
     await runFeedLane();
-    if (!runningRef.current) return;
+    if (mustWait()) return;
     await flushOutbox();
     setLastCycleMs(Date.now() - startedAt);
     resolveStatus("cycle_error");
@@ -7696,10 +7797,12 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     setScanStatus({ phase: "start" });
     cleanupQueues();
+    retryFailed(); // v6.84
     if (pendingRef.current.size > 0 || outboxRef.current.length > 0) {
       addLog(`📥 Z poprzednich cykli: ${pendingRef.current.size} ofert w kolejce, ${outboxRef.current.length} powiadomień do wysłania`, "info");
     }
     await flushOutbox(); // zaległe powiadomienia (np. Discord nie odpowiadał w poprzednim cyklu)
+    if (mustWait()) return;
 
     const phase1Stats = { blacklist: 0, groqInny: 0, noPrice: 0, priceThreshold: 0, confident: 0, uncertain: 0, oldBike: 0, priceDrops: 0, tooExpensive: 0, tooCheap: 0, freeDetect: 0, classifierDown: 0, skippedOld: 0, queued: 0 };
     const cb = { analyses: 0, detailFetches: 0, lastDetailFetchAt: 0, halted: false, attempted: new Set() }; // wspólny limit analiz/stron na cykl
@@ -7708,7 +7811,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     wakeAiWorker();
     // v6.4: w nocy — porcja sprawdzania cen starszych ogłoszeń (przed wyszukiwaniami tego cyklu)
     try { await runNightCheck(); } catch (e) { addLog(`⚠️ Nocne sprawdzanie cen: błąd ${String(e?.message || e).slice(0, 150)} — spróbuję w następnym cyklu`, "error"); }
-    if (!runningRef.current) return;
+    if (mustWait()) return; // v6.84: bez internetu przegląd się nie liczy — po powrocie pełne przejście od początku
     await runStage1(phase1Stats); // oferty z nocnego sprawdzania, które zeszły do zakresu zakupu → etap 1
     wakeAiWorker();
 
@@ -7719,7 +7822,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       try { if (fastLane) await runFeedLane(); else await runFeedTrial(); } // v6.48: szybki tor — listy kategorii także w pełnym przejściu
       catch (e) { addLog(`⚠️ Lista kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); }
     }
-    if (!runningRef.current) return;
+    if (mustWait()) return;
     let blockStreak = 0, scannedCount = 0, rareSkipped = 0, cardsTotal = 0, searchesWithNew = 0;
     let netErrStreak = 0; // v6.46: błędy połączenia z rzędu (brak internetu)
     // v6.3: lista może się wydłużyć — podejrzanie puste wyszukiwanie wraca raz na koniec cyklu
@@ -7741,7 +7844,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       // v6.48: w czasie pełnego przejścia (kilkanaście minut) listy kategorii dalej (v6.53: co ok. 80 s) — nowe oferty nie czekają do końca
       if (fastLane && Date.now() - fastLaneRef.current.lastFeedAt >= FAST_LANE_EVERY_MS) {
         try { await runFeedLane(); } catch (e) { addLog(`⚠️ Lista kategorii: błąd ${String(e?.message || e).slice(0, 150)}`, "error"); }
-        if (!runningRef.current) return;
+        if (mustWait()) return;
       }
       // v5.14: bez rutynowych linii na każde wyszukiwanie (log trzymał przez nie tylko ok. 25 min) — podsumowanie na końcu fazy 1
       setScanStatus({ phase: "search", i: Math.min(bikeIdx + 1, activeBikes.length), n: activeBikes.length, label: isRetry ? `${bike.label} (powtórka)` : bike.label });
@@ -7778,12 +7881,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (/Scrape HTTP (403|429)/.test(e.message)) blocked = true;
         // v6.46: brak internetu — po kilku błędach połączenia z rzędu jeden komunikat i koniec wyszukiwań w tym cyklu
         // (wcześniej każde z ~90 wyszukiwań zapisywało osobny błąd)
-        if (/Scrape HTTP (500|502|504)|Failed to fetch|NetworkError|Load failed/i.test(e.message)) {
+        if (NET_ERR_RE.test(e.message)) {
+          if (!(await netOk())) return; // v6.84: potwierdzony brak internetu — czekanie w pętli skanera, a po powrocie przegląd od początku
           netErrStreak++;
           if (netErrStreak >= OFFLINE_AFTER_ERRORS) {
-            const since = openProblemsRef.current.offline?.since || Date.now();
-            addLog(`🔌 Brak połączenia z internetem (${netErrStreak} wyszukiwania pod rząd: błąd połączenia) — przerywam wyszukiwania w tym cyklu, spróbuję w następnym`, "error");
-            notifyStatus("offline", `🔌 Skaner nie ma połączenia z internetem (od ${new Date(since).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })}) — wyszukiwania stoją, wznowią się same. Sprawdź Wi-Fi / router na laptopie.`);
+            const kind = netRef.current.last === true ? "ka_down" : "offline", since = openProblemsRef.current[kind]?.since || Date.now(), sinceTxt = new Date(since).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+            addLog(kind === "ka_down" ? `🔌 Kleinanzeigen nie odpowiada (${netErrStreak} wyszukiwania pod rząd), choć internet działa — przerywam wyszukiwania w tym cyklu, spróbuję w następnym`
+              : `🔌 Brak połączenia z internetem (${netErrStreak} wyszukiwania pod rząd: błąd połączenia) — przerywam wyszukiwania w tym cyklu, spróbuję w następnym`, "error");
+            notifyStatus(kind, kind === "ka_down" ? `🔌 Kleinanzeigen nie odpowiada (od ${sinceTxt}), choć internet na laptopie działa — wyszukiwania stoją, wznowią się same.`
+              : `🔌 Skaner nie ma połączenia z internetem (od ${sinceTxt}) — wyszukiwania stoją, wznowią się same. Sprawdź Wi-Fi / router na laptopie.`);
             break;
           }
         } else netErrStreak = 0;
@@ -7814,7 +7920,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       for (const l of listings) { const e = seenIdsRef.current.get(l.listingId); if (e) e.lastSeenAt = now; }
       // v6.16: ogłoszenie znane tylko torowi MTB (np. odrzucone jako „inny”), a teraz znalezione przez wyszukiwanie szos — dla tego toru jest nowe
       const fresh = listings.filter(l => { const e = seenIdsRef.current.get(l.listingId); return !e || (bike.profile === "road" && e.pf !== "r" && !pendingRef.current.has(l.listingId)); });
-      if (listings.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline"); // v6.44: wyszukiwanie z wynikami = Kleinanzeigen działa (v6.46: i internet)
+      if (listings.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline", "ka_down"); // v6.44: wyszukiwanie z wynikami = Kleinanzeigen działa (v6.46: i internet)
       if (scanStateRef.current.searches[bike.id]?.baselineAt && fresh.length) { noteFeedTrialSearch(bike, fresh); bumpStat("nowe", fresh.length); } // v6.40: porównanie z listą kategorii; v6.46: statystyki dnia
 
       // Oferty czekające w kolejce: aktualna cena z listy wyników (mogła się zmienić w czasie czekania)
@@ -7960,7 +8066,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       }
 
       await runStage1(phase1Stats);
-      if (!runningRef.current) return;
+      if (mustWait()) return;
       wakeAiWorker(); // v6.3: analiza w tle (wykonawca AI) — wyszukiwania nie czekają na AI
     }
     if (!runningRef.current) return;
@@ -8073,6 +8179,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     try {
       const details = await fetchListingDetails({ href: requested.url });
       if (!runningRef.current) return;
+      if (details.offline) return; // v6.84: odpowiedź i tak nie doszłaby na Discorda; zlecenie wróci samo
       if (!details.ok) {
         if (details.blocked) detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, Date.now() + DETAIL_BLOCK_PAUSE_MS);
         await complete({ error: "Nie udało się pobrać ogłoszenia: " + details.reason + "." });
@@ -8215,7 +8322,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const aiWorkerLoop = async (slot = 0) => {
     while (runningRef.current) {
       const cb = cycleBudgetRef.current;
-      if (cb && (slot === 0 || parallelOn())) {
+      if (cb && !isOffline() && (slot === 0 || parallelOn())) {
         // v6.4 (B1): nie wersja z chwili Startu; v6.66: „Sprawdź rower” mogło potrwać — oferty z kolejki już na liczniku bieżącego cyklu
         try {
           askBusyRef.current++; try { await discordWorkerRef.current?.(cb); } finally { askBusyRef.current--; }
@@ -8488,6 +8595,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // v6.71: drugie pytanie (?odswiezam=1) prosi serwer, żeby przez chwilę się nie restartował; ok() = warunki po ostatnim czekaniu, tuż przed odświeżeniem.
   const reloadTo = async (next, ok) => {
     try {
+      if (await askNet() === false) return false; // v6.84: strona bierze biblioteki z sieci, więc bez internetu zostałaby pusta
       const r = await fetch("/", { cache: "no-store", signal: AbortSignal.timeout(10000) });
       if (!r.ok || !(await r.text()).includes(`APP_VERSION = "${next}"`)) return false;
       const askedAt = Date.now();
@@ -8600,11 +8708,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     let n = 1, reloadNext = null, settingsNext = false; // v6.70; v6.77
     const takeSettings = async () => Boolean(newSettingsRef.current) && await finishForReload(null);
     drainRef.current = false;
+    netRef.current = { since: 0, gen: netRef.current.gen + 1, last: null, asking: null }; // v6.84
     cycleBudgetRef.current = null;
     busyJobsRef.current.clear();
     const workerDone = Promise.allSettled(Array.from({ length: AI_WORKERS }, (_, slot) => aiWorkerLoop(slot))); // v6.3: analizy AI w tle; v6.66: dwie naraz
     try {
       while (runningRef.current) {
+        if (isOffline()) { await waitForNet(); continue; } // v6.84
         // v6.48: szybki tor — pełne przejście wyszukiwań co godzinę (i na starcie, gdy ostatnie było dawniej), pomiędzy szybkie przeglądy
         const fastOn = fastLaneRef.current.on;
         const fastNow = fastOn && Date.now() - (fastLaneRef.current.lastFullAt || 0) < FULL_PASS_EVERY_MS;
@@ -8619,6 +8729,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
           }
         }
         if (!runningRef.current) break;
+        if (isOffline()) continue; // v6.84: okna bez internetu nie odświeżamy, bo strona bierze biblioteki z sieci
         const next = await newerVersion(); // v6.70
         if (next && await finishForReload(next)) { reloadNext = next; break; }
         if (!runningRef.current) break;

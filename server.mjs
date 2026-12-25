@@ -119,6 +119,11 @@ const HOURS_FILE = path.join(ROOT, "lib", "hours.mjs");
 let hoursPromise = null;
 const loadHours = () => (hoursPromise ||= (async () => (fs.existsSync(HOURS_FILE) ? (await import(pathToFileURL(HOURS_FILE).href)).createHours({ dataDir: DATA_DIR, logFile: LOG_FILE, log }) : null))().catch((e) => { log(`godziny: nie wczytano modułu — ${e?.message || e}`); return null; }));
 
+// ── v6.84: czy laptop ma internet (lib/net-check.mjs); DDF_NET_HOSTS tylko w testach ──
+const NET_FILE = path.join(ROOT, "lib", "net-check.mjs");
+let netPromise = null;
+const loadNet = () => (netPromise ||= (async () => (fs.existsSync(NET_FILE) ? (await import(pathToFileURL(NET_FILE).href)).createNetCheck(process.env.DDF_NET_HOSTS ? { hosts: process.env.DDF_NET_HOSTS.split(","), keepMs: 0 } : {}) : null))().catch((e) => { log(`internet: nie wczytano modułu — ${e?.message || e}`); return null; }));
+
 // ── v6.75: alerty już wysłane (lib/sent.mjs) ──
 const SENT_FILE = path.join(ROOT, "lib", "sent.mjs");
 let sentPromise = null;
@@ -437,7 +442,7 @@ export const server = http.createServer(async (req, res) => {
   inFlight++;
   res.on("close", () => {
     inFlight--;
-    if (url.pathname.startsWith("/api/") && !(url.pathname === "/api/skaner" && res.statusCode < 400)) log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started} ms`);
+    if (url.pathname.startsWith("/api/") && !(["/api/skaner", "/api/siec"].includes(url.pathname) && res.statusCode < 400)) log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started} ms`);
     if (name === "scrape" && res.writableFinished) void loadHours().then((h) => h?.mark(res.statusCode)); // v6.76; przerwane przez STOP się nie liczy
     if (restartWanted && inFlight === 0) restartNow();
   });
@@ -465,6 +470,7 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/heartbeat") return await handleHeartbeat(req, res);
     if (url.pathname === "/api/skaner") return await handleScanner(req, res, url); // v6.75
     if (url.pathname === "/api/tlo" || url.pathname === "/api/tlo/pusta") return await handleBackground(req, res, url); // v6.76
+    if (url.pathname === "/api/siec") { const check = await loadNet(); return check ? res.status(200).json({ ok: true, net: await check() }) : res.status(404).json({ ok: false }); } // v6.84
     if (url.pathname === "/api/uwagi") return await handleNotes(req, res, url);
     if (url.pathname === "/api/backup") return await handleBackup(req, res, url);
     if (url.pathname === "/api/okazje") return await handleDeals(req, res, "deals");

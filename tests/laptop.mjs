@@ -31,13 +31,16 @@ export async function openLaptop({ world, test = {}, env = {} } = {}) {
     } catch (e) { r = { status: 500, json: { error: String(e?.message || e) } }; }
     res.end(JSON.stringify(r));
   }); await new Promise((ok) => ctl.listen(0, "127.0.0.1", ok));
+  // v6.84: „internet” laptopa — gniazdo, o które pyta /api/siec; lap.internet(false) go zamyka
+  const netPort = await freePort(); let netSrv = null;
+  const internet = async (on) => { if (on === Boolean(netSrv)) return; if (on) { netSrv = net.createServer((s) => s.destroy()); await new Promise((ok) => netSrv.listen(netPort, "127.0.0.1", ok)); } else { const s = netSrv; netSrv = null; await new Promise((ok) => s.close(ok)); } }; await internet(true);
   const base = `http://localhost:${port}`, wait = async (fn, ms = 15000, label = "warunek") => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const x = await Promise.resolve().then(fn).catch(() => null); if (x) return x; await new Promise((r) => setTimeout(r, 100)); } throw new Error(`czekam na: ${label}\n${out.slice(-1500)}`); };
   const lap = {
-    dir, port, base, st, wait, setPage,
+    dir, port, base, st, wait, setPage, internet, online: () => Boolean(netSrv),
     env, get proc() { return proc; }, out: () => out, file: (...p) => path.join(dir, ...p),
     async start() {
       proc = spawn(process.execPath, ["server.mjs"], { cwd: dir, env: { ...process.env, DDF_PORT: String(port), DDF_DATA_DIR: "", DDF_LOG_DIR: "", DDF_NO_UPDATE: "1", DDF_TEST_CTL: `http://127.0.0.1:${ctl.address().port}`,
-        DDF_CHROME: chromePath(), DDF_CHROME_ARGS: "--no-sandbox", DDF_OKNO_DIR: path.join(dir, "okno"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+        DDF_CHROME: chromePath(), DDF_CHROME_ARGS: "--no-sandbox", DDF_OKNO_DIR: path.join(dir, "okno"), DDF_NET_HOSTS: `127.0.0.1:${netPort}`, ...env }, stdio: ["ignore", "pipe", "pipe"] });
       const p = proc; for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { out += d; }); p.on("exit", () => { if (proc === p) proc = null; });
       await wait(async () => (await fetch(`${base}/api/version`)).ok, 15000, "start serwera"); return lap;
     },
@@ -52,7 +55,7 @@ export async function openLaptop({ world, test = {}, env = {} } = {}) {
     },
     // Procesy ukrytego Chrome tego laptopa (po folderze profilu)
     chromes: () => fs.readdirSync("/proc").filter((d) => /^\d+$/.test(d)).filter((d) => { try { const a = fs.readFileSync(`/proc/${d}/cmdline`, "utf8"); return a.includes(path.join(dir, "okno")) && !a.includes("--type="); } catch { return false; } }).map(Number),
-    async close() { await lap.stop(); await wait(() => !lap.chromes().length, 8000, "zamknięcie ukrytego Chrome").catch(() => {}); await new Promise((r) => ctl.close(r)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); },
+    async close() { await lap.stop(); await wait(() => !lap.chromes().length, 8000, "zamknięcie ukrytego Chrome").catch(() => {}); await internet(false); await new Promise((r) => ctl.close(r)); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); },
   };
   return lap.start();
 }
