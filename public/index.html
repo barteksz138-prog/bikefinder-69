@@ -1260,7 +1260,8 @@ const BROKEN_SAID_RE = (() => { // i pisze w opisie, co mu jest: część roweru
 const DRIVE_SOURCES = { opis: "z opisu", zdjecie: "ze zdjęć", model: "z modelu" };
 const normalizeEmtbDrive = (d, adText = "") => {
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
-  const name = String(d.silnik ?? "").replace(/\s+/g, " ").replace(/[,;(]?\s*\d+(?:\/\d+)?\s*Nm.*$/i, "").trim();
+  const name = String(d.silnik ?? "").replace(/\s+/g, " ").replace(/[,;(]?\s*\d+(?:\/\d+)?\s*Nm.*$/i, "")
+    .replace(/\s*\([^)]*(?:z modelu|model nie|szac|zdj|opis|prawdop|chyba|katalog|fabry)[^)]*\)?/gi, "").trim(); // skąd to wie, mówi „zrodlo”
   const one = (nums) => { const u = [...new Set(nums.map(Number))]; return u.length === 1 && u[0] >= 200 && u[0] < 1500 ? u[0] : null; }; // „500–625 Wh” = nie wiadomo
   const said = one([...String(adText).matchAll(/(?<!\d)(\d{3,4})\s*wh(?![a-z])/gi)].map((m) => m[1])), bateria_wh = one(String(d.bateria_wh ?? "").match(/\d{3,4}/g) || []) ?? said; // pojemność napisana w ogłoszeniu nie może wyjść jako nieznana
   const silnik = !name || /^(?:null|none|brak|nieznan|nie ?wiadomo|nie ?podan|-|\?)/i.test(name) ? null : name.length <= 40 ? name : `${name.replace(/\s*[(,;].*$/, "")} `.slice(0, 41).replace(/\s+\S*$/, ""); // długa nazwa: bez dopisku w nawiasie, do całego słowa

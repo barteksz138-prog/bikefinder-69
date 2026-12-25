@@ -58,6 +58,7 @@ await test("silnik i bateria z odpowiedzi AI: nazwa bez momentu, pojemność tak
   assert.deepEqual(n(NIC), { silnik: null, bateria_wh: null, zrodlo: null }); assert.equal(S.driveText(n(NIC)), "");
   assert.deepEqual(n(NIC, "Akku 625Wh, top"), { silnik: null, bateria_wh: 625, zrodlo: "opis" }, "pojemność z ogłoszenia nie może wyjść jako nieznana");
   assert.equal(n({ silnik: "Yamaha XDURO (PW-X/PW-X2/PW-X3, model nieczytelny)", zrodlo: "zdjecie" }).silnik, "Yamaha XDURO", "długi dopisek nie idzie do alertu");
+  assert.equal(S.driveText(n({ silnik: "Yamaha PW-X (szacowany z modelu)", bateria_wh: 500, zrodlo: "model" })), "Yamaha PW-X, 500 Wh (z modelu)"); assert.equal(n({ silnik: "Bosch CX (gen. 4)" }).silnik, "Bosch CX (gen. 4)");
   assert.equal(n({ silnik: "Bosch Performance Line CX Gen 4 Smart System" }).silnik, "Bosch Performance Line CX Gen 4 Smart");
   assert.equal(n({ silnik: "Bosch", bateria_wh: "500–625 Wh" }).bateria_wh, null, "zakres to nie pojemność"); assert.equal(n({ silnik: "Bosch" }, "500 Wh oder 625 Wh").bateria_wh, null); assert.equal(n({ silnik: "Bosch" }, "625Wh Akku, 625 Wh").bateria_wh, 625);
   for (const x of ["brak", "Brak danych", "nie podano", "null", "?", "", null]) assert.equal(n({ silnik: x, bateria_wh: 90 }).silnik, null, String(x));
