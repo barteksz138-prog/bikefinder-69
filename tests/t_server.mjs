@@ -155,6 +155,7 @@ r = await fetch(`${BASE}/api/wzorce`); assert.deepEqual(await r.json(), { ok: tr
   asked = look({ proby: [P1, { ...P1, model: "https://evil.example" }, { ...P1, tekst: "" }, { ...P1, images: ["https://evil.example/a.jpg"] }, null, { images: [pic(1)], tekst: "x", model: "claude-opus-5-5", poziom: "high", format: "openai" }] }); job = await card({ reply: { proby: [{ model: "a" }, { model: "b" }] } }); r = await (await asked).json();
   assert.deepEqual(job.proby, [{ images: pics.slice(0, 2), tekst: "Pytanie", model: "gemini-4-hydrogen", poziom: "low", kadry: [[1, 0, 0, 0.5, 0.5]], szer: 1600, kolaz: true }, { images: [pic(1)], tekst: "x", model: "claude-opus-5-5", poziom: "high", format: "openai" }]); assert.deepEqual([r.ok, r.proby.length], [true, 2]);
   assert.equal((await look({ proby: [{ ...P1, model: "llama" }] })).status, 502);
+  asked = look({ proby: [{ images: [pic(1)], tekst: "ż".repeat(250000), model: "gemini-4-helium", poziom: "high" }] }); job = await card({ reply: { proby: [{ model: "a" }] } }); assert.equal((await asked).status, 200); assert.equal(job.proby[0].tekst.length, 200000, "v6.85: całe polecenie weryfikacji");
   for (const z of [{ pytanie: "rama", images: pics }, { pytanie: "amortyzator", images: ["https://evil.example/a.jpg", "https://img.kleinanzeigen.de.evil.example/api/v1/prod-ads/images/00/x"] }, { pytanie: "amortyzator" }]) { r = await look(z); assert.equal(r.status, 502, JSON.stringify(z).slice(0, 60)); assert.match((await r.json()).error, /Podaj rower albo wiadomość/); }
 }
 
