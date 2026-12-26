@@ -5290,8 +5290,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           let rocznik = toNum(f.rocznik);
           if (rocznik != null && (rocznik < 1980 || rocznik > new Date().getFullYear() + 1)) rocznik = null;
           if (rocznik != null) rocznik = Math.round(rocznik);
-          const rocznikZrodlo = rocznik == null ? "brak" : (f.rocznik_zrodlo === "podany" ? "podany" : "oszacowany");
           let zakresM = typeof f.rocznik_zakres === "string" ? f.rocznik_zakres.match(/^\s*(\d{4})\s*[–-]\s*(\d{4})\s*$/) : null;
+          // v6.87: AI podaje czasem sam zakres lat, a rok zostawia pusty (Qwen: null, „2010–2014”) → najstarszy rok zakresu. Szosy bez zmian: tam „tak” wymaga roku
+          if (!road && rocznik == null && f.rocznik_zrodlo === "oszacowany" && zakresM && +zakresM[1] >= 1980 && +zakresM[1] <= +zakresM[2] && +zakresM[2] <= new Date().getFullYear() + 1) rocznik = +zakresM[1];
+          const rocznikZrodlo = rocznik == null ? "brak" : (f.rocznik_zrodlo === "podany" ? "podany" : "oszacowany");
           // v6.55: czy to e-MTB, rozstrzyga odpowiedź AI (silnik albo typ); gdy typu nie podało — typ z etapu 1. Od tego zależy limit marki (Cube)
           const aiElectric = !road && (f.e_bike === true || parsed.typ_roweru === "elektryk_gorski"
             || (groqType === "elektryk_gorski" && ![...MTB_TYPES, "inny"].includes(parsed.typ_roweru)));
@@ -5404,7 +5406,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (typ === "dirt" && opts.forkAsk?.lagi) parsed.widelec = { ...parsed.widelec, lagi: opts.forkAsk.lagi };
           const oldMarzocchi = typ === "dirt" && !parsed.widelec.sztywny && (forkSeen?.stary === true || (opts.forkAsk?.lagi !== "czarne" && isOldMarzocchi(parsed.widelec)));
           if (oldMarzocchi && parsed.bez_wartosci !== true) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "stary widelec Marzocchi"; }
-          // Marzocchi z czarnymi lagami, ale bez „DJ” w nazwie: stare też takie miewały (z 27 dirtów z 26.12.2026 trzy), więc przy nieznanym roczniku wieku roweru nikt nie zna
+          // Marzocchi z czarnymi lagami, ale bez „DJ” w nazwie: stare też takie miewały (trzy z 26 dirtów sprawdzonych 26.12.2026), więc przy nieznanym roczniku wieku roweru nikt nie zna
           const unclearMarzocchi = typ === "dirt" && !oldMarzocchi && !parsed.widelec.sztywny && forkSeen?.rodzaj !== "drogi" && /marzoc+h?i|\bbomber\b/i.test(parsed.widelec.model || "") && !/\bdj\b|\bz\s?[12]\b/i.test(forkCore(parsed.widelec.model))
             && (rocznik == null || (zakresM ? +zakresM[1] : rocznik) <= 2015);
           // ── v6.9: DIRT — marka znana / nieznana i „wygląda staro” (fakty od AI; decyzję niżej podejmuje program) ──
