@@ -17,8 +17,8 @@ const SEEN = (luk, napis = null, marka = null, model = null, widac = "poprzeczka
 const ask = (...a) => F.normalizeForkAsk(SEEN(...a));
 
 // ── 1. Pytanie i odczyt odpowiedzi ──
-await test("treść pytania jest dokładnie ta sprawdzona na 32 rowerach; model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
-  assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "a14a866bc4475cb1", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
+await test("treść pytania jest dokładnie ta sprawdzona na prawdziwych rowerach (v6.87: 27 dirtów); model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
+  assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "f15243848ed82235", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
   assert.deepEqual(F.FORK_ASK, { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 90000 });
   assert.match(F.forkQuestion(1), /^Na zdjęciu jest rower/); assert.match(F.forkQuestion(3), /^Na zdjęciach \(3\) jest rower/); assert.ok(!/okazj|dirt|cen[aęy]\b/i.test(F.forkQuestion(3)));
 });

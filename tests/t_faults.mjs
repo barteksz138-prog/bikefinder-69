@@ -25,9 +25,9 @@ await test("Ściąga: każda usterka ma od 2 do 5 przyczyn, koszt, sposób rozpo
     assert.match(f.ask, /^[A-ZÄÖÜ].*\?$/, id); assert.ok(f.ask.length <= 125, `${id}: ${f.ask.length}`); assert.ok(!/[ąćęłńśźż]/.test(f.ask), `${id}: polskie litery w niemieckim pytaniu`);
   }
 });
-await test("Każda naprawa z listy skanera, którą da się rozłożyć na przyczyny, trafia do ściągi; opony nie", () => {
+await test("Każda naprawa z listy skanera, którą da się rozłożyć na przyczyny, trafia do ściągi; opony i brak hamulca nie", () => {
   const without = REPAIRS.map((r) => r[0]).filter((id) => !faultsOf([id]).length);
-  assert.deepEqual(without, ["opony"]);
+  assert.deepEqual(without, ["hamulec_brak", "opony"]); // v6.87: hamulca, którego nie ma, nie rozkładamy na przyczyny
   assert.deepEqual(faultsOf(["lancuch", "naped", "silnik_nie_dziala", "silnik_yamaha", "wlasna_1", null, "__proto__", "constructor"]), ["silnik", "halas", "naped"], "najdroższe pierwsze");
   assert.deepEqual(faultsOf(["silnik", "damper"]), ["silnik", "damper"], "zapisane hasła przechodzą drugi raz bez zmian");
   for (const x of [undefined, null, "silnik", {}, [1, {}]]) assert.deepEqual(faultsOf(x), []);
