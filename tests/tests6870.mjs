@@ -52,7 +52,7 @@ await test("hamulec na zdjęciach: klamka albo zacisk = jest; brak zacisku i kla
 await test("opis wyniku, dopisek do weryfikacji, alert i dowód na drogi widelec", async () => {
   const old = ask("przod", "bomber", "Marzocchi", "Bomber", "srebrne"), P = F.normalizeFork({ model: "Marzocchi Bomber DJ", zrodlo: "napis" });
   assert.equal(F.fmtForkAsk(old), "Marzocchi (stare, srebrne lagi), napis „bomber” na zdj. 3, lagi srebrne, łuk goleni z przodu (zdj. 1: poprzeczka nad oponą)");
-  assert.match(F.forkAskNote(old), /To stare Marzocchi, sprzed 2016 \(nowe mają lagi czarne\): pasmo „słabszy widelec”, wpisz w "widelec" model Marzocchi \(stare, srebrne lagi\)\. Gdy ogłoszenie nie podaje rocznika, a nic na rowerze nie jest wyraźnie nowsze, oszacuj rocznik całego roweru według tego widelca/);
+  assert.match(F.forkAskNote(old), /To stare Marzocchi \(nowe mają lagi czarne\): pasmo „słabszy widelec”, wpisz w "widelec" model Marzocchi \(stare, srebrne lagi\)\. Dirty z takim widelcem sprzedawano ok\. 2005–2014, więc gdy ogłoszenie nie podaje rocznika/);
   const dj = ask("przod", "PIKE DJ", "RockShox", "Pike DJ", "srebrne"); assert.match(F.fmtForkAsk(dj), /^napis drogiego widelca na jasnych lagach, napis „PIKE DJ” na zdj\. 3, lagi srebrne/); assert.match(F.forkAskNote(dj), /to może być stary widelec z nową naklejką/);
   let d = F.dirtForkDoubt(P, { ask: old }); assert.deepEqual([d.cut, d.model, d.why], [true, "Marzocchi (stare, srebrne lagi)", "na zdjęciu jest stare Marzocchi (napis „bomber”, srebrne lagi, a nowe mają czarne)"]);
   d = F.dirtForkDoubt(P, { ask: old, adText: "Gabel: Marzocchi Bomber DJ" }); assert.equal(d.cut, false); assert.match(d.note, /^sprzedawca podaje „Marzocchi Bomber DJ”, ale na zdjęciu jest stare Marzocchi/);
@@ -119,7 +119,7 @@ const run = async ({ title = "Dirtbike 26 Zoll lila", price = 250, desc = DESC, 
 await test("stare Marzocchi bez hamulca: weryfikacja dostaje gotowy wynik; rocznik do 2014 → odrzucone; nowszy szacunek → „niepewne” z powodem", async () => {
   await run({ ai: (b) => isFork(b) ? OLD() : isVer(b) ? dirt(575, MARZ, { fakty: YEAR(2012, "2010–2014") }) : dirt(575, MARZ) }, async (app, r, reqs) => {
     assert.deepEqual(reqs.map(b => isFork(b) ? "widelec" : isVer(b) ? "weryfikacja" : "analiza"), ["analiza", "widelec", "weryfikacja"]); const p = promptOf(reqs[2]);
-    assert.match(p, /7c\. WIDELEC ZE ZDJĘĆ[^\n]*Marzocchi \(stare, srebrne lagi\), napis „bomber” na zdj\. 3, lagi srebrne[^\n]*sprzed 2016/); assert.match(p, /6a\. HAMULEC W DIRCIE — osobne sprawdzenie zdjęć mówi, że rower nie ma hamulca\. Wpisz "hamulec_brak"/);
+    assert.match(p, /7c\. WIDELEC ZE ZDJĘĆ[^\n]*Marzocchi \(stare, srebrne lagi\), napis „bomber” na zdj\. 3, lagi srebrne[^\n]*sprzedawano ok\. 2005–2014/); assert.match(p, /6a\. HAMULEC W DIRCIE — osobne sprawdzenie zdjęć mówi, że rower nie ma hamulca\. Wpisz "hamulec_brak"/);
     assert.match(p, /STARE MARZOCCHI \(v6\.87/); assert.match(p, /Stalowa rama \(CrMo\), koła 26" i hamulec tylko z tyłu nie świadczą o wieku/); assert.ok(!/stalowa rama starego typu/.test(p));
     assert.equal(r.decyzja, "nie"); assert.equal(r.odrzucenie, "dirt_stary_rok"); assert.equal(r.bez_wartosci, true); assert.equal(deals(app.st).length, 0); await app.waitLog(/🔩 Hamulca na zdjęciach nie ma \(klamka: nie, tarcza: nie, zacisk: nie\) — Dirtbike 26 Zoll lila/);
   });
