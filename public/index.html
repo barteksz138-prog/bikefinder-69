@@ -2026,7 +2026,7 @@ const mergeForkAsk = (a, b) => {
     model: ([b, a].find(x => x.napis && x.model) || [b, a].find(x => x.model))?.model || null, ...(clash ? { sprzeczne: true } : {}), ...(lagi ? { lagi } : {}), ...(hamulce ? { hamulce } : {}) };
 };
 const FORK_WEAK_READ_RE = /\b(?:recon|reba|sektor|argyle|revelation|judy|tora|dart|domain|psylo|duke|xc\s?(?:28|30|32)|30\s*(?:gold|silver|tk)|pike)\b/i; // „pike” dochodzi tu tylko jako stary (409, 426, 454…)
-const RS_OLD_NO = "302|318|327|335|351|409|426|454", RS_WEAK_READ_RE = new RegExp(`${FORK_WEAK_READ_RE.source}|\\b(?:35|${RS_OLD_NO})\\b`, "i"); // v6.88: „35” i stare numery (Argyle 318, Pike 426) znaczą coś tylko przy RockShoxie
+const RS_OLD_NO = "302|318|327|335|351|409|426|454", RS_WEAK_READ_RE = new RegExp(`${FORK_WEAK_READ_RE.source}|\\b(?:3[05](?!\\s*mm)|${RS_OLD_NO})\\b`, "i"); // v6.88: „35”, „30” i stare numery (Argyle 318, Pike 426) znaczą coś tylko przy RockShoxie
 const FORK_NOT_MANITOU_RE = /\b(?:pike|lyrik|yari|zeb|recon|reba|sektor|argyle|revelation|judy|bomber|831|u-?turn)\b/i;
 // → { rodzaj: "drogi" | "slabszy" | "nie_wiem", model, zrodlo: "napis" | "luk", stary?, jasne? }. Drogi widelec tylko z napisem; słabszy: napis innego modelu albo łuk z tyłu (Manitou).
 // Wszystko, czego nie da się nazwać na pewno, to „nie_wiem”: wtedy rower ogląda człowiek, a nie znika po cichu.
@@ -2080,36 +2080,42 @@ Duży napis „ROCKSHOX” na goleni (także kreskowany, czarny na czarnym) i kw
 "luz": odstęp między łukiem a oponą: "maly" | "duzy"
 3. "model": „Pike DJ”, „35”, „Sektor”, „Recon”, „Judy”, „Argyle”, „Revelation”, „Reba”, „stary Pike”, inny albo null; "pewnosc": 0-100; "skad": "napis" | "wyglad" | "nie_wiem".
 Odpowiedz samym JSON-em: {"napis_os": null, "napis_os_zdj": null, "napis_luk": null, "napis_luk_zdj": null, "korek": "", "lagi": "", "luk": "", "os": "", "luz": "", "model": null, "pewnosc": 0, "skad": ""}`;
-const FORK_TECH_LETTERS_RE = /rock\s*-?\s*shox|\b(?:sram|solo\s*air|debon\s*air|dual\s*air|motion\s*control|charger|maxle(?:\s+(?:lite|stealth))?|torque\s*cap(?:\s*compatible)?|boost|tapered|r[cl]\d?|rct\d|rlt|tk|15\s*x\s*1[01]0(?:\s*mm)?|\d+\s*mm)\b/gi; // marka i napisy techniczne nie mówią, który to model
-// Odpowiedź → { napis, napisZdj, model, pewnosc, lagi, korek }. Napis z „?” to nieodczytany kształt. nums: numery wysłanych zdjęć w ogłoszeniu
+// Nazwy, które stoją na RockShoxach. Reszta liter („SOLO AIR”, „MAXLE”, adres strony, tabela ciśnień, „26”) nie mówi, który to model
+const RS_NAME_RE = new RegExp(`\\b(?:pike|sektor|recon|judy|argyle|revelation|reba|tora|sid|lyrik|yari|zeb|boxxer|psylo|duke|domain|totem|dart|bluto|paragon|xc\\s?\\d\\d|3[05](?!\\s*mm)|${RS_OLD_NO})\\b`, "i");
+// Odpowiedź → { napis, napisZdj, model, pewnosc, lagi, korek }. „?” to nieodczytana litera: „RECON ???” to RECON, a „PIKE ???” może być i Pike'iem 454. nums: numery wysłanych zdjęć w ogłoszeniu
 const normalizeForkModel = (v, nums = null) => {
   const o = v && typeof v === "object" ? v : {}, flat = (x) => (Array.isArray(x) ? x : [x]).filter(y => typeof y === "string" || typeof y === "number").join(" ").trim().replace(/\s+/g, " ").slice(0, 40), read = (x) => { const t = flat(x); return FORK_NOT_READ_RE.test(t) ? "" : t; };
-  const nrOf = (x) => { const n = Number(x) || null; return n && nums ? nums[n - 1] || null : n; };
-  const got = [[o.napis_os, o.napis_os_zdj], [o.napis_luk, o.napis_luk_zdj]].map(([t, n]) => ({ t: read(t), n: nrOf(n) })).filter(x => x.t && !x.t.includes("?")).map(x => ({ ...x, t: x.t.replace(FORK_TECH_LETTERS_RE, " ").trim().replace(/\s+/g, " ") })).filter(x => /[\p{L}\d]{2}/u.test(x.t));
-  const napis = [...new Set(got.map(x => x.t.toUpperCase()))].join(" ") || null;
-  return { napis, napisZdj: got.length === 1 || (got[1] && got[0].n === got[1].n) ? got[0].n : null, model: read(o.model) || null, pewnosc: Math.min(100, Math.max(0, Math.round(Number(o.pewnosc)) || 0)), lagi: legsOf(flat(o.lagi)), korek: /niebiesk/i.test(flat(o.korek)) };
+  const nrOf = (x) => { const n = Number(x) || null; return n && nums ? nums[n - 1] || null : n; }, model = read(o.model) || null, whole = String(model || "").toUpperCase().replace(/[^\p{L}\d]/gu, "");
+  const name = (x) => {
+    const t = read(x).replace(/rock\s*-?\s*shox/gi, " ").split(" ").filter(w => w && !w.includes("?")).join(" ").toUpperCase(), bare = t.replace(/[^\p{L}\d]/gu, "");
+    return RS_NAME_RE.test(t) || forkReadBrand(t) || forkNamedAny(t) ? t : bare.length >= 3 && whole.includes(bare) ? model.toUpperCase() : ""; // „SEKTO” przy modelu „Sektor” to kawałek tej samej nazwy
+  };
+  let got = [[o.napis_os, o.napis_os_zdj], [o.napis_luk, o.napis_luk_zdj]].map(([t, n]) => ({ t: name(t), n: nrOf(n) })).filter(x => x.t);
+  if (got.length === 2 && (got[0].t.includes(got[1].t) || got[1].t.includes(got[0].t))) got = [got[0].t.length >= got[1].t.length ? got[0] : got[1]]; // ta sama nazwa w obu miejscach
+  const napis = got.map(x => x.t).join(" ") || null, half = /^PIKE$/.test(napis || "") && /\?{3}/.test(`${flat(o.napis_os)} ${flat(o.napis_luk)}`);
+  return { napis: half ? null : napis, napisZdj: !half && (got.length === 1 || (got[1] && got[0].n === got[1].n)) ? got[0].n : null, model, pewnosc: half ? 0 : Math.min(100, Math.max(0, Math.round(Number(o.pewnosc)) || 0)), lagi: legsOf(flat(o.lagi)), korek: /niebiesk/i.test(flat(o.korek)) };
 };
-const RS_AD = "rock\\s*-?\\s*sho(?:x|cks?|ks)(?!\\p{L})"; // sprzedawcy piszą też „Rockshock”
-// Sprzedawca pisze o widelcu RockShox, ale bez modelu. „RockShox Reverb” to sztyca
-const RS_FORK_AD_RE = new RegExp(`(?:gabel|fork|vorne)[^.;\\n]{0,30}?${RS_AD}|${RS_AD}[^.;\\n]{0,15}?(?:gabel|fork|vorne)`, "iu");
-const RS_NEG_AD_RE = new RegExp(`(?<!\\p{L})(?:kein\\p{L}*|nicht|ohne|statt|anstatt)\\s+(?:\\p{L}+\\s+)?${RS_AD}`, "giu");
+const RS_AD = "rock\\s*-?\\s*sho(?:x|cks?|ks)(?!\\p{L})(?!\\s+reverb)"; // sprzedawcy piszą też „Rockshock”, a „RockShox Reverb” to sztyca
+const RS_FORK_AD_RE = new RegExp(`(?:gabel|fork|vorne)[^.,;\\n]{0,30}?${RS_AD}|${RS_AD}[^.,;\\n]{0,15}?(?:gabel|fork|vorne)`, "iu"); // sprzedawca pisze o widelcu RockShox, ale bez modelu
 const FORK_OTHER_BRAND_AD_RE = /marzoc+h?i|manitou|\bfox\b|sun\s*tour|\brst\b|x-?fusion|\bdvo\b/i;
 // Wiadomo, że to RockShox, ale nie który → skąd wiadomo: "napis" (litery marki) | "opis" (sprzedawca) | "ksztalt" (domysł modelu: wtedy liczy się tylko przeczytana nazwa).
 // null: nazwa już jest, to inna marka, model podaje sprzedawca albo to na pewno nie Pike DJ (ten ma zawsze czarne lagi i łuk z przodu), więc nie ma o co pytać
 const forkWhichRockShox = (ask, adText = "") => {
   if (!ask || ask.zWygladu || ask.sprzeczne || ask.lukSprzeczny || ask.luk === "tyl" || (ask.lagi && ask.lagi !== "czarne") || forkSelfClash(ask) || forkNamedAny(adText)) return null;
-  const letters = String(ask.napis || "").replace(FORK_TECH_LETTERS_RE, " ").replace(/\bdj\b/gi, " "), ad = String(adText || "").replace(RS_NEG_AD_RE, " ");
-  if (forkReadVerdict(ask).rodzaj !== "nie_wiem" || /[\p{L}\d]{2}/u.test(letters)) return null;
+  if (forkReadVerdict(ask).rodzaj !== "nie_wiem" || RS_NAME_RE.test(forkText(ask.napis))) return null;
   if (forkReadBrand(ask.napis) === "RockShox") return "napis";
   if (ask.marka && ask.marka !== "RockShox") return null;
+  const ad = String(adText || "").replace(FORK_ANY_NEG_RE, " ");
   return RS_FORK_AD_RE.test(ad) && !FORK_OTHER_BRAND_AD_RE.test(ad) ? "opis" : ask.marka ? "ksztalt" : null;
 };
 // Druga odpowiedź dołożona do pierwszej: przeczytana nazwa działa jak każdy napis z widelca, a sam wygląd tylko przy Pike'u DJ, czarnych lagach i dużej pewności
 const withForkModel = (ask, m, from) => {
-  const out = { ...ask, ...(m.lagi && !ask.lagi ? { lagi: m.lagi } : {}) }, brand = forkReadBrand(m.napis);
-  if (m.napis && brand && brand !== "RockShox") return from === "napis" ? { ...out, sprzeczne: true } : { ...out, napis: m.napis, napisZdj: m.napisZdj, marka: brand, model: m.model, domysl: undefined };
-  if (m.napis) return { ...out, napis: `ROCKSHOX ${m.napis}`, napisZdj: m.napisZdj, marka: "RockShox", model: m.model, domysl: undefined };
-  if (from === "ksztalt" || out.lagi !== "czarne" || (m.lagi && m.lagi !== "czarne") || m.pewnosc < FORK_MODEL_ASK.sure || !/\bpike\b/i.test(m.model || "") || FORK_OLD_PIKE_NAME_RE.test(m.model) || textHasUTurn(m.model)) return out;
+  const lagi = ask.lagi && m.lagi && (ask.lagi === "czarne") !== (m.lagi === "czarne") ? null : ask.lagi || m.lagi, out = { ...ask, lagi }; // raz czarne, raz jasne = nie wiadomo
+  if (!lagi) delete out.lagi;
+  const brand = m.napis ? forkReadBrand(m.napis) || forkBrandOf(m.model) : null, read = { ...out, napisZdj: m.napisZdj, model: m.model, domysl: undefined };
+  if (brand && brand !== "RockShox") return from === "napis" ? { ...out, sprzeczne: true } : { ...read, napis: m.napis, marka: brand };
+  if (m.napis && !(m.napis === "PIKE" && (FORK_OLD_PIKE_NAME_RE.test(m.model || "") || textHasUTurn(m.model)))) return { ...read, napis: `ROCKSHOX ${m.napis}`, marka: "RockShox" };
+  if (m.napis || from === "ksztalt" || lagi !== "czarne" || m.pewnosc < FORK_MODEL_ASK.sure || !/^(?:rock\s*shox\s+)?pike(?:\s+dj)?$/i.test(m.model || "")) return out;
   return { ...out, marka: "RockShox", zWygladu: { pewnosc: m.pewnosc, korek: m.korek } };
 };
 // Manitou bez przeczytanej wersji: „PRO” (wysoka półka) może być dopiero na dalszym zdjęciu
@@ -2131,9 +2137,9 @@ const forkAskNote = (ask, sellerSays = null) => {
 };
 // Czy sprzedawca podaje jakikolwiek konkretny widelec („Flying Circus” to model Cube, a nie widelec; v6.87: samo „Bomber” nie mówi, czy to stare Marzocchi, czy nowy DJ)
 const FORK_ANY_NAMED_RE = /\bmanitou\b|(?<!flying[\s-])\bcircus\s+(?:expert|comp|sport|pro)\b|\bpikes?\b|\bpike-?dj\b|\bbomber(?=[\s-]*(?:dj|z?\s?\d))|\bfox\s?3\d\b|\b831\b|\bsuntour\b|\brst\b|\bx-?fusion\b|\b(?:recon|reba|argyle|revelation|yari|lyrik|sektor|judy|tora|dart|domain|duro|raidon|epicon|xcm|xcr|xct|dirt\s*j(?:umper|am))\b/i;
-const FORK_ANY_NEG_RE = /(?<!\p{L})(?:kein\p{L}*|nicht|ohne|statt|anstatt)\s[^.,;\n]{0,60}/giu; // „keine billige Suntour oder RST Gabel”
-// v6.88: „RockShox 35 Gold”, „SID” i „ZEB” to też nazwane widelce; „RockShox Gabel, 35 mm Standrohre” nie
-const RS_OTHER_AD_RE = new RegExp(`${RS_AD}[\\s,:-]*(?:(?:\\p{L}+\\s+)?(?:zeb|sid|boxxer|xc\\s?\\d\\d|bluto|paragon|totem)(?!\\p{L})|(?:35|30|28)(?!\\d|\\p{L}|\\s*(?:mm|km|€|euro|%|zoll|")))`, "iu");
+const FORK_ANY_NEG_RE = /(?<!\p{L})(?:kein\p{L}*|nicht|ohne|statt|anstatt)\s(?:(?!(?<=\s)(?:mit|und|aber|jetzt|sondern|dafür)\s)[^.,;\n]){0,60}/giu; // „keine billige Suntour oder RST Gabel”; w „ohne Mängel mit RockShox Recon” (v6.88) widelec zostaje
+// v6.88: „RockShox 35 Gold”, „RockShox 426”, „SID” i „ZEB” to też nazwane widelce; „RockShox Gabel, 35 mm Standrohre” i „RockShox 30 Tage alt” nie
+const RS_OTHER_AD_RE = new RegExp(`${RS_AD}[ \\t:-]*(?:\\p{L}+[ \\t]+)?(?:zeb|sid|boxxer|xc\\s?\\d\\d|bluto|paragon|totem|psylo|duke|(?:35|30|28|${RS_OLD_NO})(?!\\d|[.,]\\d|\\s*(?:mm|cm|km|€|eur|%|zoll|"|tage|min|std|stunden|jahre|monate|psi|bar)))(?!\\p{L})`, "iu");
 const forkNamedAny = (adText) => { const t = String(adText || "").replace(FORK_ANY_NEG_RE, " "); return FORK_ANY_NAMED_RE.test(t) || RS_OTHER_AD_RE.test(t); };
 
 // → null (dowód jest albo widelec i tak tani) | { id, cut, why, model?, zrodlo? }; cut: licz jak ze słabszym widelcem; bez cut: niech obejrzy człowiek.
@@ -6145,6 +6151,8 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // Czy wycena naprawdę liczy drogi widelec: AI bywa, że wpisze „Pike DJ”, a policzy jak ze słabszym; „Bomber Z1” to w dircie też słabszy
     const forkInPrice = (r) => isHighDirtFork(r.widelec?.model) && !FORK_TRAIL_BOMBER_RE.test(forkCore(r.widelec.model)) && dirtForkWeakSale(r.szacowana_sprzedaz_eur || 0, EUR_PLN_RATE, r.dirt?.marka === "nieznana") < (r.szacowana_sprzedaz_eur || 0);
     const forkPlusEur = (r) => forkCutPln(r.dirt?.marka === "nieznana") / EUR_PLN_RATE * (r.pekniecie?.sprzedaz_cala_eur != null ? 0.5 : 1); // o tyle więcej wart jest ten dirt z drogim widelcem
+    // v6.88: czy wycena jest z pasma „słabszy widelec” (cena całego, sprawnego roweru); wyżej AI policzyła już drogi widelec albo drogie części
+    const forkCheap = (r) => (r.pekniecie?.sprzedaz_cala_eur ?? r.naprawy?.sprzedaz_eur ?? r.szacowana_sprzedaz_eur) * EUR_PLN_RATE <= DIRT_FORK_WEAK[r.dirt?.marka === "nieznana" ? "nieznana" : "znana"].top;
     const forkMatters = (r) => {
       if (road || r.typ_roweru !== "dirt" || !askPhotos.length || !relayKeyOf("cheapdev") || r.odrzucenie || r.widelec?.sztywny || !(r.cena_zakupu_eur > 0)) return false;
       if (r.decyzja === "tak") return true;
@@ -6205,6 +6213,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       while (n < batches.length && (n === 0 || unread(ask))) {
         if (cut()) return null;
         let which = ask ? forkWhichRockShox(ask, adTxt) : null; // wiadomo już, że to RockShox: dalsze zdjęcia od razu z pytaniem o model
+        if (which === "ksztalt" && !half) which = null; // marka to tylko domysł, a litery mogą być na dalszym zdjęciu
         if (n > 0 && !half) addLog(`🔩 ${forkMaybePro(ask) ? "Wersji Manitou nie widać" : which ? "Nazwy RockShoxa nie widać" : "Widelca nie da się rozpoznać"} na ${batches.slice(0, n).flat().length} zdjęciach — pytam o kolejne (${batches[n].length}) — ${listing.title}`, "info");
         if (!which) {
           const got = await askForkPhotos(batches[n]);
@@ -6217,7 +6226,8 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (cut()) return null;
           const got = await askForkPhotos(batches[n], which);
           if (!got && cut()) return null;
-          if (got) ask = withForkModel(ask, got, which);
+          if (!got) { half = false; n++; park(); break; }
+          ask = withForkModel(ask, got, which);
         }
         half = false; n++; park();
       }
@@ -6244,11 +6254,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         }
       } else if (seen?.rodzaj === "drogi") {
         current = { ...current, widelec: current.widelec?.zrodlo === "opis" && forkNamedAny(adTxt) ? current.widelec : withSeenFork(current.widelec, forkAsk), ...(/^widelec „/.test(current.bez_wartosci_powod || "") ? { bez_wartosci: false, bez_wartosci_powod: null } : {}) };
-      } else if (seen && !yes && !inPrice && current.decyzja === "nie" && forkAsk.lagi === "czarne" && ["napis", "opis"].includes(forkWhichRockShox(forkAsk, adTxt))) {
+      } else if (seen && !yes && !inPrice && current.decyzja === "nie" && forkAsk.lagi === "czarne" && forkCheap(current) && ["napis", "opis"].includes(forkWhichRockShox(forkAsk, adTxt))) {
         // v6.88: RockShox na czarnych lagach, a nazwy nie widać i po wyglądzie też nie wiadomo. To może być Pike DJ, z którym byłaby okazja, więc „nie” nie zostaje po cichu
         const why = `widelec to RockShox, ale modelu nie widać na zdjęciach; z Pike'em DJ zysk ok. ${Math.round(current.przewidywany_zysk + forkPlusEur(current))}€, ze słabszym ${current.przewidywany_zysk}€`;
         addLog(`ℹ️ ${why} — „nie” zmieniam na „niepewne” — ${listing.title}`, "info");
-        current = { ...current, decyzja: "niepewne", oplaca_sie: false, niepewne_kategoria: "inne", powod_decyzji: why, pytanie: sellerQuestion({ fork: "RockShox Pike DJ" }), krotki_opis: `${UNCERTAIN_LABELS.inne} — ${why}: ${current.krotki_opis}` };
+        current = { ...current, decyzja: "niepewne", oplaca_sie: false, niepewne_kategoria: "inne", powod_decyzji: why, pytanie: current.pekniecie ? current.pytanie : sellerQuestion({ fork: "RockShox Pike DJ" }), krotki_opis: `${UNCERTAIN_LABELS.inne} — ${why}: ${current.krotki_opis}` };
       }
       if (forkAsk) current = { ...current, _forkPart: undefined, _forkUsed: true }; // bez odpowiedzi (przerwa, awaria) po wznowieniu spróbujemy jeszcze raz
     }
