@@ -204,6 +204,13 @@ await test("marka tylko z kształtu: dalsze zdjęcia dostają zwykłe pytanie, b
   await run({ price: 700, which: () => J(RS()), ai: () => dirt(860, "RockShox (model nieczytelny)", "napis", { decyzja: "nie", cena_zakupu_eur: 700, przewidywany_zysk: 90 }) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "widelec", "który"]); assert.equal(r.decyzja, "nie"); });
 });
 
+await test("model z seryjnym Pike'iem DJ, a na zdjęciach sama marka: najpierw rozpoznanie, dopiero bez niego widelec przyjęty z fabryki", async () => {
+  const o = { title: "Rose The Bruce 2 schwarz", ai: (b) => isRedo(b) ? dirt(560, "RockShox 35") : dirt(850, "RockShox Pike DJ", "seryjny") };
+  await run({ ...o, images: 12, which: () => J(RS()) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "widelec", "który", "weryfikacja"], "bez dalszych zdjęć"); assert.equal(r.decyzja, "tak"); assert.equal(r.widelec.zrodlo, "seryjny"); assert.ok(!/Pike/.test(r.pytanie)); });
+  await run({ ...o, which: () => J(RS({ napis_os: "PIKE DJ", napis_os_zdj: 1, model: "Pike DJ", pewnosc: 98, skad: "napis" })) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "widelec", "który", "weryfikacja"]); assert.equal(r.widelec.zrodlo, "napis"); });
+  await run({ ...o, which: () => J(RS({ napis_luk: "35", napis_luk_zdj: 1, model: "35", pewnosc: 95, skad: "napis" })) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "widelec", "który", "powtórka"]); assert.equal(r.decyzja, "nie", "ktoś wymienił widelec"); assert.equal(r.widelec.model, "RockShox 35"); });
+});
+
 await test("bez drugiego pytania: Manitou, jasne lagi, nazwa z pierwszego pytania, nieznana marka, widelec nazwany przez sprzedawcę", async () => {
   const no = { which: () => { throw new Error("nie miało być pytania"); } };
   await run({ ...no, general: () => LOOK("tyl", "CIRCUS", "Manitou", "Circus", "srebrne"), ai: () => dirt(530, "Manitou Circus") }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "widelec"]); assert.equal(r.decyzja, "nie"); });

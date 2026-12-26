@@ -6220,7 +6220,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (!got && cut()) return null;
           if (!got) break; // zostaje to, co wiadomo z pierwszych zdjęć
           ask = ask ? mergeForkAsk(ask, got) : got; half = true; park();
-          which = unread(ask) ? forkWhichRockShox(ask, adTxt) : null;
+          which = unread(ask) || stockFork ? forkWhichRockShox(ask, adTxt) : null; // model z seryjnym Pike'iem DJ też: przyjmujemy go dopiero, gdy nie da się rozpoznać
         }
         if (which) {
           if (cut()) return null;
