@@ -52,7 +52,7 @@ await test("ceny właściciela: Stitched z Pike'em 3700 zł, CLLCTV 4200 zł, Ai
   const t = Object.values(KB.chunks).find(c => /Dirtówki i slopestyle/.test(c.text)).text, line = (re) => t.split("\n").find(l => re.test(l)) || "";
   assert.equal(KB.version, "12.2026-3");
   assert.match(line(/^- Canyon Stitched 360 z RockShoxem ma Pike DJ/), /tylko napis „ROCKSHOX” \| bez drogich części ok\. 3700 zł \(≈850 €\), również bez podanego rocznika i z rysami od używania — MOJA CENA/);
-  assert.match(line(/^- Canyon Stitched 360 w malowaniu CLLCTV/), /ok\. 4200 zł \(≈965 €\), również z rysami od używania i bez pedałów \(nie odejmuj za nie\) — MOJA CENA/); assert.match(line(/^- Airdrop Fade/), /5000–5500 zł \(≈1150–1260 €\)/); assert.match(line(/^Półka średnia/), /YT Dirt Love, Airdrop Fade:$/);
+  assert.match(line(/^- Canyon Stitched 360 w malowaniu CLLCTV/), /ok\. 4200 zł \(≈965 €\), również z rysami od używania i bez pedałów \(nie odejmuj za nie\)\. TYLKO gdy „CLLCTV” pisze sprzedawca[^\n]* — MOJA CENA/); assert.match(line(/^- Airdrop Fade/), /5000–5500 zł \(≈1150–1260 €\)/); assert.match(line(/^Półka średnia/), /YT Dirt Love, Airdrop Fade:$/);
   assert.ok(Math.abs(3700 / 4.35 - 850) < 2 && Math.abs(4200 / 4.35 - 965) < 2 && Math.abs(5000 / 4.35 - 1150) < 2 && Math.abs(5500 / 4.35 - 1260) < 6);
   assert.match(line(/^- Pike DJ \/ Bomber DJ, reszta podstawowa \| sprzedaż PL 3500/), /3500–4000 zł/, "zwykłe pasmo bez zmian");
 });
