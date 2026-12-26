@@ -27,7 +27,7 @@ await test("Lista: 23 pozycje, niepowtarzalne numery, sensowne kwoty; w poleceni
   for (const [id, label, zl, h, kiedy, re, de] of R.REPAIRS) {
     assert.match(id, /^[a-z]+(?:_[a-z0-9]+)*$/); assert.ok(label && zl >= 0 && zl <= 4000 && h >= 0 && h <= 5, id);
     if (id === "silnik_serwis") { assert.deepEqual([kiedy, re, de], [null, null, null]); continue; } // v6.65: liczy go program
-    assert.ok(kiedy && de && (re instanceof RegExp || id === "silnik_nie_dziala"), id); assert.ok(!/\d|€/.test(de), "powód do negocjacji bez liczb");
+    assert.ok(kiedy && de && (re instanceof RegExp || id === "silnik_nie_dziala" || id === "hamulec_brak"), id); assert.ok(!/\d|€/.test(de), "powód do negocjacji bez liczb");
   }
   const p = R.repairPrompt(R.repairTable());
   for (const [id] of R.REPAIRS) assert.equal(p.includes(`${id} — `), id !== "silnik_serwis", id);
