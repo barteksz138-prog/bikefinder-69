@@ -117,7 +117,7 @@ await test("baza szos: tabela KARBON NA TARCZACH, bez dopisków o budżecie 800 
 
 // ── 4. Baza MTB i ściągi ──
 await test("baza MTB: Enduro X-Wing sprzed 2017 i „rama rozstrzyga” także bez weryfikacji, Stance E+ 1 osobno od 0 Pro, dirty", async () => {
-  const kb = src.slice(src.indexOf(' "version": "12.2026-2"'), src.indexOf("const KB_ROAD = {"));
+  const kb = src.slice(src.indexOf(' "version": "12.2026-3"'), src.indexOf("const KB_ROAD = {"));
   for (const t of ["RAMA ROZSTRZYGA, nie rok z tytułu", "do 2016 (X-Wing z linkami NA ZEWNĄTRZ pod dolną rurą i pętlą pod suportem, bywa przednia przerzutka) = rower sprzed 2017", "Stance E+ 1 / E+ 2 / bez podanej wersji | SyncDrive Sport", "Stance E+ 0 Pro / E+ 1 Pro | SyncDrive Pro",
     "Rose The Bruce 1 ma seryjnie Manitou Circus Expert", "YT Dirt Love Core 1 ma seryjnie Manitou Circus Expert", "Marzocchi Bomber Z1 / Z2 (widelce do trailu i enduro; w dircie to nie Bomber DJ)"]) assert.ok(kb.includes(t), t);
   assert.ok(!kb.includes("Stance E+ | SyncDrive Sport"));

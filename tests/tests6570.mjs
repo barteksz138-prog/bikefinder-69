@@ -145,7 +145,7 @@ await test("Baza: przy każdym paśmie zł zgadza się z euro (4,35)", () => {
 
 await test("Ogólna baza: trzy poprawione kategorie, jedna zasada XS / XXL, luzy nie odrzucają, ostatnie sprzedaże, zasady półek", () => {
   const c = KB.core;
-  assert.equal(KB.version, "12.2026-2");
+  assert.equal(KB.version, "12.2026-3");
   for (const x of ["marki BEZ własnego wpisu w bazie (Orbea Occam, Scott Genius", "2021+: 4000–5000 zł (≈920–1150 €)", 'karbon 27,5", 2017–2020 | sprzedaż PL 6500–8000 zł', "320–430 Wh), 2020–2023 | sprzedaż PL 6000–7500 zł",
     "(np. Bergamont Straitline) 3000–3800 zł", "Commencal Clash 9000 zł", "Trek Ticket 5800, 5900 i 6100 zł", "zwykły Canyon Stitched 4000 zł (kilka sztuk)", "ROZMIAR XXL I XS", "luzy w zawieszeniu i wgniecenia ramy → NIE odrzucaj",
     "PÓŁKI CENOWE — modele z cenami słaba / średnia / dobra / premium", "Aluminiowego nigdy nie przesuwaj na półkę wersji karbonowej", "pierwsza analiza: średnia, weryfikacja: słaba"]) assert.ok(c.includes(x), x);

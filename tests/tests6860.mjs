@@ -114,7 +114,7 @@ await test("baza: przy nieznanym silniku nie ma już „oznacz niepewne”, ceny
   assert.match(line, /Przebieg licznika nie zastępuje raportu stanu baterii; nie łącz baterii 500 \/ 625 \/ 750 Wh w jednej cenie\.$/);
   const all = [KB.core, ...Object.values(KB.chunks).map(c => c.text)].join("\n");
   assert.ok(!/(?:silnik|bateri)[^.\n]{0,80}oznacz (?:jako )?niepewne/i.test(all));
-  assert.equal(KB.version, "12.2026-2", "zmiana samej zasady nie przelicza całej bazy");
+  assert.equal(KB.version, "12.2026-3", "numer zmienia dopiero zmiana cen (ostatnia: v6.88)");
 });
 
 // ── 2. Skaner ──
