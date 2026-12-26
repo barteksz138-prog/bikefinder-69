@@ -9,7 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
 const F = new Function(`${cut("// ==FORK_START==", "// ==FORK_END==")}\nreturn { forkQuestion, normalizeForkAsk, mergeForkAsk, forkAskVerdict, fmtForkAsk, forkAskNote, forkStickerWarn, forkNamedAny, isHighDirtFork, isOldMarzocchi, withSeenFork, normalizeFork, dirtForkDoubt, forkNamedIn, brakeSeen };`)();
-const R = new Function(`${cut("// ==REPAIRS_START==", "// ==REPAIRS_END==")}\nreturn { REPAIRS, BRAKE_NONE_RE, dirtBrakeMissing, normalizeRepairs, repairPrompt, repairTable };`)();
+const R = new Function(`${cut("// ==REPAIRS_START==", "// ==REPAIRS_END==")}\nreturn { REPAIRS, brakeInAd, dirtBrakeMissing, normalizeRepairs, repairPrompt, repairTable };`)();
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 500)}`); } }
 const NO_BRAKE = { klamka: "nie", tarcza: "nie", zacisk: "nie" }, BRAKE = { klamka: "tak", tarcza: "tak", zacisk: "nie_widac" };
@@ -30,11 +30,12 @@ await test("werdykt: Marzocchi z jasnymi lagami jest stare; drogi napis na jasny
   for (const [a, want] of [
     [["przod", "bomber", "Marzocchi", "Bomber", "srebrne"], "slabszy: Marzocchi (stare, srebrne lagi) !stary"], [["przod", "BOMBER", null, null, "zlote"], "slabszy: Marzocchi (stare, złote lagi) !stary"], [["nie_widac", "MARZOCCHI", "Marzocchi", "Bomber DJ", "srebrne"], "slabszy: Marzocchi (stare, srebrne lagi) !stary"],
     [["przod", "marzocchi Dirt Jam PRO", "Marzocchi", "Dirt Jam PRO", "srebrne"], "slabszy: Marzocchi Dirt Jam PRO (stare, srebrne lagi) !stary"], [["przod", "DIRT JUMPER 3", "Marzocchi", "Dirt Jumper 3", "srebrne"], "slabszy: Marzocchi Dirt Jumper 3 (stare, srebrne lagi) !stary"], [["przod", "marzocchi DJ", "Marzocchi", "DJ", "srebrne"], "slabszy: Marzocchi (stare, srebrne lagi) !stary"],
-    [["przod", "DIRT JAM", null, null], "slabszy: Marzocchi DIRT JAM"], [["przod", "DROP OFF III, MARZOCCHI", "Marzocchi", "Drop Off III", "czarne"], "slabszy: Marzocchi Drop Off III"], [["przod", "bomber", "Marzocchi", "Bomber", "czarne"], "nie_wiem"], [["przod", "bomber", "Marzocchi", "Bomber"], "nie_wiem"], [["przod", null, "Marzocchi", null, "srebrne"], "nie_wiem"], [["tyl", "bomber", "Marzocchi", null, "srebrne"], "nie_wiem"],
+    [["przod", "DIRT JAM", null, null], "slabszy: Marzocchi DIRT JAM !stary"], [["przod", "DROP OFF III, MARZOCCHI", "Marzocchi", "Drop Off III", "czarne"], "slabszy: Marzocchi Drop Off III !stary"], [["przod", "BOMBER DJ 3", "Marzocchi", "Bomber DJ 3", "czarne"], "slabszy: Marzocchi Bomber DJ 3 !stary"], [["przod", "BOMBER Z2", "Marzocchi", "Bomber Z2", "czarne"], "slabszy: Marzocchi Bomber Z2"], [["przod", "bomber", "Marzocchi", "Bomber", "czarne"], "nie_wiem"], [["przod", "bomber", "Marzocchi", "Bomber"], "nie_wiem"], [["przod", null, "Marzocchi", null, "srebrne"], "nie_wiem"], [["tyl", "bomber", "Marzocchi", null, "srebrne"], "nie_wiem"],
     [["przod", "BOMBER DJ", "Marzocchi", "Bomber DJ", "czarne"], "drogi: Marzocchi Bomber DJ"], [["przod", "BOMBER DJ", "Marzocchi", "Bomber DJ", "srebrne"], "nie_wiem !jasne"], [["przod", "PIKE DJ", "RockShox", "Pike DJ", "czarne"], "drogi: RockShox Pike DJ"], [["przod", "PIKE DJ", "RockShox", "Pike DJ", "srebrne"], "nie_wiem !jasne"],
     [["przod", "FOX 36", "Fox", "36", "zlote"], "drogi: Fox 36"], [["przod", "PIKE 409", "RockShox", "Pike 409", "zlote"], "slabszy: RockShox Pike 409"], [["tyl", "CIRCUS", "Manitou", "Circus", "srebrne"], "slabszy: Manitou Circus"], [["przod", "ROCKSHOX RECON", "RockShox", "Recon", "srebrne"], "slabszy: RockShox Recon"],
   ]) assert.equal(v(...a), want, JSON.stringify(a));
-  assert.equal(F.isHighDirtFork("Marzocchi Bomber (stary, srebrne lagi)"), false); assert.equal(F.isHighDirtFork("Marzocchi Bomber DJ"), true); assert.equal(F.isHighDirtFork("Marzocchi Bomber DJ (nie stary)"), true);
+  assert.equal(F.isHighDirtFork("Marzocchi Bomber (stary, srebrne lagi)"), false); assert.equal(F.isHighDirtFork("Marzocchi Bomber DJ"), true); assert.equal(F.isHighDirtFork("Marzocchi Bomber DJ (nie stary)"), true); assert.equal(F.isHighDirtFork("Marzocchi Bomber 4X"), false);
+  assert.equal(F.forkAskVerdict(F.normalizeForkAsk({ ...SEEN("przod", "DJ 2", "Marzocchi", "DJ 2", "srebrne"), skad: "ksztalt" })).stary, true, "nazwa starego modelu wystarcza, choć markę zgadnięto");
   assert.equal(F.forkNamedAny("Gabel: Marzocchi Dirt Jam"), true);
 });
 
@@ -59,36 +60,53 @@ await test("opis wyniku, dopisek do weryfikacji, alert i dowód na drogi widelec
   assert.deepEqual([F.dirtForkDoubt(F.normalizeFork({ model: "RockShox Pike DJ", zrodlo: "wyglad" }), { ask: dj }).why], ["lagi są srebrne, a ten widelec ma zawsze czarne"]);
   assert.deepEqual(F.withSeenFork(F.normalizeFork({ model: "Marzocchi", lagi: "szare" }), old), { model: "Marzocchi (stare, srebrne lagi)", zrodlo: "napis", sztywny: false, lagi: "srebrne", luk: "przod" });
   assert.match(F.forkStickerWarn({ model: "Marzocchi Bomber DJ", lagi: "srebrne" }), /nowy Bomber DJ ma czarne; sprawdź, czy to nie stare Marzocchi$/); for (const w of [{ model: "Marzocchi Bomber DJ", lagi: "czarne" }, { model: "Marzocchi (stare, srebrne lagi)", lagi: "srebrne" }, { model: "Manitou Circus Comp", lagi: "srebrne" }, null]) assert.equal(F.forkStickerWarn(w), null, JSON.stringify(w));
-  for (const [w, want] of [[{ model: "Marzocchi Bomber", lagi: "srebrne" }, true], [{ model: "Marzocchi Dirt Jumper 2" }, true], [{ model: "Marzocchi (stary)" }, true], [{ model: "Marzocchi Bomber DJ", lagi: "czarne" }, false], [{ model: "Marzocchi Bomber DJ", lagi: "ciemnoszare" }, false], [{ model: "Manitou Circus Sport", lagi: "srebrne" }, false], [{ model: "Marzocchi" }, false], [null, false]]) assert.equal(F.isOldMarzocchi(w), want, JSON.stringify(w));
+  for (const [w, want] of [[{ model: "Marzocchi Bomber", lagi: "srebrne" }, true], [{ model: "Marzocchi Dirt Jumper 2" }, true], [{ model: "Marzocchi (stary)" }, true], [{ model: "Marzocchi Bomber DJ", lagi: "czarne" }, false], [{ model: "Marzocchi Bomber DJ", lagi: "ciemnoszare" }, false], [{ model: "Marzocchi Bomber DJ (nie stary Dirt Jumper)", lagi: "czarne" }, false], [{ model: "Marzocchi Bomber 4X", lagi: "czarne" }, true], [{ model: "Manitou Circus Sport", lagi: "srebrne" }, false], [{ model: "Marzocchi" }, false], [null, false]]) assert.equal(F.isOldMarzocchi(w), want, JSON.stringify(w));
 });
 
 await test("„Marzocchi Bomber” w ogłoszeniu to jeszcze nie Bomber DJ: tak nazywają się też stare widelce", async () => {
   const P = F.normalizeFork({ model: "Marzocchi Bomber DJ", zrodlo: "opis" }), why = (adText, a = null) => F.dirtForkDoubt(P, { adText, ask: a })?.why ?? null;
-  for (const t of ["Gabel: Marzocchi Bomber DJ", "Marzocchi DJ Federgabel", "Marzocchi Bomber, Baujahr 2022"]) assert.equal(F.forkNamedIn("Marzocchi Bomber DJ", t), true, t);
-  for (const t of ["Dirt Bike mit Marzocchi Bomber", "Marzocchi Bomber Federgabel, 195 €", "Marzocchi Bomber DJ 3", "Marzocchi Bomber Z1 2021"]) assert.equal(F.forkNamedIn("Marzocchi Bomber DJ", t), false, t);
+  for (const t of ["Gabel: Marzocchi Bomber DJ", "Marzocchi DJ Federgabel", "Marzocchi Bomber, Baujahr 2022", "Marzocchi Bomber Federgabel 2023"]) assert.equal(F.forkNamedIn("Marzocchi Bomber DJ", t), true, t);
+  for (const t of ["Dirt Bike mit Marzocchi Bomber", "Marzocchi Bomber Federgabel, 195 €", "Marzocchi Bomber DJ 3", "Marzocchi Bomber DJ 3, Service 2023", "Marzocchi Bomber 66, Reifen 2024", "Marzocchi Bomber Z1 2021", "Marzocchi Gabel, DJ Bike", "Marzocchi Dirt Jam, DJ"]) assert.equal(F.forkNamedIn("Marzocchi Bomber DJ", t), false, t);
   assert.equal(why("Dirt Bike mit Marzocchi Bomber"), "sprzedawca pisze tylko „Bomber”, a tak nazywają się też stare Marzocchi"); assert.equal(why("Dirt Bike mit Marzocchi Bomber", ask("przod", "BOMBER", "Marzocchi", "Bomber", "czarne")), "sprzedawca pisze tylko „Bomber”, a tak nazywają się też stare Marzocchi");
   assert.match(why("Dirt Bike mit Marzocchi Bomber", ask("przod", "BOMBER", "Marzocchi", "Bomber", "srebrne")), /^na zdjęciu jest stare Marzocchi/); assert.equal(why("Dirt Bike mit Marzocchi Bomber", ask("przod", "BOMBER DJ", "Marzocchi", "Bomber DJ", "czarne")), null); assert.equal(why("Gabel: Bomber DJ"), null);
 });
 
 // ── 2. Hamulec w tabeli napraw ──
-await test("ogłoszenie o braku hamulca: rozpoznane zwroty, a brak samego przedniego i działające hamulce to nie brak", async () => {
-  for (const t of ["Verkauf ohne Bremse", "keine Bremse verbaut", "Rad hat keine Bremsen", "Bremse fehlt", "Die Bremse ist nicht dabei", "Bremsen wurden abgebaut", "Es fehlt nur noch eine Bremse", "Hinterradbremse fehlt", "Bremse und Pedale fehlen", "brakeless", "no brakes", "Kommt ohne Scheibenbremse", "Keine Bremsanlage"]) assert.ok(R.BRAKE_NONE_RE.test(t), t);
-  for (const t of ["ohne Vorderradbremse", "keine Bremse vorne", "vordere Bremse fehlt", "Bremse vorne abgebaut", "keine Bremse am Vorderrad", "Bremsen frisch entlüftet", "ohne Bremsbeläge", "keine Bremsprobleme", "ohne Kratzer mit Bremse", "keine Mängel Bremsen top", "Es fehlt ein Pedal"]) assert.ok(!R.BRAKE_NONE_RE.test(t), t);
+await test("co sprzedawca pisze o hamulcu: brak, w komplecie, jest albo nic; przedni hamulec i „keine Probleme mit der Bremse” to nie brak", async () => {
+  const want = {
+    brak: ["Verkauf ohne Bremse", "keine Bremse verbaut", "Rad hat keine Bremsen", "Bremse fehlt", "Die Bremse ist nicht dabei", "Bremsen wurden abgebaut", "Es fehlt nur noch eine Bremse", "fehlende Bremse", "Hinterradbremse fehlt",
+      "Bremse hinten fehlt", "ohne funktionierende Bremse", "brakeless", "no brakes", "Fahre ohne Bremsen, deshalb günstig", "Kommt ohne Scheibenbremse", "Keine Bremsanlage", "Bremse ist nicht montiert, liegt nicht bei",
+      "Bremse und Pedale fehlen", "ohne jegliche Bremse", "Bremse ist leider nicht dran", "Fehlt noch eine hintere Bremse", "Ohne HR-Bremse, sonst komplett fahrbereit.", "Ohne Shimano-Bremse, Rest wie auf den Fotos.",
+      "Hinterradbremse wird nicht mitgeliefert.", "Bremse: fehlt.", "Bremse ist bei dem Preis nicht dabei.", "Ohne Bremshebel und Bremssattel, Scheibe ist noch dran.", "Bremse liegt aber nicht bei.",
+      "Ohne Bremse, aber Pedale und neue Griffe liegen bei.", "Preis nicht inkl. Bremse.", "keine Bremse vorne und hinten", "Das Rad hat aktuell keine Bremse dran", "DIRT BIKE - OHNE BREMSE - VB", "Bremse nicht im Preis enthalten",
+      "Bremse nicht im Lieferumfang"],
+    jest: ["ohne Vorderradbremse", "keine Vorderbremse", "keine Bremse vorne", "ohne vordere Bremse", "vordere Bremse fehlt", "Vorderradbremse fehlt", "Bremse vorne abgebaut", "keine Bremse am Vorderrad", "Bremsen frisch entlüftet",
+      "Bremse: Shimano MT200", "ohne Bremsbeläge", "keine Bremsprobleme", "Hydraulische Scheibenbremse hinten", "Bremse greift super, keine Mängel", "Keine Mängel. Bremse top", "Kein Rost, Bremsen gut", "ohne Kratzer mit Bremse",
+      "keine Mängel Bremsen top", "Kein Rost Bremse geht gut", "Vorderrad-Bremse abgebaut, hinten hydraulische Scheibenbremse.", "Ohne Bremse fürs Vorderrad, hinten Magura MT5.", "Bremse am VR abgebaut, hinten Shimano Deore.",
+      "Bremse fehlt nicht, nur hinten montiert wie üblich.", "Früher ohne Bremse gefahren, jetzt Shimano SLX verbaut.", "Bremse abmontiert, gereinigt und wieder eingebaut.", "Bremsen quietschen nicht", "Keine Probleme mit der Bremse",
+      "Der Bremse fehlt etwas Druck", "SRAM Guide T hinten", "Magura MT2", "Hope Tech 3", "Bremse schleift nicht", "Ausgestattet mit einer Vorderbremse", "SRAM Guide T / SRAM Level Bremsen", "Shimano Bremse inkl. neuer Beläge"],
+    komplet: ["Bremse (liegt bei): Shimano MT200 Hinterradbremse", "Bremse liegt bei", "Bremsen liegen lose bei", "Bremse ist nicht montiert, liegt aber bei", "Bremse nicht montiert aber dabei", "Bremse wird mitgeliefert",
+      "Bremse gebe ich dazu", "beiliegende Hinterradbremse", "Die Hinterradbremse ist aktuell nicht montiert, sie liegt bei",
+      "Bremse (liegt bei): Shimano MT200 Hinterradbremse + Shimano Bremsscheibe\nDie Shimano MT200 Hinterradbremse ist aktuell nicht montiert", "Bremse (liegt bei): Shimano MT200", "inkl. Bremse",
+      "Hinterradbremse aktuell nicht montiert, sie liegt bei"],
+    null: ["Dirt bike yt dirt love", "Es fehlt ein Pedal", "Gabel und Pedale liegen bei", "", null, "Dirt bike 26 Zoll"],
+  };
+  for (const [w, list] of Object.entries(want)) for (const t of list) assert.equal(String(R.brakeInAd(t)), w, String(t));
 });
 
-await test("kiedy odejmujemy: osobne pytanie nie widzi hamulca albo mówi o tym sprzedawca; sprzedawca pisze o hamulcu = nie odejmujemy", async () => {
+await test("kiedy odejmujemy: osobne pytanie nie widzi hamulca albo mówi o tym sprzedawca; gdy jedno przeczy drugiemu, nie odejmujemy", async () => {
   const claim = [{ id: "hamulec_brak", zrodlo: "zdjecie" }], m = (raw, o) => R.dirtBrakeMissing(raw, { photos: 5, verify: true, ...o });
-  assert.equal(m([], { text: "Dirt bike", seen: "brak" }), "zdjecie"); assert.equal(m(claim, { text: "Dirt bike", seen: "jest" }), null); assert.equal(m(claim, { text: "Dirt bike" }), "zdjecie", "bez osobnego pytania wierzymy weryfikacji");
-  assert.equal(m(claim, { text: "Dirt bike", verify: false }), null, "pierwszej analizie nie"); assert.equal(m(claim, { text: "Dirt bike", photos: 0 }), null); assert.equal(m([], { text: "Dirt bike" }), null);
-  assert.equal(m(claim, { text: "Dirt, Bremse: Shimano hinten", seen: "brak" }), null); assert.equal(m(claim, { text: "Dirt ohne Vorderradbremse", seen: "brak" }), null);
-  assert.equal(m(claim, { text: "Verkauf ohne Bremse", verify: false }), "opis"); assert.equal(m([], { text: "Verkauf ohne Bremse", seen: "brak" }), "opis"); assert.equal(m([], { text: "Verkauf ohne Bremse" }), null);
-  for (const t of ["Hinterradbremse nicht montiert, liegt aber bei", "Bremse (liegt bei): Shimano MT200", "inkl. Bremse"]) assert.equal(m(claim, { text: t, seen: "brak" }), null, t); assert.equal(m(claim, { text: "Bremse nicht montiert, liegt nicht bei", seen: "brak" }), "opis");
+  assert.equal(m([], { seen: "brak" }), "zdjecie"); assert.equal(m(claim, { seen: "jest" }), null); assert.equal(m(claim, {}), "zdjecie", "bez osobnego pytania wierzymy weryfikacji");
+  assert.equal(m(claim, { verify: false }), null, "pierwszej analizie nie"); assert.equal(m(claim, { photos: 0 }), null); assert.equal(m([], {}), null); assert.equal(m("bzdura", {}), null);
+  for (const ad of ["jest", "komplet"]) assert.equal(m(claim, { ad, seen: "brak" }), null, ad);
+  assert.equal(m([], { ad: "brak", verify: false }), "opis"); assert.equal(m([], { ad: "brak", seen: "brak" }), "opis"); assert.equal(m(claim, { ad: "brak", seen: "jest" }), null, "sprzedawca i zdjęcia mówią co innego");
 });
 
-await test("pozycja w tabeli: 150 zł, raz, bez odpowietrzania hamulców, których nie ma; AI sama jej nie narzuci; kwoty nie ma w poleceniu", async () => {
+await test("pozycja w tabeli: 150 zł, raz; nie razem z serwisem hamulców, o którym pisze sprzedawca; AI sama jej nie narzuci; kwoty nie ma w poleceniu", async () => {
   const row = R.REPAIRS.find(r => r[0] === "hamulec_brak"); assert.deepEqual(row.slice(1, 3), ["brak hamulca", 150]);
   const n = (raw, o) => R.normalizeRepairs(raw, { text: "Dirt bike, Bremsen quietschen", photos: 5, ...o });
-  let r = n(["hamulec_brak", { id: "hamulce", zrodlo: "opis" }, { id: "opony", zrodlo: "zdjecie" }], { noBrake: "zdjecie" }); assert.deepEqual(r.items.map(i => [i.id, i.zl, i.zrodlo]), [["opony", 420, "zdjecie"], ["hamulec_brak", 150, "zdjecie"]]); assert.deepEqual(r.skipped, []);
+  let r = n(["hamulec_brak", { id: "opony", zrodlo: "zdjecie" }], { noBrake: "zdjecie" }); assert.deepEqual(r.items.map(i => [i.id, i.zl, i.zrodlo]), [["opony", 420, "zdjecie"], ["hamulec_brak", 150, "zdjecie"]]); assert.deepEqual(r.skipped, []);
+  assert.deepEqual(n(["hamulec_brak", { id: "hamulce", zrodlo: "opis" }], { noBrake: "opis" }).items.map(i => i.id), ["hamulce"]);
   r = n(["hamulec_brak"], {}); assert.deepEqual([r.items, r.skipped], [[], ["brak hamulca"]]); assert.deepEqual(n([], { noBrake: "opis" }).items.map(i => i.zrodlo), ["opis"]);
   assert.equal(n([], { noBrake: "zdjecie", table: R.repairTable({ rows: { hamulec_brak: [220, 1] } }) }).items[0].zl, 220, "kwota z Ustawień");
   const p = R.repairPrompt(R.repairTable()); assert.match(p, /^hamulec_brak — TYLKO dirt: rower nie ma żadnego hamulca/m); assert.ok(!/150/.test(p));
@@ -135,6 +153,14 @@ await test("Marzocchi z czarnymi lagami, ale bez „DJ”: przy nieznanym roczni
   await run({ ai: (b) => isFork(b) ? LK("BOMBER") : dirt(575, B, { fakty: YEAR(null, null, "brak") }) }, async (app, r) => { assert.equal(r.decyzja, "niepewne"); assert.equal(r.powod_decyzji, "widelec Marzocchi bez napisu „DJ” (takie są zwykle stare), a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest stary"); assert.equal(deals(app.st).length, 0); });
   await run({ ai: (b) => isFork(b) ? LK("BOMBER DJ") : dirt(575, { ...B, model: "Marzocchi Bomber DJ" }, { fakty: YEAR(null, null, "brak") }) }, async (app, r) => { assert.equal(r.decyzja, "tak"); assert.equal(deals(app.st).length, 1); });
   await run({ ai: (b) => isFork(b) ? LK("BOMBER") : dirt(575, B, { fakty: YEAR(2021, "2020–2023") }) }, async (app, r) => { assert.equal(r.decyzja, "tak"); });
+  await run({ ai: (b) => isFork(b) ? LK("BOMBER") : dirt(575, B, { fakty: YEAR(2017, "2016–2018") }) }, async (app, r) => { assert.equal(r.decyzja, "niepewne", "Bomber DJ jest dopiero od końca 2020"); });
+  await run({ ai: (b) => isFork(b) ? LK("BOMBER DJ 3") : dirt(575, { ...B, model: "Marzocchi Bomber DJ 3" }, { fakty: YEAR(null, null, "brak") }) }, async (app, r) => { assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /^stary widelec Marzocchi, sprzed 2016, a rocznika nikt nie podaje/); assert.equal(r.bez_wartosci, true); });
+});
+
+await test("„BOMBER DJ” na jasnych lagach: z rocznikiem 2022 od sprzedawcy to dalej okazja (złe światło), bez rocznika „niepewne”", async () => {
+  const W = { model: "Marzocchi Bomber DJ", zrodlo: "napis" }, ai = (fakty) => (b) => isFork(b) ? LOOK("przod", "BOMBER DJ", "Marzocchi", "Bomber DJ", "srebrne") : dirt(575, W, { fakty });
+  await run({ desc: `${DESC} Baujahr 2022.`, ai: ai(YEAR(2022, null, "podany")) }, async (app, r) => { assert.equal(r.decyzja, "tak"); assert.notEqual(r.bez_wartosci, true); assert.match(r.ostrzezenia, /lagi: srebrne — nowy Bomber DJ ma czarne/); });
+  await run({ ai: ai(YEAR(null, null, "brak")) }, async (app, r) => { assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /^widelec Marzocchi z napisem „DJ”, ale na jasnych lagach \(srebrne\), a rocznika nikt nie podaje/); });
 });
 
 await test("stare Marzocchi, a sprzedawca podaje rocznik 2019: okazja zostaje, z odjętym hamulcem i pytaniem o niego w alercie", async () => {
@@ -154,6 +180,13 @@ await test("sprzedawca pisze o hamulcu, a na zdjęciach go nie widać: nic nie o
   await run({ desc: `${DESC} Bremse: Shimano hinten.`, ai: (b) => isFork(b) ? LOOK("tyl", "MANITOU CIRCUS", "Manitou", "Circus", "czarne", NO_BRAKE) : dirt(575, CIRCUS) }, async (app, r, reqs) => {
     assert.equal(r.decyzja, "tak"); assert.equal(r.naprawy, null); assert.match(r.ostrzezenia, /na zdjęciach nie widać hamulca, a sprzedawca o nim pisze — zapytaj/); assert.equal(r.pytanie, "Auf den Fotos sehe ich keine Bremse. Ist eine dabei?"); assert.match(promptOf(reqs.find(isVer)), /6a\. HAMULEC W DIRCIE — osobne sprawdzenie zdjęć go nie widzi, a sprzedawca o nim pisze/);
   });
+});
+
+await test("sprzedawca pisze „ohne Bremse”: odejmujemy już w pierwszej analizie, weryfikacja o tym wie, a zwykłe pytanie nie jest o hamulec; „liegt bei” = nic nie odejmujemy", async () => {
+  await run({ desc: `${DESC} Verkauf ohne Bremse.`, ai: (b) => isFork(b) ? LOOK("tyl", "MANITOU CIRCUS", "Manitou", "Circus", "czarne", NO_BRAKE) : dirt(575, CIRCUS) }, async (app, r, reqs) => {
+    assert.match(promptOf(reqs.find(isVer)), /już po odjęciu części za 34€: brak hamulca/); assert.match(promptOf(reqs.find(isVer)), /6a\. HAMULEC W DIRCIE — sprzedawca pisze, że rower go nie ma\. Wpisz "hamulec_brak"/); assert.equal(r.decyzja, "tak"); assert.deepEqual(r.naprawy.items.map(i => [i.id, i.zrodlo]), [["hamulec_brak", "opis"]]); assert.ok(!/Bremse/.test(r.pytanie), r.pytanie);
+  });
+  await run({ desc: `${DESC} Bremse nicht montiert, liegt aber bei.`, ai: (b) => isFork(b) ? LOOK("tyl", "MANITOU CIRCUS", "Manitou", "Circus", "czarne", NO_BRAKE) : dirt(575, CIRCUS, { usterki: [{ id: "hamulec_brak", zrodlo: "opis" }] }) }, async (app, r, reqs) => { assert.match(promptOf(reqs.find(isVer)), /6a\. HAMULEC W DIRCIE — sprzedawca dodaje go do roweru/); assert.equal(r.naprawy, null); assert.ok(!/hamulc/.test(r.ostrzezenia || ""), r.ostrzezenia); });
 });
 
 await test("bez osobnego pytania (brak klucza CheapDev): hamulec odejmuje weryfikacja, a pierwsza analiza tylko ostrzega", async () => {

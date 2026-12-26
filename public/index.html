@@ -1922,7 +1922,8 @@ const forkStickerWarn = (w) => !w?.model || !lightLegs(w.lagi) ? null
 // w łuku goleni, a nowe Marzocchi (Fox kupił markę pod koniec 2015; Bomber Z1 od 2018, Bomber DJ od 29.09.2020) mają lagi czarne. Tylko Marzocchi:
 // inne marki robią srebrne lagi do dziś (Manitou Circus Comp i Sport), a stal w ramie o wieku nie mówi (stalowe YT Dirt Love są w sprzedaży).
 const FORK_OLD_WORD_RE = /(?<!\p{L})star(?:y|e|a|ego)(?!\p{L})/iu;
-const isOldMarzocchi = (w) => /marzoc+h?i|\bbomber\b/i.test(w?.model || "") && (lightLegs(w.lagi) || FORK_OLD_WORD_RE.test(w.model) || FORK_OLD_BOMBER_RE.test(forkCore(w.model)));
+const forkNoNeg = (model) => String(model || "").replace(/(?<!\p{L})(?:nie|not|bez|brak)\s[^,;)]*/giu, " "); // „(nie stary U-Turn)” nie robi z niego starego
+const isOldMarzocchi = (w) => /marzoc+h?i|\bbomber\b/i.test(w?.model || "") && (lightLegs(w.lagi) || FORK_OLD_WORD_RE.test(forkNoNeg(w.model)) || FORK_OLD_BOMBER_RE.test(forkCore(w.model)));
 const FORK_PARTIAL_RE = /nieznan|nieczyteln|nierozpozn|niewidoczn|unknown|bez\s+(napisu|nazwy)|\?/i;
 const FORK_BRAND_ONLY_RE = /^(rock\s*shox|fox(\s+racing\s+shox)?|manitou|marzocchi|x-?fusion|(sr\s+)?suntour|rst|dvo|formula|[öo]hlins)$/i;
 // Marki, w których od modelu zależy półka (Pike DJ, Fox 36 831, Circus Pro, Bomber DJ) — sama marka = trzeba sprawdzić.
@@ -1942,9 +1943,9 @@ const forkField = (a) => a?.widelec && (a.typ_roweru === "dirt" || a.widelec.mod
 // z samego wyglądu czarnych goleni. Dowodem jest nazwa w ogłoszeniu (v6.80; wcześniej też napis i łuk goleni odczytane przez AI).
 const forkCore = (model) => String(model || "").replace(/\([^)]*(?:\)|$)/g, " ").replace(/\s+/g, " ").trim(); // „Bomber Z1 (nie dirtowy Pike DJ)” → „Bomber Z1”
 const FORK_TRAIL_BOMBER_RE = /\bz\s?[12]\b/i;
-const FORK_OLD_BOMBER_RE = /\bdj\s*-?\s*[123]\b|\bdirt\s*j(?:umper|am)\b|\bdrop\s*off\b|\bz\s?3\b|\b(?:44|55|66|888)\b/i; // „Bomber” to też stara rodzina widelców Marzocchi
+const FORK_OLD_BOMBER_RE = /\bdj\s*-?\s*[123]\b|\bdirt\s*j(?:umper|am)\b|\bdrop\s*off\b|\bz\s?3\b|\b(?:4x|44|55|66|888)\b/i; // „Bomber” to też stara rodzina widelców Marzocchi
 const isHighDirtFork = (model) => {
-  const m = forkCore(model), note = String(model || "").replace(/(?<!\p{L})(?:nie|not|bez|brak)\s[^,;)]*/giu, " "); // „(nie stary U-Turn)” nie robi z niego starego
+  const m = forkCore(model), note = forkNoNeg(model);
   if (/\bpike\b/i.test(m)) return !FORK_OLD_PIKE_NAME_RE.test(note) && !textHasUTurn(note);
   if (/\bfox\b/i.test(m)) return /\b(?:36|831)\b/.test(m) && !/\b32\b/.test(m);
   if (/\bcircus\b/i.test(m)) return /\bpro\b/i.test(m) && !/\bbez\b/i.test(m);
@@ -1956,7 +1957,7 @@ const forkNamedIn = (model, adText) => {
   const m = forkCore(model), t = String(adText || "").replace(FORK_AD_NEG_RE, " ");
   return /\bpike\b/i.test(m) ? /\bpikes?(?:-?dj)?\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? /\b831\b|\bfox\s?36(?:er)?\b|\bfox\b[^.,;\n\d]{0,25}\b36(?:er)?\b|\b36(?:er)?\s+fox\b/i.test(t)
     : /\bcircus\b/i.test(m) ? /circus[^.,;\n]{0,20}\bpro\b(?!\s*taper)/i.test(t)
-    : /\bbomber\b[\s-]*dj\b(?!\s*-?\s*[123]\b)|\bbomber\b(?!\s*(?:z\s?\d|dirt\s*jumper))[^.;\n]{0,25}\b202\d\b|marzoc+h?i[^.\n]{0,15}\bdj\b(?!\s*-?\s*[123]\b)/i.test(t); // v6.87: samo „Bomber” to też stare widelce
+    : /\bbomber\b[\s-]*dj\b(?!\s*-?\s*[123]\b)|\bbomber\b[\s,(]*(?:(?:feder)?gabel[\s,(]*)?(?:(?:von|aus|modell|modelljahr|mj|bj|baujahr|jahrgang)\.?\s*)?202\d\b|marzoc+h?i(?![^.\n]{0,20}(?:dirt\s*j|drop\s*off))[^.,;\n]{0,15}\bdj\b(?!\s*-?\s*(?:[123]\b|bike|rad\b|fahrrad|rahmen|hardtail))/i.test(t); // v6.87: samo „Bomber” to też stare widelce
 };
 // Sprzedawca pisze, że widelec był wymieniony → seryjny już nic nie mówi
 const FORK_SWAP_RE = /gabel[^.\n]{0,40}(?:getauscht|gewechselt|ersetzt|upge?gradet|upgrade|umgebaut|nachger(?:ü|ue)stet)|(?:neue[rnsm]?|andere[rnsm]?|bessere[rnsm]?|upgrade)\s+(?:\p{L}+\s+)?(?:feder)?gabel/iu;
@@ -2053,10 +2054,11 @@ const forkAskVerdict = (ask) => {
   const hit = all.match(bomber ? /\bdirt\s*j(?:umper|am)\b(?:\s*[123])?|\bdrop\s*off\b|\bdj\s*-?\s*[123]\b|\bz\s?[123]\b|\b(?:4x|44|55|66|888)\b/i : fox ? /\b3[24]\b/ : FORK_WEAK_READ_RE)?.[0];
   // Nazwa z napisu. Model od AI tylko wtedy, gdy cały jest w napisie i nie jest to droga nazwa („BOMBER”, „DJ 3” to nie „Bomber DJ”, a „PIKE 409” to nie „Pike DJ”)
   const words = String(own || "").match(/[a-z0-9]{2,}/gi) || [], ownRead = words.length > 0 && words.every(w => text.toLowerCase().includes(w.toLowerCase())) && (FORK_TRAIL_BOMBER_RE.test(own) || !isHighDirtFork([brand, own].filter(Boolean).join(" ")));
-  if (light && bomber && !ask.domysl) return { rodzaj: "slabszy", model: `Marzocchi ${ownRead ? own : hit || ""} (stare, ${ask.lagi} lagi)`.replace(/\s+/g, " "), zrodlo: "napis", stary: true }; // v6.87
+  const oldName = bomber && FORK_OLD_BOMBER_RE.test(text); // v6.87: „Dirt Jumper”, „DJ 3”, „Drop Off”, „4X” to stare widelce przy każdym kolorze lag
+  if (light && bomber && (oldName || !ask.domysl)) return { rodzaj: "slabszy", model: `Marzocchi ${ownRead ? own : hit || ""} (stare, ${ask.lagi} lagi)`.replace(/\s+/g, " "), zrodlo: "napis", stary: true };
   if (!hit && !(["Suntour", "RST", "X-Fusion"].includes(brand) && (ownRead || !ask.domysl))) return unknown; // te trzy marki to zawsze pasmo „słabszy widelec”, o ile marka jest z napisu
   const name = ownRead ? own : /^pike$/i.test(hit || "") ? `Pike ${text.match(/\b(?:351|409|426|454)\b/)?.[0] || ""} (stary, nie Pike DJ)`.replace(/\s+/g, " ") : hit;
-  return { rodzaj: "slabszy", model: [brand, name].filter(Boolean).join(" "), zrodlo: "napis" };
+  return { rodzaj: "slabszy", model: [brand, name].filter(Boolean).join(" "), zrodlo: "napis", ...(oldName ? { stary: true } : {}) };
 };
 // Manitou bez przeczytanej wersji: „PRO” (wysoka półka) może być dopiero na dalszym zdjęciu
 const forkMaybePro = (ask) => { const v = forkAskVerdict(ask); return v.rodzaj === "slabszy" && /^Manitou/.test(v.model) && !/\b(?:expert|comp|sport|sp)\b/i.test(forkText(ask.napis)); };
@@ -2072,10 +2074,10 @@ const withSeenFork = (w, ask) => {
 // Dopisek do powtórnej analizy i do weryfikacji: model wyceny zdjęcia czyta gorzej, więc dostaje gotowy wynik
 const forkAskNote = (ask, sellerSays = null) => {
   const v = forkAskVerdict(ask);
-  return `${fmtForkAsk(ask)}. ${sellerSays ? `Sprzedawca pisze jednak „${sellerSays}”: rozstrzygnij na zdjęciach, a jeśli się nie da, wyceń według opisu i napisz o tym w "ostrzezenia"` : v.rodzaj === "drogi" ? `To pasmo „Pike DJ / Bomber DJ”: wpisz w "widelec" model ${v.model} z "zrodlo": "napis"` : v.stary ? `To stare Marzocchi (nowe mają lagi czarne): pasmo „słabszy widelec”, wpisz w "widelec" model ${v.model}. Dirty z takim widelcem sprzedawano ok. 2005–2014, więc gdy ogłoszenie nie podaje rocznika, a nic na rowerze nie jest wyraźnie nowsze, wpisz "rocznik_zakres" w tych granicach (STARE MARZOCCHI w ściądze widelców)` : v.rodzaj === "slabszy" ? `To pasmo „słabszy widelec”, a nie „Pike DJ / Bomber DJ”: wpisz w "widelec" model ${v.model}` : v.jasne ? `Prawdziwy Pike DJ i nowy Bomber DJ mają lagi czarne, a tu są ${ask.lagi}: to może być stary widelec z nową naklejką. Obejrzyj lagi, koronę i oś, a drogiego widelca nie wpisuj na podstawie samego napisu` : "Nazwy widelca z samych zdjęć nie da się ustalić, więc nie wpisuj drogiego widelca tylko z wyglądu"}`;
+  return `${fmtForkAsk(ask)}. ${sellerSays ? `Sprzedawca pisze jednak „${sellerSays}”: rozstrzygnij na zdjęciach, a jeśli się nie da, wyceń według opisu i napisz o tym w "ostrzezenia"` : v.rodzaj === "drogi" ? `To pasmo „Pike DJ / Bomber DJ”: wpisz w "widelec" model ${v.model} z "zrodlo": "napis"` : v.stary ? `To stare Marzocchi${ask.lagi === "czarne" ? "" : " (nowe mają lagi czarne)"}: pasmo „słabszy widelec”, wpisz w "widelec" model ${v.model}. Dirty z takim widelcem sprzedawano ok. 2005–2014, więc gdy ogłoszenie nie podaje rocznika, a nic na rowerze nie jest wyraźnie nowsze, wpisz "rocznik_zakres" w tych granicach (STARE MARZOCCHI w ściądze widelców)` : v.rodzaj === "slabszy" ? `To pasmo „słabszy widelec”, a nie „Pike DJ / Bomber DJ”: wpisz w "widelec" model ${v.model}` : v.jasne ? `Prawdziwy Pike DJ i nowy Bomber DJ mają lagi czarne, a tu są ${ask.lagi}: to może być stary widelec z nową naklejką. Obejrzyj lagi, koronę i oś, a drogiego widelca nie wpisuj na podstawie samego napisu` : "Nazwy widelca z samych zdjęć nie da się ustalić, więc nie wpisuj drogiego widelca tylko z wyglądu"}`;
 };
-// Czy sprzedawca podaje jakikolwiek konkretny widelec („Flying Circus” to model Cube, a nie widelec)
-const FORK_ANY_NAMED_RE = /\bmanitou\b|(?<!flying[\s-])\bcircus\s+(?:expert|comp|sport|pro)\b|\bpikes?\b|\bpike-?dj\b|\bbomber\b|\bfox\s?3\d\b|\b831\b|\bsuntour\b|\brst\b|\bx-?fusion\b|\b(?:recon|reba|argyle|revelation|yari|lyrik|sektor|judy|tora|dart|domain|duro|raidon|epicon|xcm|xcr|xct|dirt\s*j(?:umper|am))\b/i;
+// Czy sprzedawca podaje jakikolwiek konkretny widelec („Flying Circus” to model Cube, a nie widelec; v6.87: samo „Bomber” nie mówi, czy to stare Marzocchi, czy nowy DJ)
+const FORK_ANY_NAMED_RE = /\bmanitou\b|(?<!flying[\s-])\bcircus\s+(?:expert|comp|sport|pro)\b|\bpikes?\b|\bpike-?dj\b|\bbomber(?=[\s-]*(?:dj|z?\s?\d))|\bfox\s?3\d\b|\b831\b|\bsuntour\b|\brst\b|\bx-?fusion\b|\b(?:recon|reba|argyle|revelation|yari|lyrik|sektor|judy|tora|dart|domain|duro|raidon|epicon|xcm|xcr|xct|dirt\s*j(?:umper|am))\b/i;
 const FORK_ANY_NEG_RE = /(?<!\p{L})(?:kein\p{L}*|nicht|ohne|statt|anstatt)\s[^.,;\n]{0,60}/giu; // „keine billige Suntour oder RST Gabel”
 const forkNamedAny = (adText) => FORK_ANY_NAMED_RE.test(String(adText || "").replace(FORK_ANY_NEG_RE, " "));
 
@@ -2089,7 +2091,7 @@ const dirtForkDoubt = (w, { weak = null, stock = null, adText = "", ask = null }
   const weaker = (id, why, model, zrodlo) => ({ id, cut: true, why, ...(model ? { model, zrodlo } : {}) });
   if (v?.rodzaj === "drogi") return null;
   if (v?.rodzaj === "slabszy") {
-    const seen = v.stary ? `na zdjęciu jest stare Marzocchi (napis „${ask.napis}”, ${ask.lagi} lagi, a nowe mają czarne)` : v.zrodlo === "napis" ? `na zdjęciu widać napis „${ask.napis}”` : "łuk goleni jest z tyłu, a tak ma tylko Manitou";
+    const seen = v.stary && ask.lagi && ask.lagi !== "czarne" ? `na zdjęciu jest stare Marzocchi (napis „${ask.napis}”, ${ask.lagi} lagi, a nowe mają czarne)` : v.zrodlo === "napis" ? `na zdjęciu widać napis „${ask.napis}”` : "łuk goleni jest z tyłu, a tak ma tylko Manitou";
     return named ? unsure(seen, `sprzedawca podaje „${core}”, ale ${seen}`) : weaker("zdjecia", seen, v.model, v.zrodlo);
   }
   if (FORK_TRAIL_BOMBER_RE.test(core)) return weaker("z1", "Bomber Z1 / Z2 to widelec do trailu, a nie dirtowy Bomber DJ");
@@ -2248,16 +2250,6 @@ const normalizeCrack = (o, text) => {
 // [id, nazwa, części w zł, godziny, kiedy (dla AI), słowa w ogłoszeniu bez których usterki „z opisu” nie uznajemy, powód do wiadomości po niemiecku]
 const REPAIR_FORK = /gabel|fork|federung|fahrwerk|simmer|standrohr|tauchrohr|casting|d(?:ä|ae)mpfung|lyrik|pike|zeb|yari|domain|revelation|reba|boxxer|fox|rock ?shox|marzocchi|bomber|manitou|mattoc|mezzer|suntour|durolux|aion|selva|öhlins|lockout|widel/i;
 const REPAIR_SHOCK = /d(?:ä|ae|a)mpfer|d(?:ä|ae)mpfung|shock|federbein|federung|fahrwerk|zugstufe|float|deluxe|monarch|dpx|dhx|vivid|topaz|storia|kitsuma|(?<![a-z0-9])x2(?![a-z0-9])|amortyz/i;
-// v6.87 (właściciel 26.12.2026: „150 za brak hamulca”): dirt bez żadnego hamulca. „Bez przedniego” to w dircie norma i nie liczy się jako brak.
-const BRAKE_NONE_RE = (() => {
-  const front = "(?:vorder|vorn|front)", brake = `(?<!\\p{L})(?:hinterrad|scheiben|felgen)?-?brems(?:e|en|(?:en)?anlage)(?!\\p{L})`, notFront = "(?!\\s+(?:vorn|am\\s+vorder))";
-  const small = "(?:(?:noch|nur|lediglich|leider|aktuell|derzeit|momentan|die|eine[nr]?|jegliche[nr]?|hintere[nr]?|funktionierende[nr]?|passende[nr]?|hydraulische[nr]?|mechanische[nr]?)\\s+){0,3}"; // „keine Mängel Bremse top” to nie brak hamulca
-  return new RegExp([
-    `(?<!\\p{L})(?:ohne|kein(?:e|en|er|erlei)?|fehl(?:t|en|ende[nr]?))\\s+${small}${brake}${notFront}`,
-    `(?<!${front}\\p{L}*\\s+)${brake}\\s+(?:(?!${front})\\p{L}+\\s+){0,3}(?:fehl(?:t|en)|nicht\\s+(?:dabei|vorhanden|dran|verbaut|montiert|angebaut|inklusive)|abgebaut|abmontiert|entfernt|demontiert|ausgebaut)(?!\\p{L})`,
-    "(?<!\\p{L})(?:brakeless|(?:no|without)\\s+(?:any\\s+)?brakes?)(?!\\p{L})",
-  ].join("|"), "iu");
-})();
 const REPAIRS = [
   ["widelec_maly", "mały serwis widelca", 170, 1, "przegląd należny albo lekko cieknące uszczelki („Gabelservice fällig”, „leichter Ölfilm an der Gabel”)", REPAIR_FORK, "Gabelservice"],
   ["widelec_pelny", "pełny serwis widelca", 370, 2, "widelec traci powietrze albo dużo oleju, nie działa tłumienie lub blokada („Gabel verliert Luft”, „Dämpfung der Gabel ohne Funktion”)", REPAIR_FORK, "großer Gabelservice"],
@@ -2268,7 +2260,7 @@ const REPAIRS = [
   ["naped", "kaseta, łańcuch i zębatka", 550, 1, "zużyta kaseta albo cały napęd, łańcuch przeskakuje („Kette und Kassette verschlissen”, „Antrieb runter”)", /kette(?!nstrebe)|kassette|ritzel|zahnkranz|antrieb|schalt|springt|verschlei(?:ß|ss)teil|chain|cassette|drivetrain|napęd|kaset/i, "Kette und Kassette"],
   ["hamulce", "klocki i odpowietrzenie hamulców", 180, 1, "klocki do wymiany, zapowietrzone albo słabe hamulce („Bremsen müssen entlüftet werden”, „Beläge runter”)", /brems|bel(?:a|ä|ae)g|druckpunkt|entl(?:ü|ue)ft|brake|hamul|klock/i, "Bremsen"],
   ["tarcze", "dwie tarcze hamulcowe", 200, 0.5, "zużyte albo krzywe tarcze („Bremsscheiben verschlissen”, „Scheibe verzogen”)", /scheibe|rotor|brems|disc|tarcz/i, "Bremsscheiben"],
-  ["hamulec_brak", "brak hamulca", 150, 1, "TYLKO dirt: rower nie ma żadnego hamulca („ohne Bremse”, „Bremse fehlt”) albo na zdjęciach wyraźnie widać, że nie ma klamki, tarczy ani zacisku; hamulec tylko z tyłu to w dircie norma, a nie brak", BRAKE_NONE_RE, "fehlende Bremse"], // v6.87
+  ["hamulec_brak", "brak hamulca", 150, 1, "TYLKO dirt: rower nie ma żadnego hamulca („ohne Bremse”, „Bremse fehlt”) albo na zdjęciach wyraźnie widać, że nie ma klamki, tarczy ani zacisku; hamulec tylko z tyłu to w dircie norma, a nie brak", null, "fehlende Bremse"], // v6.87 (właściciel: „150 za brak hamulca”); rozstrzyga dirtBrakeMissing
   ["opony", "dwie opony z mlekiem", 420, 0.5, "opony do wymiany („Reifen abgefahren”, „Reifen porös”)", /reifen|bereifung|m(?:a|ä|ae)ntel|schlappen|pneu|profil|maxxis|schwalbe|conti|tire|tyre|opon/i, "neue Reifen"],
   ["piasty", "łożyska piast", 100, 1, "luz albo zużyte łożyska w piaście („Nabe hat Spiel”, „Radlager defekt”)", /nabe|radlager|laufr(?:a|ä|ae)d|hinterrad|vorderrad|freilauf|hub|piast/i, "Radlager"],
   ["suport", "suport", 85, 0.5, "suport trzeszczy albo ma luz („Tretlager knackt”, „Innenlager defekt”)", /tretlager|innenlager|kurbel|bottom|suport/i, "Tretlager"],
@@ -2285,17 +2277,47 @@ const REPAIRS = [
   ["bateria_stara", "bateria starszego Boscha", 3200, 0, "e-MTB ze starszym Boschem (do 2021): brak baterii albo martwa", /akku|batter|bateri|power ?(?:tube|pack)/i, "neuer Akku"],
 ];
 const REPAIR_FROM_PHOTO = new Set(["opony", "lancuch"]);                 // tylko to widać na zdjęciu na tyle pewnie, żeby odejmować pieniądze
-// v6.87: czy dirt nie ma hamulca → "opis" (pisze o tym sprzedawca) | "zdjecie" | null. Zdjęcia czyta osobne pytanie do Heliuma (seen: „jest” / „brak”), a gdy nie
-// odpowiedziało, wierzymy weryfikacji, bo dostaje wszystkie zdjęcia. Sprzedawca pisze o hamulcu, a na zdjęciach go nie widać → nie odejmujemy, tylko pytamy.
-const BRAKE_SAID_RE = /brems|(?<!\p{L})brakes?(?!\p{L})|magura|(?<!\p{L})(?:hayes|avid|tektro)(?!\p{L})/iu;
-const BRAKE_INCLUDED_RE = /brems\p{L}*[^.!?\n]{0,60}(?<!nicht\s)(?:lieg(?:t|en)\s+(?!nicht|leider)(?:\p{L}+\s+){0,2}bei(?!\p{L})|beiliegend|(?<!nicht\s)mitgeliefert|(?<!nicht\s)mit\s+dabei|gibt\s+es\s+dazu|gebe\s+ich\s+(?:mit|dazu))|(?:beiliegend\p{L}*|inklusive|inkl\.?)\s+(?:\p{L}+\s+){0,2}\p{L}*bremse/iu;
+// v6.87: co sprzedawca pisze o hamulcu dirta → "brak" | "komplet" (niezamontowany, ale dodany) | "jest" | null (nic nie pisze). Czytamy człon po członie, bo o wszystkim
+// decyduje, do czego odnosi się „ohne” albo „nicht”: „Vorderradbremse abgebaut, hinten Scheibenbremse” i „keine Probleme mit der Bremse” to nie brak hamulca.
+const BRAKE_AD = (() => {
+  const noun = "(?<!\\p{L})(?:\\p{L}+-)?(?:hinterrad|scheiben|felgen)?brems(?:en?|(?:en)?anlage|hebel|griffe?|s(?:a|ä|ae)ttel|scheiben?)(?!\\p{L})";
+  const small = "(?:(?:noch|nur|lediglich|leider|aktuell|derzeit|momentan|die|der|eine[nr]?|jegliche[nr]?|hintere[nr]?|funktionierende[nr]?|passende[nr]?|hydraulische[nr]?|mechanische[nr]?|shimano|sram|magura|avid|tektro|hope)\\s+){0,3}";
+  const re = (...x) => new RegExp(x.join("|"), "iu");
+  return {
+    word: /brems|brakeless|(?<!\p{L})brakes?(?!\p{L})|magura|trickstuff|(?<!\p{L})(?:hayes|avid|tektro|trp)(?!\p{L})|sram\s+(?:guide|level|code|db\s?\d)|(?<!\p{L})(?:guide\s+(?:t|rs?c?|re)|mt[\s-]?\d{2,3}|hope\s+(?:tech|mono|[evx]\s?\d))(?![\p{L}\d])/iu,
+    none: re(`(?<!\\p{L})(?:ohne|kein(?:e|en|er|erlei)?|fehl(?:t|en|ende[nr]?))\\s+${small}${noun}`, `nicht\\s+(?:inkl(?:usive)?|mit)\\s+${small}${noun}`,
+      `${noun}(?:\\s+\\p{L}+){0,6}?\\s+(?:fehl(?:t|en)(?!\\s+(?:nicht|(?:\\p{L}+\\s+)?(?:druck|(?:ö|oe)l|fl(?:ü|ue)ssigkeit|bel(?:a|ä|ae)g)))|nicht\\s+(?:mehr\\s+)?(?:dabei|vorhanden|dran|verbaut|montiert|angebaut|inkl|inklusive|mitgeliefert|enthalten|bei|im\\s+(?:preis|lieferumfang))|abgebaut|abmontiert|entfernt|demontiert|ausgebaut)(?!\\p{L})`,
+      "(?<!\\p{L})(?:brakeless|(?:no|without)\\s+(?:any\\s+)?brakes?)(?!\\p{L})"),
+    given: /(?<!\p{L})(?:lieg(?:t|en)\s(?:.*\s)?bei|beiliegend\p{L}*|mitgeliefert|(?:mit\s+)?dabei|gibt\s+es\s+dazu|gebe\s+ich\s+(?:mit|dazu)|inkl(?:usive)?(?=\s+(?:\p{L}+\s+){0,3}[\p{L}-]*brems)|im\s+lieferumfang)(?!\p{L})/iu,
+    // dalszy ciąg zdania bez słowa „Bremse”: „…, liegt aber bei”, „…, gereinigt und wieder eingebaut”
+    givenNext: /^\s*(?:(?:die|sie|diese|er)\s+)?(?:(?:lieg(?:t|en)|wird|werden|ist|sind|kommt|kommen|gebe|gibt)(?:\s+(?:ich|es|sie|aber|jedoch|natürlich|lose|komplett|mit|noch|auch|gerne?))*\s+)?(?:bei|dabei|dazu|mitgeliefert|mitgegeben|mit)\s*$/iu,
+    again: /wieder\s+(?:(?:ein|an)(?:gebaut|montiert)|montiert|verbaut|dran|drauf)/iu,
+    front: /vorder|vorn|front|(?<!\p{L})vr(?!\p{L})/iu, rear: /hint|(?<!\p{L})hr(?!\p{L})/iu, past: /(?<!\p{L})(?:früher|damals|anfangs)(?!\p{L})/iu,
+  };
+})();
+const brakeInAd = (text) => {
+  let none = false, given = false, has = false, prev = false;
+  const flat = String(text ?? "").replace(/(?<!\p{L})(inkl|evtl|ggf|ca|bzw)\./giu, "$1 ").replace(/:/g, " ").replace(/(?<!\p{L})(lieg(?:t|en)|ist|sind|wird|werden|kommt|gibt)\s+(?:aber|jedoch|allerdings)\s+/giu, "$1 ");
+  for (const c of flat.split(/[.!?\n;,()]+|\s+[-–•*·|/]\s+|\s+(?:aber|jedoch|allerdings)\s+/iu)) {
+    if (!BRAKE_AD.word.test(c)) {
+      if (prev && BRAKE_AD.again.test(c)) { none = false; has = true; } else if (prev && BRAKE_AD.givenNext.test(c)) given = true;
+      if (c.trim()) prev = false;
+      continue;
+    }
+    prev = true;
+    const missing = BRAKE_AD.none.test(c) && !BRAKE_AD.again.test(c), frontOnly = BRAKE_AD.front.test(c) && !BRAKE_AD.rear.test(c);
+    if (missing && !frontOnly && !BRAKE_AD.past.test(c)) none = true;
+    else if (!missing && !frontOnly && BRAKE_AD.given.test(c) && !/(?<!\p{L})nicht(?!\p{L})/iu.test(c)) given = true;
+    else has = true;
+  }
+  return given ? "komplet" : none ? "brak" : has ? "jest" : null;
+};
+// Czy dirt nie ma hamulca → "opis" | "zdjecie" | null. ad: brakeInAd; seen: osobne pytanie o zdjęcia („jest” / „brak”), a gdy nie odpowiedziało, wierzymy weryfikacji,
+// bo dostaje wszystkie zdjęcia. Sprzedawca mówi jedno, a zdjęcia drugie → nie odejmujemy, tylko ostrzegamy.
 const isBrakeClaim = (x) => String(typeof x === "string" ? x : x?.id ?? "").trim().toLowerCase() === "hamulec_brak";
-const dirtBrakeMissing = (raw, { text = "", seen = null, photos = 0, verify = false } = {}) => {
-  const claim = (Array.isArray(raw) ? raw : []).some(isBrakeClaim), t = String(text);
-  if (BRAKE_INCLUDED_RE.test(t)) return null; // „Bremse liegt bei”: niezamontowana, ale w komplecie
-  if (BRAKE_NONE_RE.test(t)) return claim || seen === "brak" ? "opis" : null;
-  if (BRAKE_SAID_RE.test(t)) return null;
-  return seen === "brak" || (!seen && claim && verify && photos > 0) ? "zdjecie" : null;
+const dirtBrakeMissing = (raw, { ad = null, seen = null, photos = 0, verify = false } = {}) => {
+  if (ad) return ad === "brak" && seen !== "jest" ? "opis" : null;
+  return seen === "brak" || (!seen && verify && photos > 0 && (Array.isArray(raw) ? raw : []).some(isBrakeClaim)) ? "zdjecie" : null;
 };
 const REPAIR_COVERS = { widelec_pelny: "widelec_maly", damper_pelny: "damper_maly", naped: "lancuch", sztyca_nowa: "sztyca_serwis", silnik_nie_dziala: ["silnik_bosch2", "silnik_yamaha"] };
 // Rower ma jeden silnik i jedną baterię: gdy AI poda obie wersje, rozstrzyga ogłoszenie, a bez wskazówki zostaje droższa
@@ -2387,8 +2409,8 @@ const normalizeRepairs = (raw, { text = "", ebike = false, photos = 0, table = r
     if ((REPAIR_EBIKE.test(row.id) && !ebike) || (!said && !(photo && photos > 0 && REPAIR_FROM_PHOTO.has(row.id)))) { skipped.push(row.label); continue; }
     items.push({ id: row.id, label: row.label, zl: row.zl, h: row.h, zrodlo: said ? "opis" : "zdjecie", ...(said && quote.length >= 5 && flat.includes(quote.toLowerCase()) ? { dowod: quote } : {}) });
   }
-  const brakeRow = noBrake ? table.find((r) => r.id === "hamulec_brak") : null;
-  if (brakeRow) items = [...items.filter((i) => i.id !== "hamulce" && i.id !== "tarcze"), { id: brakeRow.id, label: brakeRow.label, zl: brakeRow.zl, h: brakeRow.h, zrodlo: noBrake }]; // nie ma hamulca, więc nie ma czego odpowietrzać
+  const brakeRow = noBrake && !items.some((i) => i.id === "hamulce" || i.id === "tarcze") ? table.find((r) => r.id === "hamulec_brak") : null; // sprzedawca pisze o serwisie hamulców, więc jakieś są
+  if (brakeRow) items.push({ id: brakeRow.id, label: brakeRow.label, zl: brakeRow.zl, h: brakeRow.h, zrodlo: noBrake });
   const drop = new Set(items.flatMap((i) => REPAIR_COVERS[i.id] || [])), has = (id) => items.some((i) => i.id === id);
   if (has("silnik_nie_dziala") && items.some((i) => i.id.startsWith("bateria_")) && AKKU_CAUSE_RE.test(text) && !motorIn(String(text).split(/[.!?\n]+/).filter((t) => !/akku|batterie/i.test(t)).join("\n"), MOTOR_DEAD_RE)) drop.add("silnik_nie_dziala");
   for (const [a, re, b] of REPAIR_ONE_OF) if (has(a) && has(b)) drop.add(re.test(text) ? b : a);
@@ -2777,7 +2799,7 @@ STARE MARZOCCHI (v6.87 — 26.12.2026 fałszywa okazja: ręcznie malowany dirt z
 - To zasada tylko dla Marzocchi: Manitou Circus Comp i Sport mają srebrne lagi także w nowych rowerach.
 - Stalowa rama (CrMo), koła 26" i hamulec tylko z tyłu nie świadczą o wieku: tak sprzedaje się dirty do dziś (np. stalowe YT Dirt Love).
 
-HAMULEC W DIRCIE (v6.87): zwykle jest tylko tylny i to wystarczy. Obejrzyj na zdjęciach klamkę na kierownicy, tarczę przy piaście i zacisk. Gdy te miejsca widać wyraźnie, a nie ma tam żadnej z tych części, wpisz w "usterki" "hamulec_brak" ("zrodlo": "zdjecie") i podaj cenę roweru Z hamulcem: koszt nowego odejmie program. Miejsca zasłonięte, ciemne albo poza kadrem → nie wpisuj.
+HAMULEC W DIRCIE (v6.87): zwykle jest tylko tylny i to wystarczy. Obejrzyj na zdjęciach klamkę na kierownicy, tarczę przy piaście i zacisk. Gdy te miejsca widać wyraźnie, a nie ma tam żadnej z tych części, wpisz w "usterki" "hamulec_brak" ("zrodlo": "zdjecie"; "opis", gdy pisze o tym sprzedawca) i podaj cenę roweru Z hamulcem: koszt nowego odejmie program. Miejsca zasłonięte, ciemne albo poza kadrem → nie wpisuj.
 
 WYSOKA PÓŁKA (pasmo „Pike DJ / Bomber DJ”):
 - RockShox Pike DJ: tylko 26", skok 100 mm, GRUBE lagi 35 mm (masywny na tle cienkiej ramy), zwykle czarne lagi; golenie czarne, matowe, srebrne, białe albo czerwone (czasem custom malowanie); napis „PIKE” / „PIKE DJ” (często mały albo zdrapany); sztywna oś 15 mm z dźwignią albo śrubą.
@@ -5292,7 +5314,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (rocznik != null) rocznik = Math.round(rocznik);
           let zakresM = typeof f.rocznik_zakres === "string" ? f.rocznik_zakres.match(/^\s*(\d{4})\s*[–-]\s*(\d{4})\s*$/) : null;
           // v6.87: AI podaje czasem sam zakres lat, a rok zostawia pusty (Qwen: null, „2010–2014”) → najstarszy rok zakresu. Szosy bez zmian: tam „tak” wymaga roku
-          if (!road && rocznik == null && f.rocznik_zrodlo === "oszacowany" && zakresM && +zakresM[1] >= 1980 && +zakresM[1] <= +zakresM[2] && +zakresM[2] <= new Date().getFullYear() + 1) rocznik = +zakresM[1];
+          if (!road && rocznik == null && f.rocznik_zrodlo !== "podany" && zakresM && +zakresM[1] >= 1980 && +zakresM[1] <= +zakresM[2] && +zakresM[2] <= new Date().getFullYear() + 1) rocznik = +zakresM[1];
           const rocznikZrodlo = rocznik == null ? "brak" : (f.rocznik_zrodlo === "podany" ? "podany" : "oszacowany");
           // v6.55: czy to e-MTB, rozstrzyga odpowiedź AI (silnik albo typ); gdy typu nie podało — typ z etapu 1. Od tego zależy limit marki (Cube)
           const aiElectric = !road && (f.e_bike === true || parsed.typ_roweru === "elektryk_gorski"
@@ -5404,11 +5426,12 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           } else if (!forkDoubt && !oldFork.uturn && forkSeen?.model && (parsed.widelec.zrodlo !== "opis" || !parsed.widelec.model)) parsed.widelec = withSeenFork(parsed.widelec, opts.forkAsk); // v6.82: w alercie widelec odczytany ze zdjęć
           // v6.87: kolor lag z osobnego pytania jest pewniejszy niż z wyceny. Stare Marzocchi (jasne lagi) traktujemy jak stary Pike U-Turn: bez „na granicy”
           if (typ === "dirt" && opts.forkAsk?.lagi) parsed.widelec = { ...parsed.widelec, lagi: opts.forkAsk.lagi };
-          const oldMarzocchi = typ === "dirt" && !parsed.widelec.sztywny && (forkSeen?.stary === true || (opts.forkAsk?.lagi !== "czarne" && isOldMarzocchi(parsed.widelec)));
+          const oldMarzocchi = typ === "dirt" && !parsed.widelec.sztywny && forkSeen?.rodzaj !== "drogi" && !forkSeen?.jasne && (forkSeen?.stary === true || isOldMarzocchi(parsed.widelec));
           if (oldMarzocchi && parsed.bez_wartosci !== true) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "stary widelec Marzocchi"; }
-          // Marzocchi z czarnymi lagami, ale bez „DJ” w nazwie: stare też takie miewały (trzy z 26 dirtów sprawdzonych 26.12.2026), więc przy nieznanym roczniku wieku roweru nikt nie zna
-          const unclearMarzocchi = typ === "dirt" && !oldMarzocchi && !parsed.widelec.sztywny && forkSeen?.rodzaj !== "drogi" && /marzoc+h?i|\bbomber\b/i.test(parsed.widelec.model || "") && !/\bdj\b|\bz\s?[12]\b/i.test(forkCore(parsed.widelec.model))
-            && (rocznik == null || (zakresM ? +zakresM[1] : rocznik) <= 2015);
+          // Marzocchi bez „DJ” w nazwie: czarne lagi miewały też stare (trzy z 26 dirtów sprawdzonych 26.12.2026), a Bomber DJ istnieje od końca 2020. Tak samo „BOMBER DJ” na jasnych
+          // lagach (nowa naklejka albo złe światło). Gdy rocznik jest nieznany albo starszy od Bombera DJ, wieku roweru nikt nie zna
+          const unclearMarzocchi = typ === "dirt" && !oldMarzocchi && !parsed.widelec.sztywny && forkSeen?.rodzaj !== "drogi" && /marzoc+h?i|\bbomber\b/i.test(parsed.widelec.model || "") && (!!forkSeen?.jasne || !/\bdj\b|\bz\s?[12]\b/i.test(forkCore(parsed.widelec.model)))
+            && (rocznik == null || (zakresM ? +zakresM[1] : rocznik) < 2020);
           // ── v6.9: DIRT — marka znana / nieznana i „wygląda staro” (fakty od AI; decyzję niżej podejmuje program) ──
           const dRaw = parsed.dirt && typeof parsed.dirt === "object" ? parsed.dirt : {};
           parsed.dirt = typ === "dirt" ? { marka: dRaw.marka === "nieznana" ? "nieznana" : dRaw.marka === "znana" ? "znana" : null, wyglada_staro: dRaw.wyglada_staro === true } : null;
@@ -5574,8 +5597,8 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             addLog(`💥 Pęknięta rama (${CRACK_SOURCE_LABELS[crack.zrodlo]}${crack.gdzie ? `: ${crack.gdzie}` : ""}): z całą ramą ${parsed.pekniecie.sprzedaz_cala_eur}€ → liczę połowę, ${sprzedazNum}€ — ${listing.title}`, "info");
           }
           // ── v6.63: KOSZT NAPRAWY — AI podała cenę po naprawie i wybrała usterki z listy; części z tabeli odejmujemy raz, po wszystkich limitach
-          const brakePhoto = typ === "dirt" ? brakeSeen(opts.forkAsk?.hamulce) : null, brakeClaim = typ === "dirt" && (Array.isArray(parsed.usterki) ? parsed.usterki : []).some(isBrakeClaim); // v6.87: „jest” / „brak” / nie wiadomo
-          const noBrake = typ === "dirt" ? dirtBrakeMissing(parsed.usterki, { text: adTxt, seen: brakePhoto, photos: Number(data?.imagesAttached) || 0, verify: !!opts.verify }) : null;
+          const brakeAd = typ === "dirt" ? brakeInAd(adTxt) : null, brakePhoto = typ === "dirt" ? brakeSeen(opts.forkAsk?.hamulce) : null, brakeClaim = typ === "dirt" && (Array.isArray(parsed.usterki) ? parsed.usterki : []).some(isBrakeClaim); // v6.87: „jest” / „brak” / nie wiadomo
+          const noBrake = typ === "dirt" ? dirtBrakeMissing(parsed.usterki, { ad: brakeAd, seen: brakePhoto, photos: Number(data?.imagesAttached) || 0, verify: !!opts.verify }) : null;
           const rep = road || typ === "inny" ? null : normalizeRepairs(parsed.usterki, { text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, ebike: fakty.e_bike === true || typ === "elektryk_gorski", photos: Number(data?.imagesAttached) || 0, table: repairRows, noBrake });
           delete parsed.usterki;
           parsed.naprawy = null;
@@ -5602,7 +5625,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           parsed.przewidywany_zysk = zyskLiczony;
           parsed.transport_eur = transport;
-          parsed.pytanie = sellerQuestion({ text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, typ, id: listing.listingId, naprawy: parsed.naprawy, pekniecie: parsed.pekniecie, hardtail: parsed.hardtail === true || parsed.tylny_amortyzator?.jest === "nie", broken: !road && !parsed.naprawy && !parsed.pekniecie && BROKEN_TITLE_RE.test(listing.title || ""), drive, noBrake: noBrake === "zdjecie" || (brakePhoto === "brak" && noBrake !== "opis" && !BRAKE_INCLUDED_RE.test(adTxt)) }); // v6.63
+          parsed.pytanie = sellerQuestion({ text: `${listing.title || ""}\n${listing.fullDesc || listing.desc || ""}`, typ, id: listing.listingId, naprawy: parsed.naprawy, pekniecie: parsed.pekniecie, hardtail: parsed.hardtail === true || parsed.tylny_amortyzator?.jest === "nie", broken: !road && !parsed.naprawy && !parsed.pekniecie && BROKEN_TITLE_RE.test(listing.title || ""), drive, noBrake: noBrake === "zdjecie" || (brakePhoto === "brak" && brakeAd === "jest") }); // v6.63
 
           // ── Brak rocznika sam w sobie NIE jest powodem do "niepewne" ──
           // Gdy model i tak tak odpowie, a podał liczby — decyzję liczymy z liczb (każde "tak" i tak
@@ -5727,8 +5750,8 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           // v6.87: stare Marzocchi, a rocznika nie podaje nikt. Szacunek do ${DIRT_OLD_EST_MAX} odrzuca reguła wyżej; przy nowszym AI może się mylić, więc obejrzy to człowiek
           if ((oldMarzocchi || unclearMarzocchi) && opts.verify && parsed.decyzja === "tak" && rocznikZrodlo !== "podany") {
-            addLog(`ℹ️ ${oldMarzocchi ? "Stary widelec Marzocchi" : "Widelec Marzocchi bez napisu „DJ”"}, a rocznika nikt nie podaje (szacunek ${fmtYear(fakty)}) — „tak” zmieniam na „niepewne” — ${listing.title}`, "info");
-            markUncertain("inne", `${oldMarzocchi ? `stary widelec Marzocchi${lightLegs(parsed.widelec.lagi) ? ` (lagi ${parsed.widelec.lagi})` : ""}, sprzed 2016` : "widelec Marzocchi bez napisu „DJ” (takie są zwykle stare)"}, a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest ${oldMarzocchi ? "tak " : ""}stary`.slice(0, 220));
+            addLog(`ℹ️ ${oldMarzocchi ? "Stary widelec Marzocchi" : "Widelec Marzocchi w nieznanym wieku"}, a rocznika nikt nie podaje (szacunek ${fmtYear(fakty)}) — „tak” zmieniam na „niepewne” — ${listing.title}`, "info");
+            markUncertain("inne", `${oldMarzocchi ? `stary widelec Marzocchi${lightLegs(parsed.widelec.lagi) ? ` (lagi ${parsed.widelec.lagi})` : ""}, sprzed 2016` : `widelec Marzocchi ${forkSeen?.jasne ? `z napisem „DJ”, ale na jasnych lagach (${opts.forkAsk.lagi})` : "bez napisu „DJ” (takie są zwykle stare)"}`}, a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest ${oldMarzocchi ? "tak " : ""}stary`.slice(0, 220));
           }
           // v6.65: sprzedawca sam nazywa rower zepsutym, a wycena nie liczy żadnej usterki. Gdy nie pisze, co się stało, to nie jest okazja, tylko „niepewne”.
           const brokenWord = !road && !parsed.naprawy && !parsed.pekniecie && !parsed.odrzucenie && typ !== "inny" ? BROKEN_TITLE_RE.exec(listing.title || "")?.[0] : null;
@@ -5852,8 +5875,8 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (stickerWarn) parsed.ostrzezenia = [stickerWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           if ((forkDoubt?.cut || forkDoubt?.note) && !parsed.odrzucenie) parsed.ostrzezenia = [forkDoubt.note || `widelec policzony jako słabszy: ${forkDoubt.why}`, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280); // v6.78; v6.82: sprzeczność z opisem
           // v6.87: hamulca chyba nie ma, ale nie na tyle pewnie, żeby odjąć jego koszt
-          const brakeWarn = typ !== "dirt" || parsed.odrzucenie || noBrake || brakePhoto === "jest" || BRAKE_INCLUDED_RE.test(adTxt) ? null : BRAKE_NONE_RE.test(adTxt) ? "sprzedawca pisze o braku hamulca, a wycena go nie liczy — sprawdź"
-            : brakePhoto === "brak" ? "na zdjęciach nie widać hamulca, a sprzedawca o nim pisze — zapytaj" : brakeClaim ? "na zdjęciach może nie być hamulca — sprawdź" : null;
+          const brakeWarn = typ !== "dirt" || parsed.odrzucenie || noBrake ? null : brakeAd === "brak" && brakePhoto === "jest" ? "sprzedawca pisze o braku hamulca, a na zdjęciach go widać — zapytaj"
+            : brakeAd === "jest" && brakePhoto === "brak" ? "na zdjęciach nie widać hamulca, a sprzedawca o nim pisze — zapytaj" : !brakeAd && !brakePhoto && brakeClaim ? "na zdjęciach może nie być hamulca — sprawdź" : null;
           if (brakeWarn) parsed.ostrzezenia = [brakeWarn, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280);
           // v6.60: e-MTB, w którym nie widać tylnego amortyzatora, a ani model, ani tekst nie mówi, że to full (Levo, Powerfly… bywają hardtailami) → do sprawdzenia;
           // pewny full, a AI pisze, że amortyzatora nie ma → może brakować części
@@ -6189,11 +6212,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // INNE zadanie: szukać powodów, dla których to NIE jest okazja, i wycenić rower od nowa.
     // Jego odpowiedź przechodzi przez te same twarde reguły co pierwsza analiza.
     const fk = current.fakty || {};
-    // v6.87: hamulec z osobnego pytania o zdjęcia
-    const brakeAsk = brakeSeen(forkAsk?.hamulce), brakeNote = brakeAsk === "jest" ? "osobne sprawdzenie zdjęć go widzi, więc nie wpisuj \"hamulec_brak\""
-      : brakeAsk === "brak" && (BRAKE_INCLUDED_RE.test(adTxt) || (BRAKE_SAID_RE.test(adTxt) && !BRAKE_NONE_RE.test(adTxt))) ? "osobne sprawdzenie zdjęć go nie widzi, a sprzedawca o nim pisze: nie wpisuj \"hamulec_brak\", tylko dodaj to do \"ostrzezenia\""
-      : brakeAsk === "brak" ? "osobne sprawdzenie zdjęć mówi, że rower nie ma hamulca. Wpisz \"hamulec_brak\" i podaj cenę roweru Z hamulcem, bo koszt odejmie program. Sam brak hamulca NIE obala okazji"
-      : "sprawdź na zdjęciach klamkę, tarczę i zacisk (zasada HAMULEC W DIRCIE)";
+    // v6.87: hamulec — co pisze sprzedawca i co widać na zdjęciach w osobnym pytaniu
+    const brakeAsk = brakeSeen(forkAsk?.hamulce), brakeAd = brakeInAd(adTxt), brakeAdd = "Wpisz \"hamulec_brak\" i podaj cenę roweru Z hamulcem, bo koszt odejmie program. Sam brak hamulca NIE obala okazji";
+    const brakeNote = brakeAd === "komplet" ? "sprzedawca dodaje go do roweru, więc nie wpisuj \"hamulec_brak\"" : brakeAd === "brak" && brakeAsk !== "jest" ? `sprzedawca pisze, że rower go nie ma. ${brakeAdd}`
+      : brakeAsk === "jest" ? "osobne sprawdzenie zdjęć go widzi, więc nie wpisuj \"hamulec_brak\"" : brakeAsk === "brak" && brakeAd ? "osobne sprawdzenie zdjęć go nie widzi, a sprzedawca o nim pisze: nie wpisuj \"hamulec_brak\", tylko dodaj to do \"ostrzezenia\""
+      : brakeAsk === "brak" ? `osobne sprawdzenie zdjęć mówi, że rower nie ma hamulca. ${brakeAdd}` : "sprawdź na zdjęciach klamkę, tarczę i zacisk (zasada HAMULEC W DIRCIE)";
     const verifyNote = road ? roadVerifyNote({ fk, current, photosN: allPhotos.length, typeConflictNote, frameMaterial: frameText.material }) : `=== TRYB WERYFIKACJI — ADWOKAT DIABŁA ===
 Wcześniejsza analiza uznała to ogłoszenie za OKAZJĘ: rocznik ${fk.rocznik ?? "?"} (${fk.rocznik_zrodlo || "brak"}), szacowana sprzedaż ${current.szacowana_sprzedaz_eur}€${current.pekniecie?.sprzedaz_cala_eur != null ? ` (już po odjęciu połowy za pękniętą ramę: ${current.pekniecie.gdzie || "miejsca nie podano"}; z całą ramą ${current.pekniecie.sprzedaz_cala_eur}€)` : ""}${current.naprawy ? ` (już po odjęciu części za ${current.naprawy.eur}€: ${repairNames(current.naprawy)}; po naprawie ${current.naprawy.sprzedaz_eur}€)` : ""}, zysk ~${current.przewidywany_zysk}€${current.powod_decyzji ? `, uzasadnienie: "${current.powod_decyzji}"` : ""}.
 Fałszywa okazja kosztuje użytkownika prawdziwe pieniądze, a przegapiona — tylko część zysku. Twoim zadaniem jest SZUKAĆ POWODÓW, dla których to NIE jest okazja. Sprawdź po kolei:
