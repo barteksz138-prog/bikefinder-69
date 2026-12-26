@@ -1882,15 +1882,16 @@ const dirtWeakStockFork = (title, desc) => {
 };
 // v6.88 (właściciel 26.12.2026 o Stitchedzie 360, na którym widać tylko „ROCKSHOX”: „warty 3700, ma Pike DJ”): MARKA WIDELCA MÓWI O WERSJI ROWERU.
 // Stitched 360 wychodził z fabryki z Manitou Circus (zwykły), z RockShox Pike DJ (2015, Pro 2019–2021, CLLCTV od 2025) albo z Marzocchi Bomber DJ (Pro od 2022).
-// Innego RockShoxa Canyon w nim nie montował, a duży napis na goleni Pike'a DJ to sama marka (nazwa jest drobna, przy osi, na jednej goleni). Sprawdzone 26.12.2026:
-// canyon.com, Vital MTB (także zdjęcie fabryczne Pro z 2020), 99spokes, BikeRadar. Bez Stitcheda 180 (tańszy, do ok. 2015) i 720 (full).
+// Innego RockShoxa Canyon w nim nie montował (roczniki od 2015), a duży napis na goleni Pike'a DJ to sama marka (nazwa jest drobna, przy osi, na jednej goleni).
+// Sprawdzone 26.12.2026: canyon.com, Vital MTB (także zdjęcie fabryczne Pro z 2020), 99spokes, BikeRadar. Bez Stitcheda 180 (tańszy, do ok. 2015) i 720 (full).
 const DIRT_BRAND_FORKS = [
-  { id: "stitched360", title: /\bsti(?:[tr]ch(?:t?ed)?|cht?ed)(?![a-z])(?!\s*°?\s*-?\s*(?:180|720))/i, desc: /\bcanyon\s+stit?ch(?:t?ed)(?![a-z])(?!\s*°?\s*-?\s*(?:180|720))/i, brand: "RockShox", said: /rock\s*-?\s*shox/i, name: "Canyon Stitched 360", fork: "RockShox Pike DJ" },
+  { id: "stitched360", title: /\bsti(?:[tr]ch(?:t?ed)?|cht?ed)(?![a-z])(?!\s*°?\s*-?\s*(?:180|720))/i, desc: /\bcanyon\s+stit?ch(?:t?ed)(?![a-z])(?!\s*°?\s*-?\s*(?:180|720))/i, brand: "RockShox", said: /rock\s*-?\s*sho(?:x|cks?|ks)(?!\p{L})/iu, name: "Canyon Stitched 360", fork: "RockShox Pike DJ" },
 ];
 const DIRT_OTHER_MODEL_RE = /\b(?:bruce|rose|ns|specialized|trek|ticket|yt|commencal|absolut|dartmoor|two\s*6\s*player|radon|slush|marin|propain|kona|santa\s*cruz|jackal|scott|norco|cube|giant|airdrop|dmr|kellys|180|720)\b/i;
 const dirtBrandFork = (title, desc) => {
-  const t = String(title || ""), d = String(desc || "").replace(/tausch\p{L}*[^.\n]{0,60}/giu, " "); // „Tausch gegen Canyon Stitched” to nie ten rower
-  return DIRT_BRAND_FORKS.find(m => m.title.test(t) || (!DIRT_OTHER_MODEL_RE.test(t) && m.desc.test(d))) || null;
+  const own = (x) => String(x || "").replace(/tausch\p{L}*[^.\n]{0,60}/giu, " "), t = own(title), d = own(desc); // „Tausch gegen Canyon Stitched” to nie ten rower
+  // „NS Decade, fährt wie ein Stitched 360”: liczy się model podany pierwszy
+  return DIRT_BRAND_FORKS.find(m => { const i = t.search(m.title), o = t.search(DIRT_OTHER_MODEL_RE); return i >= 0 ? o < 0 || o > i : o < 0 && m.desc.test(d); }) || null;
 };
 
 // v5.13: pole "widelec" z analizy AI → { model | null, zrodlo, sztywny }
@@ -1946,10 +1947,10 @@ const FORK_BRAND_WEAK_RE = /x-?fusion|suntour|\brst\b/i;
 const forkNeedsCheck = (w) => !w || w.sztywny ? null
   : !w.model || w.zrodlo === "nieznany" ? "sprawdź widelec (nie rozpoznano — liczone jak słabszy)"
   : w.zrodlo === "seryjny" ? `sprawdź widelec (brak w opisie i na zdjęciach — przyjęto seryjny: ${w.model})`
-  : w.zrodlo === "marka" ? `sprawdź widelec (widać tylko markę RockShox, a ten model miał z fabryki ${w.model.replace(/^RockShox\s+/i, "")})` // v6.88
+  : w.zrodlo === "marka" ? `sprawdź widelec (wiadomo tylko, że to RockShox; w tym modelu to ${w.model.replace(/^RockShox\s+/i, "")})` // v6.88
   : w.bezModelu ? (FORK_BRAND_WEAK_RE.test(w.model) && !FORK_BRAND_MATTERS_RE.test(w.model) ? null : `sprawdź widelec (${w.model.replace(/\s*\(.*\)\s*$/, "")} bez rozpoznanego modelu — liczone jak słabszy)`)
   : w.zrodlo === "wyglad" ? `sprawdź widelec (${w.model} rozpoznany tylko z wyglądu)` : null;
-const FORK_SOURCE_LABELS = { napis: "napis na zdjęciu", luk: "łuk goleni z tyłu, jak w Manitou", opis: "z opisu", wyglad: "z wyglądu — sprawdź", seryjny: "seryjny w tym modelu — przyjęty, sprawdź", marka: "widać markę, a ten model miał tylko taki" };
+const FORK_SOURCE_LABELS = { napis: "napis na zdjęciu", luk: "łuk goleni z tyłu, jak w Manitou", opis: "z opisu", wyglad: "z wyglądu — sprawdź", seryjny: "seryjny w tym modelu — przyjęty, sprawdź", marka: "wiadomo, że to RockShox, a w tym modelu był tylko Pike DJ" };
 const fmtFork = (w) => !w ? null : w.sztywny ? "sztywny (bez amortyzacji)"
   : w.model ? `${w.model} (${w.bezModelu ? "model nierozpoznany — liczone jak słabszy" : FORK_SOURCE_LABELS[w.zrodlo] || w.zrodlo})` : "nie rozpoznano";
 const forkField = (a) => a?.widelec && (a.typ_roweru === "dirt" || a.widelec.model) ? [{ name: "🔧 Widelec", value: String(fmtFork(a.widelec)).slice(0, 200), inline: true }] : [];
@@ -2848,7 +2849,7 @@ SŁABE (pasmo „słabszy widelec”, bez dopłaty):
 WIDELEC SERYJNY (decyzja właściciela 15.11.2026) — modele, które fabrycznie mają widelec z wysokiej półki:
 ${DIRT_STOCK_FORKS.map(m => `- ${m.name}: seryjnie ${m.fork}`).join("\n")}
 Gdy rower to jeden z tych modeli (wersja z tytułu, opisu albo napisu na ramie), a opis nie podaje widelca i na zdjęciach nie da się go ustalić (brak czytelnego napisu i brak cech innego widelca, albo widać tylko markę zgodną z seryjnym: RockShox przy Pike DJ, Marzocchi przy Bomber DJ) — przyjmij widelec seryjny: wyceniaj w paśmie „Pike DJ / Bomber DJ” i w polu "widelec" wpisz seryjny model z "zrodlo": "seryjny". Ta zasada ma pierwszeństwo przed „widelec nierozpoznany → słabszy widelec” (niżej i w bazie). Gdy opis albo zdjęcia pokazują INNY widelec (np. Manitou Circus, X-Fusion, cienkie lagi 32 mm, szybkozamykacz) — wyceniaj według niego, jak zwykle. Tańsze wersje tych modeli (np. Bruce 1, Two6player bez „Pro”, Absolut bez „RS” / „Pike”) tej zasady NIE mają.
-CANYON STITCHED 360 BEZ „PRO” W OGŁOSZENIU (v6.88) — o wersji mówi marka widelca. Zwykły miał z fabryki Manitou Circus (łuk goleni z tyłu) → „słabszy widelec”. Pro i CLLCTV miały RockShox Pike DJ albo Marzocchi Bomber DJ → „Pike DJ / Bomber DJ”. Innego RockShoxa Canyon w nim nie montował, więc napis „ROCKSHOX” na goleniach albo samo „RockShox” w opisie to Pike DJ, choć nazwy modelu nie widać: wpisz "RockShox Pike DJ" z "zrodlo": "seryjny". Inny model RockShoxa (35, Recon, Judy, Argyle) wpisz tylko wtedy, gdy przeczytasz jego nazwę literami albo poda ją sprzedawca.
+CANYON STITCHED 360 BEZ „PRO” W OGŁOSZENIU (v6.88) — o wersji mówi marka widelca. Zwykły miał z fabryki Manitou Circus Comp albo Sport (łuk goleni z tyłu, srebrne lagi) → „słabszy widelec”. Pro i CLLCTV miały RockShox Pike DJ albo Marzocchi Bomber DJ → „Pike DJ / Bomber DJ”. Innego RockShoxa Canyon w nim nie montował, więc napis „ROCKSHOX” na goleniach albo samo „RockShox” w opisie to Pike DJ, choć nazwy modelu nie widać: wpisz "RockShox Pike DJ" z "zrodlo": "seryjny". Inny model RockShoxa (35, Recon, Judy, Argyle) wpisz tylko wtedy, gdy przeczytasz jego nazwę literami albo poda ją sprzedawca.
 Modele, które fabrycznie mają SŁABSZY widelec (v6.78):
 ${DIRT_WEAK_STOCK_FORKS.map(m => `- ${m.name}: seryjnie ${m.fork}`).join("\n")}
 W tych modelach czarny albo srebrny widelec bez czytelnego napisu to właśnie ten widelec: wpisz go z "zrodlo": "seryjny" i wyceniaj w paśmie „słabszy widelec”. Droższy widelec wpisz tylko z opisu albo z czytelnego napisu.

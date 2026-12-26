@@ -20,7 +20,7 @@ const ask = (a, ad = T, b = bf) => F.withBrandFork(F.normalizeForkAsk(SEEN(...a)
 await test("który rower: Stitched 360 z tytułu (także z literówką i bez liczby) albo z opisu; nie 180, 720, zamiana ani inny dirt", () => {
   for (const [t, d, want] of [["Canyon Stitched 360 Dirt Jump", "", 1], ["Canyon Stitched 360 Pro 2020", "", 1], ["Canyon Stitched 360 L Sondermodell CLLCTV", "", 1], ["Stitched360 Dirtbike", "", 1], ["Canyon Stitched", "", 1], ["Canyon stiched 360", "", 1], ["Canyon Stichted 360°", "", 1], ["Canyon stirched 360pro", "", 1], ["Canyon Stitch 360", "", 1],
     ["Canyon Stitched 720", "", 0], ["Canyon Stitched 180", "", 0], ["Canyon Stitched180°", "", 0], ["Dirtbike 26 Zoll", "Ich verkaufe mein Canyon Stitched 360 in Größe L", 1], ["Dirtbike 26 Zoll", "Tausch gegen Canyon Stitched 360 möglich", 0], ["Dirtbike 26 Zoll", "Canyon Stitched 720, wie neu", 0],
-    ["NS Zircus", "fährt sich besser als ein Canyon Stitched 360", 0], ["Trek Ticket S", "", 0], ["Rad im Stich gelassen", "", 0], ["Dirtbike", "Canyon Spectral", 0]]) assert.equal(!!F.dirtBrandFork(t, d), !!want, `${t} | ${d}`);
+    ["NS Zircus", "fährt sich besser als ein Canyon Stitched 360", 0], ["NS Decade, Tausch gegen Canyon Stitched 360", "", 0], ["Rose The Bruce 1 – fährt wie Stitched 360", "", 0], ["Canyon Stitched 360 mit Dartmoor Felgen", "", 1], ["Canyon Stitched 360, Tausch gegen NS Decade", "", 1], ["Trek Ticket S", "", 0], ["Rad im Stich gelassen", "", 0], ["Dirtbike", "Canyon Spectral", 0]]) assert.equal(!!F.dirtBrandFork(t, d), !!want, `${t} | ${d}`);
   assert.equal(F.dirtStockFork("Canyon Stitched 360", ""), null, "sam model dalej nie znaczy drogiego widelca");
 });
 
@@ -31,7 +31,7 @@ await test("werdykt: sama marka RockShox = Pike DJ; inna nazwa, jasne lagi, łuk
   assert.equal(v(["przod", "ROCKSHOX", "RockShox", null, "srebrne"]), "nie_wiem", "Pike DJ ma czarne lagi"); assert.equal(v(["tyl", "ROCKSHOX", "RockShox", null]), "nie_wiem"); assert.equal(v(["tyl", "CIRCUS", "Manitou", "Circus", "srebrne"]), "slabszy: Manitou Circus (napis)");
   assert.equal(v(["przod", "PIKE DJ", "RockShox", "Pike DJ"]), "drogi: RockShox Pike DJ (napis)"); assert.equal(v(["przod", "BOMBER DJ", "Marzocchi", "Bomber DJ"]), "drogi: Marzocchi Bomber DJ (napis)");
   assert.equal(v(["przod", null, "RockShox", null]), "nie_wiem", "marka z samego kształtu"); assert.equal(v(["przod", "ROCKSHOX", "RockShox", null], T, null), "nie_wiem", "inny model roweru");
-  for (const ad of ["Gabel: RockShox", "Rock Shox Federgabel, Bremse SRAM"]) assert.equal(v(["przod", null, null, null], `${T}\n${ad}`), PIKE, ad);
+  for (const ad of ["Gabel: RockShox", "Rock Shox Federgabel, Bremse SRAM", "Rockshock Gabel", "Rock Shocks vorne"]) assert.equal(v(["przod", null, null, null], `${T}\n${ad}`), PIKE, ad);
   for (const ad of ["keine RockShox Gabel", "Gabel wurde getauscht, RockShox", "neue Gabel von RockShox", "Gabel RockShox Recon"]) assert.equal(v(["przod", null, null, null], `${T}\n${ad}`), "nie_wiem", ad);
   assert.equal(v(["przod", "ROCKSHOX", "RockShox", null], `${T}\nneue Gabel verbaut`), "nie_wiem"); assert.equal(v(["przod", "ROCKSHOX", "RockShox", null], `${T}\nGabel: Rock Shox Judy`), "nie_wiem");
   const two = F.mergeForkAsk(F.normalizeForkAsk(SEEN("przod", "ROCKSHOX", "RockShox", null)), F.normalizeForkAsk(SEEN("tyl", null, null, null))); assert.equal(F.forkAskVerdict(F.withBrandFork(two, bf, T)).rodzaj, "nie_wiem", "zdjęcia się nie zgadzają");
@@ -43,7 +43,7 @@ await test("opis wyniku, dopisek dla weryfikacji i alert mówią, skąd to wiado
   assert.equal(F.fmtForkAsk(a), "RockShox bez nazwy modelu, a Canyon Stitched 360 z RockShoxem ma Pike DJ, napis „ROCKSHOX” na zdj. 2, lagi czarne, łuk goleni z przodu (zdj. 1: poprzeczka nad oponą)");
   assert.match(F.forkAskNote(a), /To pasmo „Pike DJ \/ Bomber DJ”: wpisz w "widelec" model RockShox Pike DJ z "zrodlo": "seryjny"\. Canyon nie montował w tym modelu innego RockShoxa, [^\n]* nie zamieniaj go na RockShoxa 35, Recon ani Judy/);
   const w = F.withSeenFork(F.normalizeFork({ model: "RockShox 35", zrodlo: "napis" }), a); assert.deepEqual([w.model, w.zrodlo, w.lagi, w.luk], ["RockShox Pike DJ", "marka", "czarne", "przod"]);
-  assert.equal(F.fmtFork(w), "RockShox Pike DJ (widać markę, a ten model miał tylko taki)"); assert.equal(F.forkNeedsCheck(w), "sprawdź widelec (widać tylko markę RockShox, a ten model miał z fabryki Pike DJ)");
+  assert.equal(F.fmtFork(w), "RockShox Pike DJ (wiadomo, że to RockShox, a w tym modelu był tylko Pike DJ)"); assert.equal(F.forkNeedsCheck(w), "sprawdź widelec (wiadomo tylko, że to RockShox; w tym modelu to Pike DJ)");
   assert.equal(F.dirtForkDoubt(P, { ask: a, adText: T }), null, "to jest dowód"); assert.ok(F.dirtForkDoubt(P, { ask: ask(["przod", null, null, null]), adText: T }), "bez marki dowodu nie ma");
   assert.equal(F.normalizeFork({ model: "RockShox Pike DJ", zrodlo: "marka" }).zrodlo, "wyglad", "tego źródła nie wpisze sobie model");
 });
@@ -84,8 +84,8 @@ await test("na zdjęciach samo „ROCKSHOX”, a pierwsza analiza policzyła sł
     assert.deepEqual(kinds(reqs), ["analiza", "widelec", "powtórka", "weryfikacja"]); await app.waitLog(/🔧 Nazwy widelca nie widać, ale Canyon Stitched 360 z RockShoxem miał z fabryki tylko Pike DJ — liczę RockShox Pike DJ/);
     assert.match(promptOf(reqs[0]), /CANYON STITCHED 360 BEZ „PRO” W OGŁOSZENIU \(v6\.88\)/); assert.match(promptOf(reqs[0]), /Canyon Stitched 360 z RockShoxem ma Pike DJ[^\n]*3700 zł/);
     for (const i of [2, 3]) assert.match(promptOf(reqs[i]), /nie zamieniaj go na RockShoxa 35, Recon ani Judy/, String(i)); assert.match(promptOf(reqs[3]), /7c\. WIDELEC ZE ZDJĘĆ[^\n]*RockShox bez nazwy modelu, a Canyon Stitched 360 z RockShoxem ma Pike DJ/);
-    assert.equal(r.decyzja, "tak"); assert.equal(r.widelec.model, "RockShox Pike DJ"); assert.equal(r.widelec.zrodlo, "marka"); assert.equal(r.pytanie, "Ist die Gabel eine RockShox Pike DJ?"); assert.match(r.ostrzezenia, /widać tylko markę RockShox, a ten model miał z fabryki Pike DJ/);
-    const t = JSON.stringify(deals(app.st)[0].payload); assert.match(t, /RockShox Pike DJ \(widać markę, a ten model miał tylko taki\)/); assert.match(t, /Ist die Gabel eine RockShox Pike DJ\?/);
+    assert.equal(r.decyzja, "tak"); assert.equal(r.widelec.model, "RockShox Pike DJ"); assert.equal(r.widelec.zrodlo, "marka"); assert.equal(r.pytanie, "Ist die Gabel eine RockShox Pike DJ?"); assert.match(r.ostrzezenia, /wiadomo tylko, że to RockShox; w tym modelu to Pike DJ/);
+    const t = JSON.stringify(deals(app.st)[0].payload); assert.match(t, /RockShox Pike DJ \(wiadomo, że to RockShox, a w tym modelu był tylko Pike DJ\)/); assert.match(t, /Ist die Gabel eine RockShox Pike DJ\?/);
   });
 });
 
