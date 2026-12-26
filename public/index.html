@@ -1914,7 +1914,7 @@ const forkOldUnderSticker = (w, aiTexts, adText) => {
   return { uturn, sticker: uturn && !known && /\bpike\b/i.test(w?.model || "") && !FORK_OLD_PIKE_NAME_RE.test(w.model) };
 };
 // Naklejka Pike DJ, a lagi nie są czarne — nie rozstrzyga (światło na zdjęciu myli), ale trzeba to zobaczyć w alercie
-const lightLegs = (lagi) => FORK_LIGHT_LEGS_RE.test(lagi || "") && !/czarn/i.test(lagi);
+const lightLegs = (lagi) => FORK_LIGHT_LEGS_RE.test(lagi || "") && !/czarn|ciemn|grafit/i.test(lagi);
 const forkStickerWarn = (w) => !w?.model || !lightLegs(w.lagi) ? null
   : /\bpike\b/i.test(w.model) ? `naklejka ${w.model}, a lagi: ${w.lagi} — Pike DJ ma czarne; sprawdź, czy to nie stary widelec z nową naklejką`
   : /marzoc+h?i|\bbomber\b/i.test(w.model) && isHighDirtFork(w.model) ? `${w.model}, a lagi: ${w.lagi} — nowy Bomber DJ ma czarne; sprawdź, czy to nie stare Marzocchi` : null; // v6.87
@@ -5404,6 +5404,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           if (typ === "dirt" && opts.forkAsk?.lagi) parsed.widelec = { ...parsed.widelec, lagi: opts.forkAsk.lagi };
           const oldMarzocchi = typ === "dirt" && !parsed.widelec.sztywny && (forkSeen?.stary === true || (opts.forkAsk?.lagi !== "czarne" && isOldMarzocchi(parsed.widelec)));
           if (oldMarzocchi && parsed.bez_wartosci !== true) { parsed.bez_wartosci = true; parsed.bez_wartosci_powod = "stary widelec Marzocchi"; }
+          // Marzocchi z czarnymi lagami, ale bez „DJ” w nazwie: stare też takie miewały (z 27 dirtów z 26.12.2026 trzy), więc przy nieznanym roczniku wieku roweru nikt nie zna
+          const unclearMarzocchi = typ === "dirt" && !oldMarzocchi && !parsed.widelec.sztywny && forkSeen?.rodzaj !== "drogi" && /marzoc+h?i|\bbomber\b/i.test(parsed.widelec.model || "") && !/\bdj\b|\bz\s?[12]\b/i.test(forkCore(parsed.widelec.model))
+            && (rocznik == null || (zakresM ? +zakresM[1] : rocznik) <= 2015);
           // ── v6.9: DIRT — marka znana / nieznana i „wygląda staro” (fakty od AI; decyzję niżej podejmuje program) ──
           const dRaw = parsed.dirt && typeof parsed.dirt === "object" ? parsed.dirt : {};
           parsed.dirt = typ === "dirt" ? { marka: dRaw.marka === "nieznana" ? "nieznana" : dRaw.marka === "znana" ? "znana" : null, wyglada_staro: dRaw.wyglada_staro === true } : null;
@@ -5721,9 +5724,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             }
           }
           // v6.87: stare Marzocchi, a rocznika nie podaje nikt. Szacunek do ${DIRT_OLD_EST_MAX} odrzuca reguła wyżej; przy nowszym AI może się mylić, więc obejrzy to człowiek
-          if (oldMarzocchi && opts.verify && parsed.decyzja === "tak" && rocznikZrodlo !== "podany") {
-            addLog(`ℹ️ Stary widelec Marzocchi, a rocznika nikt nie podaje (szacunek ${fmtYear(fakty)}) — „tak” zmieniam na „niepewne” — ${listing.title}`, "info");
-            markUncertain("inne", `stary widelec Marzocchi${lightLegs(parsed.widelec.lagi) ? ` (lagi ${parsed.widelec.lagi})` : ""}, sprzed 2016, a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest tak stary`.slice(0, 220));
+          if ((oldMarzocchi || unclearMarzocchi) && opts.verify && parsed.decyzja === "tak" && rocznikZrodlo !== "podany") {
+            addLog(`ℹ️ ${oldMarzocchi ? "Stary widelec Marzocchi" : "Widelec Marzocchi bez napisu „DJ”"}, a rocznika nikt nie podaje (szacunek ${fmtYear(fakty)}) — „tak” zmieniam na „niepewne” — ${listing.title}`, "info");
+            markUncertain("inne", `${oldMarzocchi ? `stary widelec Marzocchi${lightLegs(parsed.widelec.lagi) ? ` (lagi ${parsed.widelec.lagi})` : ""}, sprzed 2016` : "widelec Marzocchi bez napisu „DJ” (takie są zwykle stare)"}, a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest ${oldMarzocchi ? "tak " : ""}stary`.slice(0, 220));
           }
           // v6.65: sprzedawca sam nazywa rower zepsutym, a wycena nie liczy żadnej usterki. Gdy nie pisze, co się stało, to nie jest okazja, tylko „niepewne”.
           const brokenWord = !road && !parsed.naprawy && !parsed.pekniecie && !parsed.odrzucenie && typ !== "inny" ? BROKEN_TITLE_RE.exec(listing.title || "")?.[0] : null;

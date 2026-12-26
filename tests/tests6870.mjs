@@ -59,7 +59,7 @@ await test("opis wyniku, dopisek do weryfikacji, alert i dowód na drogi widelec
   assert.deepEqual([F.dirtForkDoubt(F.normalizeFork({ model: "RockShox Pike DJ", zrodlo: "wyglad" }), { ask: dj }).why], ["lagi są srebrne, a ten widelec ma zawsze czarne"]);
   assert.deepEqual(F.withSeenFork(F.normalizeFork({ model: "Marzocchi", lagi: "szare" }), old), { model: "Marzocchi (stare, srebrne lagi)", zrodlo: "napis", sztywny: false, lagi: "srebrne", luk: "przod" });
   assert.match(F.forkStickerWarn({ model: "Marzocchi Bomber DJ", lagi: "srebrne" }), /nowy Bomber DJ ma czarne; sprawdź, czy to nie stare Marzocchi$/); for (const w of [{ model: "Marzocchi Bomber DJ", lagi: "czarne" }, { model: "Marzocchi (stare, srebrne lagi)", lagi: "srebrne" }, { model: "Manitou Circus Comp", lagi: "srebrne" }, null]) assert.equal(F.forkStickerWarn(w), null, JSON.stringify(w));
-  for (const [w, want] of [[{ model: "Marzocchi Bomber", lagi: "srebrne" }, true], [{ model: "Marzocchi Dirt Jumper 2" }, true], [{ model: "Marzocchi (stary)" }, true], [{ model: "Marzocchi Bomber DJ", lagi: "czarne" }, false], [{ model: "Manitou Circus Sport", lagi: "srebrne" }, false], [{ model: "Marzocchi" }, false], [null, false]]) assert.equal(F.isOldMarzocchi(w), want, JSON.stringify(w));
+  for (const [w, want] of [[{ model: "Marzocchi Bomber", lagi: "srebrne" }, true], [{ model: "Marzocchi Dirt Jumper 2" }, true], [{ model: "Marzocchi (stary)" }, true], [{ model: "Marzocchi Bomber DJ", lagi: "czarne" }, false], [{ model: "Marzocchi Bomber DJ", lagi: "ciemnoszare" }, false], [{ model: "Manitou Circus Sport", lagi: "srebrne" }, false], [{ model: "Marzocchi" }, false], [null, false]]) assert.equal(F.isOldMarzocchi(w), want, JSON.stringify(w));
 });
 
 await test("„Marzocchi Bomber” w ogłoszeniu to jeszcze nie Bomber DJ: tak nazywają się też stare widelce", async () => {
@@ -127,6 +127,13 @@ await test("stare Marzocchi bez hamulca: weryfikacja dostaje gotowy wynik; roczn
     assert.equal(r.decyzja, "niepewne"); assert.equal(r.powod_decyzji, "stary widelec Marzocchi (lagi srebrne), sprzed 2016, a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest tak stary"); assert.equal(r.widelec.model, "Marzocchi (stare, srebrne lagi)"); assert.equal(deals(app.st).length, 0);
     assert.deepEqual([r.naprawy.zl, r.naprawy.items.map(i => i.id)], [150, ["hamulec_brak"]]); assert.equal(r.pytanie, "Auf den Fotos sehe ich keine Bremse. Ist eine dabei?");
   });
+});
+
+await test("Marzocchi z czarnymi lagami, ale bez „DJ”: przy nieznanym roczniku „niepewne”; z „BOMBER DJ” albo z nowszą ramą okazja zostaje", async () => {
+  const B = { model: "Marzocchi Bomber (bez napisu DJ)", zrodlo: "napis", lagi: "czarne" }, LK = (napis) => LOOK("przod", napis, "Marzocchi", napis, "czarne");
+  await run({ ai: (b) => isFork(b) ? LK("BOMBER") : dirt(575, B, { fakty: YEAR(null, null, "brak") }) }, async (app, r) => { assert.equal(r.decyzja, "niepewne"); assert.equal(r.powod_decyzji, "widelec Marzocchi bez napisu „DJ” (takie są zwykle stare), a rocznika nikt nie podaje — sprawdź, czy cały rower nie jest stary"); assert.equal(deals(app.st).length, 0); });
+  await run({ ai: (b) => isFork(b) ? LK("BOMBER DJ") : dirt(575, { ...B, model: "Marzocchi Bomber DJ" }, { fakty: YEAR(null, null, "brak") }) }, async (app, r) => { assert.equal(r.decyzja, "tak"); assert.equal(deals(app.st).length, 1); });
+  await run({ ai: (b) => isFork(b) ? LK("BOMBER") : dirt(575, B, { fakty: YEAR(2021, "2020–2023") }) }, async (app, r) => { assert.equal(r.decyzja, "tak"); });
 });
 
 await test("stare Marzocchi, a sprzedawca podaje rocznik 2019: okazja zostaje, z odjętym hamulcem i pytaniem o niego w alercie", async () => {
