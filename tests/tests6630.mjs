@@ -21,13 +21,13 @@ const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e?.stack || e).replace(/\s+/g, " ").slice(0, 600)}`); } }
 
 // ── funkcje ──
-await test("Lista: 22 pozycje, niepowtarzalne numery, sensowne kwoty; w poleceniu dla AI jest każda poza tańszym scenariuszem silnika", () => {
-  assert.equal(R.REPAIRS.length, 22);
-  assert.equal(new Set(R.REPAIRS.map((r) => r[0])).size, 22);
+await test("Lista: 23 pozycje, niepowtarzalne numery, sensowne kwoty; w poleceniu dla AI jest każda poza tańszym scenariuszem silnika", () => {
+  assert.equal(R.REPAIRS.length, 23); // v6.87: + brak hamulca w dircie
+  assert.equal(new Set(R.REPAIRS.map((r) => r[0])).size, 23);
   for (const [id, label, zl, h, kiedy, re, de] of R.REPAIRS) {
     assert.match(id, /^[a-z]+(?:_[a-z0-9]+)*$/); assert.ok(label && zl >= 0 && zl <= 4000 && h >= 0 && h <= 5, id);
     if (id === "silnik_serwis") { assert.deepEqual([kiedy, re, de], [null, null, null]); continue; } // v6.65: liczy go program
-    assert.ok(kiedy && de && (re instanceof RegExp || id === "silnik_nie_dziala"), id); assert.ok(!/\d|€/.test(de), "powód do negocjacji bez liczb");
+    assert.ok(kiedy && de && (re instanceof RegExp || id === "silnik_nie_dziala" || id === "hamulec_brak"), id); assert.ok(!/\d|€/.test(de), "powód do negocjacji bez liczb");
   }
   const p = R.repairPrompt(R.repairTable());
   for (const [id] of R.REPAIRS) assert.equal(p.includes(`${id} — `), id !== "silnik_serwis", id);
@@ -91,7 +91,7 @@ await test("Zapis ustawień: tylko zmienione kwoty, własne naprawy z limitem; �
   assert.deepEqual(c.rows, { opony: [300, 0.5] });
   assert.deepEqual(c.own, [{ id: "wlasna_1", label: "Nowa przerzutka", zl: 250, h: 0.5 }]);
   const t = R.repairTable(c);
-  assert.equal(t.length, 23); assert.equal(t.find((x) => x.id === "opony").zl, 300); assert.equal(t.find((x) => x.id === "suport").zl, 85);
+  assert.equal(t.length, 24); assert.equal(t.find((x) => x.id === "opony").zl, 300); assert.equal(t.find((x) => x.id === "suport").zl, 85);
   const r = R.normalizeRepairs([{ id: "wlasna_1", zrodlo: "opis" }], { text: "Schaltwerk verbogen", table: t });
   assert.equal(r.items[0].zl, 250); assert.match(R.repairPrompt(t), /\nwlasna_1 — Nowa przerzutka$/);
   assert.equal(R.cleanRepairs({ own: Array.from({ length: 30 }, (_, i) => ({ label: `n${i}` })) }).own.length, 10);

@@ -17,8 +17,8 @@ const SEEN = (luk, napis = null, marka = null, model = null, widac = "poprzeczka
 const ask = (...a) => F.normalizeForkAsk(SEEN(...a));
 
 // ── 1. Pytanie i odczyt odpowiedzi ──
-await test("treść pytania jest dokładnie ta sprawdzona na 32 rowerach; model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
-  assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "a14a866bc4475cb1", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
+await test("treść pytania jest dokładnie ta sprawdzona na prawdziwych rowerach (v6.87: 26 dirtów); model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
+  assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "f15243848ed82235", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
   assert.deepEqual(F.FORK_ASK, { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 90000 });
   assert.match(F.forkQuestion(1), /^Na zdjęciu jest rower/); assert.match(F.forkQuestion(3), /^Na zdjęciach \(3\) jest rower/); assert.ok(!/okazj|dirt|cen[aęy]\b/i.test(F.forkQuestion(3)));
 });
@@ -79,10 +79,10 @@ await test("widelec w alercie: ze zdjęć, bez „sprawdź”; dopisek do polece
   assert.match(F.forkAskNote(ask("przod", "PIKE DJ", "RockShox", "Pike DJ")), /^RockShox Pike DJ, napis „PIKE DJ” na zdj\. 3, łuk goleni z przodu \(zdj\. 2: poprzeczka nad oponą\)\. To pasmo „Pike DJ \/ Bomber DJ”: wpisz w "widelec" model RockShox Pike DJ z "zrodlo": "napis"$/);
   assert.match(F.forkAskNote(ask("tyl")), /To pasmo „słabszy widelec”, a nie „Pike DJ \/ Bomber DJ”: wpisz w "widelec" model Manitou Circus$/); assert.match(F.forkAskNote(ask("przod")), /^nazwy nie widać, .*nie wpisuj drogiego widelca tylko z wyglądu$/);
   assert.match(F.forkAskNote(ask("przod", "ROCKSHOX RECON", "RockShox", "Recon"), "RockShox Pike DJ"), /Sprzedawca pisze jednak „RockShox Pike DJ”: rozstrzygnij na zdjęciach/);
-  for (const t of ["Gabel Manitou Circus Expert", "Pike DJ", "PikeDJ", "Marzocchi Bomber", "Fox 32", "Suntour Duro", "RST Dirt", "X-Fusion", "Rock Shox Recon", "Marzocchi Dirt Jumper 3", "Circus Comp"]) assert.equal(F.forkNamedAny(t), true, t);
+  for (const t of ["Gabel Manitou Circus Expert", "Pike DJ", "PikeDJ", "Marzocchi Bomber DJ", "Marzocchi Bomber Z1", "Bomber 55", "Fox 32", "Suntour Duro", "RST Dirt", "X-Fusion", "Rock Shox Recon", "Marzocchi Dirt Jumper 3", "Circus Comp"]) assert.equal(F.forkNamedAny(t), true, t);
   for (const [m, t] of [["Manitou Circus Pro", "Manitou Circus Expert, Pro Taper Lenker"], ["Manitou Circus Pro", "Manitou Circus Pro Taper Lenker"], ["Marzocchi Bomber DJ", "Marzocchi Bomber Dirt Jumper 3"], ["Fox 36 831", "Fox 32 (nicht wie 831)"], ["Fox 36 831", "Fox Griffe und keine 36 Speichen"]]) assert.equal(F.forkNamedIn(m, t), false, t);
   assert.equal(F.forkNamedIn("Fox 36 831", "Fox 36 831 Gabel"), true); assert.equal(F.forkNamedIn("Manitou Circus Pro", "Circus Comp Pro"), true);
-  for (const t of ["keine billige Suntour oder RST Gabel", "nicht mehr die originale Manitou Circus Expert", "Cube Flying Circus", "Cube Flying Circus Pro", "RockShox Gabel", "Marzocchi Gabel", "Fox Griffe", "Dirtbike Gabel top", "", null]) assert.equal(F.forkNamedAny(t), false, String(t));
+  for (const t of ["keine billige Suntour oder RST Gabel", "nicht mehr die originale Manitou Circus Expert", "Cube Flying Circus", "Cube Flying Circus Pro", "RockShox Gabel", "Marzocchi Gabel", "Marzocchi Bomber Gabel", "Fox Griffe", "Dirtbike Gabel top", "", null]) assert.equal(F.forkNamedAny(t), false, String(t));
 });
 
 // ── 2. Aplikacja ──
