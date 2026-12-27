@@ -46,7 +46,8 @@ await test("bez liter nie ma kół w wyniku; każde koło osobno i dwie porcje z
   for (const v of [undefined, null, {}, { obrecze: null, piasty: "null" }, { obrecze: "nie widać", piasty: "brak" }, "DIRTY FIRST", []]) assert.equal(F.normalizeForkAsk({ kola: v }).kola, undefined, JSON.stringify(v));
   const long = wheels("SPANK SPOON 32 26 INCH, MADE FOR DIRT JUMP AND SLOPESTYLE, TUBELESS READY, DIRTY FIRST"); assert.deepEqual(long.marki, ["NOA"], "marka z całego napisu"); assert.match(F.wheelsText(long), /na obręczach „.{57}…” \(zdj\. 3\)$/);
   // część napisu nieczytelna → zostaje to, co odczytane; domysł i „brak” to nie odczyt
-  for (const [v, want] of [[["NOA", "nieczytelne"], "NOA"], ["DIRTY FIRST, dalej nieczytelne", "DIRTY FIRST"], ["HOPE (reszta nieczytelna)", "HOPE"], ["nieczytelne", undefined], ["brak napisu NOA", undefined], ["nie widać, może NOA", undefined], ["chyba HOPE", undefined], [["SPANK", null, "OOZY"], "SPANK, OOZY"], [831, "831"]]) assert.equal(wheels(v)?.obrecze, want, JSON.stringify(v));
+  for (const [v, want] of [[["NOA", "nieczytelne"], "NOA"], ["DIRTY FIRST, dalej nieczytelne", "DIRTY FIRST"], ["HOPE (reszta nieczytelna)", "HOPE"], ["nieczytelne", undefined], ["brak napisu NOA", undefined], ["nie widać, może NOA", undefined], ["chyba HOPE", undefined], [["SPANK", null, "OOZY"], "SPANK OOZY"], [831, "831"]]) assert.equal(wheels(v)?.obrecze, want, JSON.stringify(v));
+  assert.deepEqual([wheels(["DIRTY", "FIRST"]).marki, wheels(null, ["INDUSTRY", "NINE"]).marki], [["NOA"], ["Industry Nine"]], "napis w kawałkach");
   assert.deepEqual(F.normalizeForkAsk({ kola: [{ obrecze: "SPANK", piasty: null, zdj: 1 }, { obrecze: "DIRTY FIRST", piasty: "HOPE", zdj: 2 }] }, [4, 9]).kola, { obrecze: "SPANK, DIRTY FIRST", piasty: "HOPE", zdj: 9, marki: ["NOA", "Hope"] });
   const a = F.normalizeForkAsk(SEEN(...PIKE, K("SPANK", null, 1))), b = F.normalizeForkAsk(SEEN("nie_widac", null, null, null, K("spank", "NOA 120 KLICKS", 2)), [8, 12]), m = F.mergeForkAsk(a, b);
   assert.deepEqual(m.kola, { obrecze: "SPANK", piasty: "NOA 120 KLICKS", zdj: 12, marki: ["NOA"] }); assert.deepEqual(F.mergeForkAsk(a, F.normalizeForkAsk(SEEN(...PIKE))).kola, a.kola);
@@ -55,6 +56,7 @@ await test("bez liter nie ma kół w wyniku; każde koło osobno i dwie porcje z
   assert.deepEqual(F.wheelsField({ kola: m.kola }), [{ name: "🛞 Koła", value: "NOA (na obręczach „SPANK”, na piastach „NOA 120 KLICKS” (zdj. 12))", inline: true }]); assert.deepEqual(F.wheelsField({}), []);
   assert.match(F.wheelsNote(m.kola), /To NOA, czyli koła z drogimi piastami: policz je według zasady WARTOŚĆ DROGICH CZĘŚCI/); assert.match(F.wheelsNote(wheels(null, "INDUSTRY NINE")), /To Industry Nine, czyli najdroższe koła albo piasty/);
   assert.match(F.wheelsNote(wheels("DIRTY FIRST", "SHIMANO DEORE")), /To NOA, czyli drogie obręcze, ale na zwykłych piastach: [^\n]* Same obręcze podnoszą cenę dużo mniej niż koła z drogimi piastami$/); assert.match(F.wheelsNote(wheels("DIRTY FIRST", "EVO")), /czyli koła z drogimi piastami: [^\n]* tylko jedno koło, dolicz mniej$/, "samo „EVO” mają też piasty NOA");
+  assert.match(F.wheelsNote(wheels("ROUGH 30")), /To NOA, czyli obręcze, które zwykle są w komplecie z drogimi piastami \(napisu na piastach nie odczytano\): policz je według zasady/);
 });
 
 await test("pytanie prosi o litery z obręczy i piast, ale nie podpowiada marek; odpowiedź na widelec i hamulce bez zmian", () => {
@@ -66,7 +68,8 @@ await test("pytanie prosi o litery z obręczy i piast, ale nie podpowiada marek;
 
 await test("czy sprzedawca sam pisze o drogich kołach; Hope i Chromag to też hamulce, pedały i mostki", () => {
   for (const [t, want] of [["Laufräder: Noa Hubs 120 Klicks", true], ["Felgen Noa Dirty First", true], ["Naben und Speichen von Industry Nine", true], ["Laufräder: Hope Pro 2 Evo", true], ["Hope Naben, Spank Felgen", true], ["Chromag Felgen", true],
-    ["Chromag Vorbau und Hope Bremse", false], ["Hope Tech 4 Bremse, neue Laufräder", false], ["Hope F20 Pedale", false], ["Felgen Spank Spoon", false], ["Gabel Pike DJ, Hope Bremse und DT Swiss Felgen", false], ["DT Swiss Felgen und Hope Tech 3 Bremse", false], ["Felgen Spank mit Hope E4 hinten", false], ["Felgen Spank auf Hope Pro 4", true], ["Laufradsatz mit Hope Naben", true], ["ich hope es passt", false], ["", false]]) assert.equal(F.wheelsNamedIn(t), want, t);
+    ["Chromag Vorbau und Hope Bremse", false], ["Hope Tech 4 Bremse, neue Laufräder", false], ["Hope F20 Pedale", false], ["Felgen Spank Spoon", false], ["Gabel Pike DJ, Hope Bremse und DT Swiss Felgen", false], ["DT Swiss Felgen und Hope Tech 3 Bremse", false], ["Felgen Spank mit Hope E4 hinten", false], ["Felgen Spank auf Hope Pro 4", true], ["Laufradsatz mit Hope Naben", true],
+    ["Bremse von Hope und DT Swiss Felgen", false], ["Hope E4 und Spank Felgen", false], ["Spank Felgen und Hope E4", false], ["Naben von Hope, Bremse Shimano", true], ["Felgen: Spank, Naben: Hope", true], ["Chromag Sattel und Hope Naben", true], ["Bremsen Hope Tech 3 und Naben Hope Pro 4", true], ["ich hope es passt", false], ["", false]]) assert.equal(F.wheelsNamedIn(t), want, t);
 });
 
 // ── 2. Napis z widelca a strona łuku ──
@@ -75,7 +78,7 @@ await test("napis z widelca i ogłoszenie mówią to samo: liczy się napis, cho
   assert.equal(F.forkAskVerdict(ask).rodzaj, "nie_wiem"); assert.equal(F.forkLetters(ask).model, "Marzocchi Bomber DJ");
   const ok = F.forkArchAside(ask, ad); assert.deepEqual(F.forkAskVerdict(ok), { rodzaj: "drogi", model: "Marzocchi Bomber DJ", zrodlo: "napis" }); assert.match(F.fmtForkAsk(ok), /łuk goleni pominięty, bo napis zgadza się z ogłoszeniem/); assert.match(F.forkAskNote(ok), /To pasmo „Pike DJ \/ Bomber DJ”/);
   for (const t of ["Canyon Stitched 360", "Dirtbike mit Marzocchi Gabel", "Bomber Gabel", "kein Bomber DJ verbaut", "Gabel: RockShox Pike DJ"]) assert.equal(F.forkArchAside(ask, t), ask, t);
-  const fox = F.normalizeForkAsk(SEEN("tyl", "FOX 36 831", "Fox", "36 831")); for (const [t, same] of [["Gabel Fox 36 831", true], ["Fox 831 Gabel", true], ["Fox 831 36mm", true], ["Fox 831, 32 Speichen", true], ["Fox 32 831", false], ["Fox Float 32 831", false], ["32er Fox 831", false], ["Fox 831 mit 32 mm Standrohren", false]]) assert.equal(F.forkArchAside(fox, t) !== fox, same, `${t}: Fox 32 831 to słabsza półka`);
+  const fox = F.normalizeForkAsk(SEEN("tyl", "FOX 36 831", "Fox", "36 831")); for (const [t, same] of [["Gabel Fox 36 831", true], ["Fox 831 Gabel", true], ["Fox 831 36mm", true], ["Fox 831, 32 Speichen", true], ["Fox 32 831", false], ["Fox Float 32 831", false], ["32er Fox 831", false], ["Fox 831 mit 32 mm Standrohren", false], ["Gabel: Fox 831, 32 mm Standrohre", false], ["Fox 831 mit 32er Standrohren", false], ["Fox 831, 32er Kettenblatt", true]]) assert.equal(F.forkArchAside(fox, t) !== fox, same, `${t}: Fox 32 831 to słabsza półka`);
   const plain = F.normalizeForkAsk(SEEN(...PIKE)); assert.equal(F.forkArchAside(plain, "Pike DJ"), plain, "łuk się zgadza"); assert.equal(F.forkLetters(plain), null); assert.equal(F.forkLetters(null), null);
   const circus = F.normalizeForkAsk(SEEN("przod", "CIRCUS PRO", "Manitou", "Circus Pro")); assert.equal(F.forkAskVerdict(circus).rodzaj, "nie_wiem"); assert.equal(F.forkAskVerdict(F.forkArchAside(circus, "Gabel Manitou Circus Pro")).model, "Manitou Circus Pro");
   const other = F.normalizeForkAsk(SEEN("tyl", "PIKE DJ", "Marzocchi", "Bomber DJ")); assert.equal(F.forkLetters(other), null, "marka przeczy literom: łuk nic tu nie zmienia"); assert.equal(F.forkArchAside(other, "Pike DJ"), other);
@@ -150,6 +153,9 @@ await test("na pierwszych zdjęciach nie widać liter na kołach: pytanie o kole
     assert.deepEqual(kinds(reqs).slice(0, 4), ["analiza", "zdjęcia", "zdjęcia", "powtórka"]); await app.waitLog(/🛞 Napisów na kołach nie widać na 8 zdjęciach — pytam o kolejne \(4\)/); assert.match(promptOf(reqs[3]), /na piastach „HYDRA” \(zdj\. 9\)\. To Industry Nine/); assert.deepEqual(r.kola.marki, ["Industry Nine"]);
   });
   await run({ images: 12, desc: DESC, look: () => LOOK(...PIKE), ai: (b) => isVer(b) || isRedo(b) ? dirt(960) : weak(600) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia", "powtórka", "weryfikacja"]); assert.equal(r.decyzja, "tak"); });
+  // Z dalszych zdjęć bierzemy wtedy same koła: ani inny napis z widelca, ani brak napisu nie zmieniają tego, co widać na pierwszych
+  await run({ images: 12, desc: DESC, look: (n) => n === 1 ? LOOK("przod", "RECON", "RockShox", "Recon") : LOOK(...PIKE), ai: () => weak(600) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia", "zdjęcia"]); assert.equal(r.decyzja, "nie"); });
+  await run({ images: 12, desc: DESC, look: (n) => n === 1 ? LOOK(...BOMBER_BACK) : LOOK("nie_widac", null, null, null), ai: () => weak(600) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia", "zdjęcia"]); assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /^na widelcu jest napis „BOMBER DJ marzocchi”/); });
 });
 
 await test("powtórna analiza z kołami się nie udaje: „niepewne” z powodem, a nie ciche „nie”", async () => {
