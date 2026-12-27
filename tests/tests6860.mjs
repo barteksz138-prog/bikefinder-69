@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { homeText } from "../lib/scanner-interactions.mjs";
 // v6.86 (decyzje właściciela 25.12.2026): e-MTB bez podanego silnika i baterii nie idzie już do „niepewnych” — silnik i bateria są czytane z opisu,
 // ze zdjęć i z modelu, a gdy dalej nie wiadomo, decydują liczby, jest ostrzeżenie i pytanie do sprzedawcy. Gemini 4 Helium do wyboru w weryfikacji
-// (zapas: Qwen), ale ustawiony zostaje Qwen. Dane w testach są zmyślone.
+// (od v6.89 z Solem w zapasie, bo Qwen zniknął z CheapDev). Dane w testach są zmyślone.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = fs.readFileSync(path.join(ROOT, "public/index.html"), "utf8");
 const block = (n) => src.slice(src.indexOf(`// ==${n}_START==`), src.indexOf(`// ==${n}_END==`));
@@ -19,9 +19,9 @@ const ofTitle = (b, t) => promptOf(b).includes(`Tytuł: ${t}`);
 const hop = (b) => `${b.relay || (b.provider === "cheapdev-openai" ? "cheapdev" : "anthropic")}:${b.model}`;
 const deals = (st) => st.discord.filter(d => d.payload?.embeds && /OKAZJA/.test(d.payload.embeds[0].title));
 const fieldsOf = (d) => Object.fromEntries(d.payload.embeds[0].fields.map(x => [x.name, x.value]));
-const QWEN = "qwen3.8-max", SOL = "gpt-6.2-sol", DS = "deepseek-v4.1-flash", HEL = "gemini-4-helium";
+const SOL = "gpt-6.2-sol", DS = "deepseek-v4.1-flash", HEL = "gemini-4-helium";
 const A = { id: "6000000001", title: "Canyon Torque AL alt", price: 1000 };
-const RM = (ver = QWEN) => ({ apiduck: { an: "", ver: "" }, cheapdev: { an: DS, ver }, anthropic: { an: "claude-haiku-5-5", ver: "claude-haiku-5-5" }, freemodel: { an: "", ver: "" } });
+const RM = (ver = SOL) => ({ apiduck: { an: "", ver: "" }, cheapdev: { an: DS, ver }, anthropic: { an: "claude-haiku-5-5", ver: "claude-haiku-5-5" }, freemodel: { an: "", ver: "" } });
 const RELAY = { geminiModel: "relays", strongModel: "relays", claudeKey: "sk-ant-test", cheapdevKey: "cd-test", relayModels: RM(), relayOrder: ["cheapdev", "anthropic", "apiduck", "freemodel"] };
 const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 500)}`); } }
@@ -114,7 +114,7 @@ await test("baza: przy nieznanym silniku nie ma już „oznacz niepewne”, ceny
   assert.match(line, /Przebieg licznika nie zastępuje raportu stanu baterii; nie łącz baterii 500 \/ 625 \/ 750 Wh w jednej cenie\.$/);
   const all = [KB.core, ...Object.values(KB.chunks).map(c => c.text)].join("\n");
   assert.ok(!/(?:silnik|bateri)[^.\n]{0,80}oznacz (?:jako )?niepewne/i.test(all));
-  assert.equal(KB.version, "12.2026-3", "numer zmienia dopiero zmiana cen (ostatnia: v6.88)");
+  assert.equal(KB.version, "12.2026-4", "numer zmienia dopiero zmiana bazy (ostatnia: v6.89)");
 });
 
 // ── 2. Skaner ──
@@ -126,7 +126,7 @@ await test("weryfikacja pisze „niepewne” tylko dlatego, że nie podano silni
     assert.match(r.krotki_opis, /rocznik 2019[^·]*· silnik Yamaha PW-X, 500 Wh \(z modelu\)\. \(sprzedawca nie podaje silnika albo baterii, zdecydowały liczby\)/);
     assert.match(JSON.stringify(deals(app.st)[0].payload), /silnik Yamaha PW-X, 500 Wh \(z modelu\)/);
     assert.ok(!/silnik|bateri/.test(fieldsOf(deals(app.st)[0])["⚠️ Do sprawdzenia"] || ""), "znany z modelu — bez ostrzeżenia");
-    await app.waitLog(/ℹ️ Qwen: "niepewne" tylko dlatego, że nie podano silnika albo baterii \(„Baza: AllMtn 2019 .*”\) — decyduję z liczb: "tak"/);
+    await app.waitLog(/ℹ️ GPT: "niepewne" tylko dlatego, że nie podano silnika albo baterii \(„Baza: AllMtn 2019 .*”\) — decyduję z liczb: "tak"/);
     for (const p of [first, ver]) {
       assert.ok(p.includes("• w e-MTB ustalić silnik i baterię: napis albo logo na osłonie silnika przy korbie (Yamaha, Bosch, Shimano, Brose, TQ, Fazua) i na baterii"), "zdjęcia");
       assert.ok(p.includes('- NIEZNANY SILNIK ALBO BATERIA w e-MTB — NIE jest powodem do "niepewne" ani "nie"'), "zasada");
@@ -177,29 +177,29 @@ await test("rower bez silnika: bez wskazówki o silniku przy zdjęciach, pole �
   });
 });
 
-// ── 3. Helium do wyboru, Qwen zostaje ──
-await test("Ustawienia: Qwen zostaje ustawiony, Helium jest do wyboru tylko w weryfikacji przez CheapDev (zapas Qwen); wybrany ręcznie zostaje po odświeżeniu", async () => {
-  for (const before of [QWEN, HEL, SOL]) {
+// ── 3. Helium do wyboru w weryfikacji (v6.89: zapasem jest Sol, bo Qwen zniknął z CheapDev) ──
+await test("Ustawienia: Helium jest do wyboru tylko w weryfikacji przez CheapDev (zapas Sol); wybrany ręcznie zostaje po odświeżeniu", async () => {
+  for (const before of [HEL, SOL]) {
     const app = await openApp({ cfg: { ...RELAY, relayModels: RM(before) }, world: { search: () => [], ai: () => ({}) } });
     try {
       assert.equal(await app.countLogs(/⚙️ Ustawienia po aktualizacji/), 0);
       await app.page.getByRole("button", { name: "⚙️ Ustawienia" }).click();
       const sel = app.page.getByLabel("CheapDev — weryfikacja"), opts = await sel.locator("option").allInnerTexts();
       assert.equal(await sel.inputValue(), before);
-      assert.ok(opts.includes("Gemini 4 Helium · zapas Qwen") && opts.includes("Qwen3.8 Max · zapas Sol") && opts.includes("GPT-6.2 Sol"), opts.join("|"));
+      assert.ok(opts.includes("Gemini 4 Helium · zapas Sol") && opts.includes("GPT-6.2 Sol"), opts.join("|"));
       assert.ok(!(await app.page.getByLabel("CheapDev — analiza").locator("option").allInnerTexts()).some(x => /Helium/.test(x)), "nie w analizie");
       for (const p of ["ApiDuck", "Klucz Anthropic", "Freemodel"]) for (const role of ["analiza", "weryfikacja"]) assert.ok(!(await app.page.getByLabel(`${p} — ${role}`).locator("option").allInnerTexts()).some(x => /Helium/.test(x)), p);
     } finally { await app.close(); }
   }
   // zapisane w analizie (np. ręcznie w pamięci) nie przechodzi
-  const app = await openApp({ cfg: { ...RELAY, relayModels: { ...RM(), cheapdev: { an: HEL, ver: QWEN } } }, world: { search: () => [], ai: () => ({}) } });
+  const app = await openApp({ cfg: { ...RELAY, relayModels: { ...RM(), cheapdev: { an: HEL, ver: SOL } } }, world: { search: () => [], ai: () => ({}) } });
   try { await app.page.getByRole("button", { name: "⚙️ Ustawienia" }).click(); assert.notEqual(await app.page.getByLabel("CheapDev — analiza").inputValue(), HEL); } finally { await app.close(); }
 });
 
-await test("bez zmiany ustawień weryfikuje Qwen; po wybraniu Helium — Helium na „high”, a gdy milczy, Qwen przez CheapDev", async () => {
+await test("ustawiony Sol weryfikuje sam; po wybraniu Helium — Helium na „high”, a gdy milczy, Sol przez CheapDev", async () => {
   await twoPhase({ cards: [H], world: world(() => eb()) }, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
-    assert.ok(genReqs(app.st).filter(isVer).every(b => hop(b) === `cheapdev:${QWEN}`));
+    assert.ok(genReqs(app.st).filter(isVer).every(b => hop(b) === `cheapdev:${SOL}`));
   });
   await twoPhase({ cards: [H], cfg: { relayModels: RM(HEL) }, world: world(() => eb()) }, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 30000, "okazja");
@@ -211,8 +211,8 @@ await test("bez zmiany ustawień weryfikuje Qwen; po wybraniu Helium — Helium 
   });
   await twoPhase({ cards: [H], cfg: { relayModels: RM(HEL) }, testCfg: { aiTimeoutMs: 1200 }, world: world((b) => b.model === HEL && isVer(b) ? { __delay: 2500, __json: eb() } : eb()) }, async (app) => {
     await app.waitUntil(() => deals(app.st).length === 1, 40000, "okazja");
-    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), [`cheapdev:${HEL}`, `cheapdev:${QWEN}`]);
-    await app.waitLog(/⏱ Weryfikacja: Qwen3\.8 Max przez CheapDev/);
+    assert.deepEqual(genReqs(app.st).filter(isVer).map(hop), [`cheapdev:${HEL}`, `cheapdev:${SOL}`]);
+    await app.waitLog(/⏱ Weryfikacja: GPT-6\.2 Sol przez CheapDev/);
   });
 });
 
