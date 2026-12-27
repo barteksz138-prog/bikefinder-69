@@ -44,6 +44,9 @@ SUN RIMS SINGLE TRACK SL1||-`.split("\n");
 
 await test("bez liter nie ma kół w wyniku; każde koło osobno i dwie porcje zdjęć łączą się w jeden odczyt; numer zdjęcia z ogłoszenia", () => {
   for (const v of [undefined, null, {}, { obrecze: null, piasty: "null" }, { obrecze: "nie widać", piasty: "brak" }, "DIRTY FIRST", []]) assert.equal(F.normalizeForkAsk({ kola: v }).kola, undefined, JSON.stringify(v));
+  const long = wheels("SPANK SPOON 32 26 INCH, MADE FOR DIRT JUMP AND SLOPESTYLE, TUBELESS READY, DIRTY FIRST"); assert.deepEqual(long.marki, ["NOA"], "marka z całego napisu"); assert.match(F.wheelsText(long), /na obręczach „.{57}…” \(zdj\. 3\)$/);
+  // część napisu nieczytelna → zostaje to, co odczytane; domysł i „brak” to nie odczyt
+  for (const [v, want] of [[["NOA", "nieczytelne"], "NOA"], ["DIRTY FIRST, dalej nieczytelne", "DIRTY FIRST"], ["HOPE (reszta nieczytelna)", "HOPE"], ["nieczytelne", undefined], ["brak napisu NOA", undefined], ["nie widać, może NOA", undefined], ["chyba HOPE", undefined], [["SPANK", null, "OOZY"], "SPANK, OOZY"], [831, "831"]]) assert.equal(wheels(v)?.obrecze, want, JSON.stringify(v));
   assert.deepEqual(F.normalizeForkAsk({ kola: [{ obrecze: "SPANK", piasty: null, zdj: 1 }, { obrecze: "DIRTY FIRST", piasty: "HOPE", zdj: 2 }] }, [4, 9]).kola, { obrecze: "SPANK, DIRTY FIRST", piasty: "HOPE", zdj: 9, marki: ["NOA", "Hope"] });
   const a = F.normalizeForkAsk(SEEN(...PIKE, K("SPANK", null, 1))), b = F.normalizeForkAsk(SEEN("nie_widac", null, null, null, K("spank", "NOA 120 KLICKS", 2)), [8, 12]), m = F.mergeForkAsk(a, b);
   assert.deepEqual(m.kola, { obrecze: "SPANK", piasty: "NOA 120 KLICKS", zdj: 12, marki: ["NOA"] }); assert.deepEqual(F.mergeForkAsk(a, F.normalizeForkAsk(SEEN(...PIKE))).kola, a.kola);
@@ -51,6 +54,7 @@ await test("bez liter nie ma kół w wyniku; każde koło osobno i dwie porcje z
   assert.equal(F.wheelsText(m.kola), "koła NOA: na obręczach „SPANK”, na piastach „NOA 120 KLICKS” (zdj. 12)"); assert.equal(F.wheelsText(a.kola), null, "zwykłe koła"); assert.equal(F.wheelsText(undefined), null);
   assert.deepEqual(F.wheelsField({ kola: m.kola }), [{ name: "🛞 Koła", value: "NOA (na obręczach „SPANK”, na piastach „NOA 120 KLICKS” (zdj. 12))", inline: true }]); assert.deepEqual(F.wheelsField({}), []);
   assert.match(F.wheelsNote(m.kola), /To NOA, czyli koła z drogimi piastami: policz je według zasady WARTOŚĆ DROGICH CZĘŚCI/); assert.match(F.wheelsNote(wheels(null, "INDUSTRY NINE")), /To Industry Nine, czyli najdroższe koła albo piasty/);
+  assert.match(F.wheelsNote(wheels("DIRTY FIRST", "SHIMANO DEORE")), /To NOA, czyli drogie obręcze, ale na zwykłych piastach: [^\n]* Same obręcze podnoszą cenę dużo mniej niż koła z drogimi piastami$/); assert.match(F.wheelsNote(wheels("DIRTY FIRST", "EVO")), /czyli koła z drogimi piastami: [^\n]* tylko jedno koło, dolicz mniej$/, "samo „EVO” mają też piasty NOA");
 });
 
 await test("pytanie prosi o litery z obręczy i piast, ale nie podpowiada marek; odpowiedź na widelec i hamulce bez zmian", () => {
@@ -62,7 +66,7 @@ await test("pytanie prosi o litery z obręczy i piast, ale nie podpowiada marek;
 
 await test("czy sprzedawca sam pisze o drogich kołach; Hope i Chromag to też hamulce, pedały i mostki", () => {
   for (const [t, want] of [["Laufräder: Noa Hubs 120 Klicks", true], ["Felgen Noa Dirty First", true], ["Naben und Speichen von Industry Nine", true], ["Laufräder: Hope Pro 2 Evo", true], ["Hope Naben, Spank Felgen", true], ["Chromag Felgen", true],
-    ["Chromag Vorbau und Hope Bremse", false], ["Hope Tech 4 Bremse, neue Laufräder", false], ["Hope F20 Pedale", false], ["Felgen Spank Spoon", false], ["ich hope es passt", false], ["", false]]) assert.equal(F.wheelsNamedIn(t), want, t);
+    ["Chromag Vorbau und Hope Bremse", false], ["Hope Tech 4 Bremse, neue Laufräder", false], ["Hope F20 Pedale", false], ["Felgen Spank Spoon", false], ["Gabel Pike DJ, Hope Bremse und DT Swiss Felgen", false], ["DT Swiss Felgen und Hope Tech 3 Bremse", false], ["Felgen Spank mit Hope E4 hinten", false], ["Felgen Spank auf Hope Pro 4", true], ["Laufradsatz mit Hope Naben", true], ["ich hope es passt", false], ["", false]]) assert.equal(F.wheelsNamedIn(t), want, t);
 });
 
 // ── 2. Napis z widelca a strona łuku ──
@@ -71,6 +75,7 @@ await test("napis z widelca i ogłoszenie mówią to samo: liczy się napis, cho
   assert.equal(F.forkAskVerdict(ask).rodzaj, "nie_wiem"); assert.equal(F.forkLetters(ask).model, "Marzocchi Bomber DJ");
   const ok = F.forkArchAside(ask, ad); assert.deepEqual(F.forkAskVerdict(ok), { rodzaj: "drogi", model: "Marzocchi Bomber DJ", zrodlo: "napis" }); assert.match(F.fmtForkAsk(ok), /łuk goleni pominięty, bo napis zgadza się z ogłoszeniem/); assert.match(F.forkAskNote(ok), /To pasmo „Pike DJ \/ Bomber DJ”/);
   for (const t of ["Canyon Stitched 360", "Dirtbike mit Marzocchi Gabel", "Bomber Gabel", "kein Bomber DJ verbaut", "Gabel: RockShox Pike DJ"]) assert.equal(F.forkArchAside(ask, t), ask, t);
+  const fox = F.normalizeForkAsk(SEEN("tyl", "FOX 36 831", "Fox", "36 831")); for (const [t, same] of [["Gabel Fox 36 831", true], ["Fox 831 Gabel", true], ["Fox 831 36mm", true], ["Fox 831, 32 Speichen", true], ["Fox 32 831", false], ["Fox Float 32 831", false], ["32er Fox 831", false], ["Fox 831 mit 32 mm Standrohren", false]]) assert.equal(F.forkArchAside(fox, t) !== fox, same, `${t}: Fox 32 831 to słabsza półka`);
   const plain = F.normalizeForkAsk(SEEN(...PIKE)); assert.equal(F.forkArchAside(plain, "Pike DJ"), plain, "łuk się zgadza"); assert.equal(F.forkLetters(plain), null); assert.equal(F.forkLetters(null), null);
   const circus = F.normalizeForkAsk(SEEN("przod", "CIRCUS PRO", "Manitou", "Circus Pro")); assert.equal(F.forkAskVerdict(circus).rodzaj, "nie_wiem"); assert.equal(F.forkAskVerdict(F.forkArchAside(circus, "Gabel Manitou Circus Pro")).model, "Manitou Circus Pro");
   const other = F.normalizeForkAsk(SEEN("tyl", "PIKE DJ", "Marzocchi", "Bomber DJ")); assert.equal(F.forkLetters(other), null, "marka przeczy literom: łuk nic tu nie zmienia"); assert.equal(F.forkArchAside(other, "Pike DJ"), other);
@@ -139,6 +144,12 @@ await test("na pierwszych zdjęciach nie widać liter na kołach: pytanie o kole
     assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia", "zdjęcia", "powtórka", "weryfikacja"]); assert.deepEqual(reqs.slice(1, 3).map(b => b.imageUrls.length), [8, 4]); await app.waitLog(/🛞 Napisów na kołach nie widać na 8 zdjęciach — pytam o kolejne \(4\)/); await app.waitLog(/na piastach „NOA 120 Klicks” \(zdj\. 9\)/); assert.equal(r.decyzja, "tak");
   });
   await run({ images: 12, look: () => LOOK("przod", "ROCKSHOX", "RockShox", null, K("SPANK")), ai: () => dirt(740) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia"], "litery już są"); assert.equal(r.decyzja, "nie"); });
+  // Sprzedawca milczy o widelcu, na pierwszych zdjęciach jest słabszy: zostają koła, więc dalsze zdjęcia też trzeba obejrzeć. Drogi widelec sam wystarczy do powtórnej analizy
+  const weak = (sale) => dirt(sale, "nieznany", { widelec: { model: "nieznany", zrodlo: "nieznany" } });
+  await run({ images: 12, desc: DESC, look: (n) => n === 1 ? LOOK("przod", "RECON", "RockShox", "Recon") : LOOK("nie_widac", null, null, null, K(null, "HYDRA", 2)), ai: (b) => isVer(b) || isRedo(b) ? dirt(990, "RockShox Recon") : weak(600) }, async (app, r, reqs) => {
+    assert.deepEqual(kinds(reqs).slice(0, 4), ["analiza", "zdjęcia", "zdjęcia", "powtórka"]); await app.waitLog(/🛞 Napisów na kołach nie widać na 8 zdjęciach — pytam o kolejne \(4\)/); assert.match(promptOf(reqs[3]), /na piastach „HYDRA” \(zdj\. 9\)\. To Industry Nine/); assert.deepEqual(r.kola.marki, ["Industry Nine"]);
+  });
+  await run({ images: 12, desc: DESC, look: () => LOOK(...PIKE), ai: (b) => isVer(b) || isRedo(b) ? dirt(960) : weak(600) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia", "powtórka", "weryfikacja"]); assert.equal(r.decyzja, "tak"); });
 });
 
 await test("powtórna analiza z kołami się nie udaje: „niepewne” z powodem, a nie ciche „nie”", async () => {
@@ -154,9 +165,15 @@ await test("Bomber DJ w tytule i na goleniach, a model widzi łuk z tyłu: okazj
   });
   await run({ title: "NS Decade 26 Dirt", desc: DESC, look, ai: (b) => isVer(b) ? weak(600) : bomber(960) }, async (app, r) => { assert.equal(r.decyzja, "niepewne"); assert.match(r.powod_decyzji, /^na widelcu jest napis „BOMBER DJ marzocchi”, choć łuk goleni wygląda jak w Manitou, a wycena liczyła [^;]*; z właściwym widelcem zysk ok\. \d+€$/); assert.equal(deals(app.st).length, 0); });
   await run({ title: "NS Decade 26 Dirt", desc: DESC, look, ai: () => weak(600) }, async (app, r, reqs) => { assert.deepEqual(kinds(reqs), ["analiza", "zdjęcia"]); assert.equal(r.decyzja, "niepewne"); assert.equal(r.powod_decyzji, "na widelcu jest napis „BOMBER DJ marzocchi”, choć łuk goleni wygląda jak w Manitou; z tym widelcem zysk ok. 355€, ze słabszym 10€"); assert.equal(r.pytanie, "Ist die Gabel eine Marzocchi Bomber DJ?"); });
+  await run({ title: "NS Decade 26 Dirt", desc: DESC, look, ai: () => weak(770) }, async (app, r) => { assert.equal(r.decyzja, "niepewne", "także przy wycenie ponad pasmem słabszego widelca"); assert.match(r.powod_decyzji, /z tym widelcem zysk ok\. 525€, ze słabszym 180€/); });
 });
 
 // ── 4. Model, którego dostawca już nie ma ──
+await test("błąd „nie ma takiego modelu” odróżniony od przeciążenia i chwilowej awarii", () => {
+  const re = new Function(`${src.match(/^const RELAY_NO_MODEL_RE = .*$/m)[0]}\nreturn RELAY_NO_MODEL_RE;`)();
+  for (const t of ["CheapDev HTTP 404 model_not_found: Модели сейчас нет", "The model `gpt-6.2-sol` does not exist or you do not have access to it", "Model gemini-4.1-helium not found", "This model is no longer available"]) assert.ok(re.test(t), t);
+  for (const t of ["model overloaded, try again later", "HTTP 404 page not found", "The model is temporarily unavailable", "Model gpt-6.2-sol timed out. File not found", "upstream_empty"]) assert.ok(!re.test(t), t);
+});
 await test("CheapDev odpowiada „404 model_not_found”: okazję sprawdza Sol, następne idą od razu do niego, a na Discordzie jest jedna wiadomość", async () => {
   const HEL = "gemini-4-helium", SOL = "gpt-6.2-sol", DS = "deepseek-v4.1-flash", gone = { __status: 404, __json: { error: { message: "CheapDev HTTP 404 model_not_found: Модели сейчас нет. Вместо неё укажите другой ID", code: 404 } } };
   const T = (n) => ({ id: `689000002${n}`, title: `Canyon Torque CF Nm${n}`, price: 900 }), good = "Sehr gepflegtes Bike, Gabel und Bremsen top, regelmäßig gewartet, Rechnung vorhanden, kleine Kratzer am Rahmen, sonst top. Abholung in Berlin."; let phase = 1;
@@ -167,6 +184,18 @@ await test("CheapDev odpowiada „404 model_not_found”: okazję sprawdza Sol, 
     const reqs = app.st.aiReqs.filter(b => !b.action && !ofTitle(b, A.title)); assert.deepEqual(reqs.filter(isVer).map(b => b.model), [HEL, SOL, SOL, SOL]); assert.ok(reqs.filter(b => !isVer(b)).every(b => b.model === DS));
     await app.waitLog(/🚫 CheapDev nie ma już modelu Gemini 4 Helium\. Zamiast niego pytam od razu GPT-6\.2 Sol przez CheapDev\. Inny model wybierzesz w Ustawieniach → Dostawcy AI\./); assert.equal(await app.countLogs(/🚫 CheapDev nie ma już modelu/), 1);
     assert.equal(app.st.discord.filter(d => /nie ma już modelu Gemini 4 Helium/.test(JSON.stringify(d.payload))).length, 1);
+  } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
+});
+
+await test("model zniknął, a zapasu nie ma: komunikat też przychodzi, raz", async () => {
+  const gone = { __status: 404, __json: { error: { message: "CheapDev HTTP 404 model_not_found", code: 404 } } }, T = (n) => ({ id: `689000003${n}`, title: `Canyon Torque CF Nm${n}`, price: 900 }); let phase = 1;
+  const app = await openApp({ cfg: { ...CFG, statusWebhook: "https://discord.com/api/webhooks/9/s", geminiModel: "relays", strongModel: "relays", relayOrder: ["cheapdev", "anthropic", "apiduck", "freemodel"], relayModels: { apiduck: { an: "", ver: "" }, cheapdev: { an: "deepseek-v4.1-flash", ver: "gpt-6.2-sol" }, anthropic: { an: "", ver: "" }, freemodel: { an: "", ver: "" } } },
+    world: { detail: () => ({ desc: DESC, images: 2 }), ai: (b) => b.action ? {} : ofTitle(b, A.title) ? NO() : gone, search: (k) => k === "torque" ? (phase >= 2 ? [A, T(1), T(2)] : [A]) : [] } });
+  try {
+    await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
+    await app.waitLog(/🚫 CheapDev nie ma już modelu DeepSeek V4\.1 Flash\. Nie ma go kto zastąpić, więc takie oceny się nie udają\. Inny model wybierzesz w Ustawieniach → Dostawcy AI\./, 40000);
+    await app.waitUntil(() => [1, 2].every(n => app.st.aiReqs.some(b => ofTitle(b, T(n).title))), 40000, "obie oferty"); await app.waitUntil(() => app.st.discord.some(d => /Nie ma go kto zastąpić/.test(JSON.stringify(d.payload))), 20000, "komunikat na Discordzie");
+    assert.equal(await app.countLogs(/🚫 CheapDev nie ma już modelu/), 1); assert.equal(app.st.discord.filter(d => /Nie ma go kto zastąpić/.test(JSON.stringify(d.payload))).length, 1);
   } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 });
 

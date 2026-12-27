@@ -1483,7 +1483,7 @@ const RELAY_TIMEOUT_PAUSE_AFTER = 2;
 const RELAY_NO_BALANCE_RE = /HTTP 402|insufficient[_ ]balance|allowance exhausted|credit balance is too low|quota exceeded/i;
 const RELAY_NO_BALANCE_PAUSE_MS = 60 * 60 * 1000;
 // v6.89: dostawca wycofał model (27.12.2026 Qwen3.8 Max w CheapDev). Bez przerwy każda okazja zaczynałaby od pytania, które musi się nie udać, a właściciel by o tym nie wiedział
-const RELAY_NO_MODEL_RE = /model_not_found|model[^.]{0,60}(?:does not exist|not found|no longer available)/i;
+const RELAY_NO_MODEL_RE = /model_not_found|model(?:[^.]|\.\d){0,60}(?:does not exist|not found|no longer available)/i; // kropka w nazwie („gpt-6.2-sol”) nie kończy zdania
 const RELAY_NO_MODEL_PAUSE_MS = 24 * 60 * 60 * 1000;
 // v6.50: dirt z oszacowanym rocznikiem (górna granica zakresu) najwyżej tyle → odrzucony; e-MTB hardtail — okazja tylko przy zysku ≥ 2× próg
 const DIRT_OLD_EST_MAX = 2014;
@@ -1957,9 +1957,12 @@ const isHighDirtFork = (model) => {
 };
 // Czy sprzedawca sam nazywa ten widelec (tytuł albo opis). „Kein Pike”, „Circus Expert (nicht Pro)”, „Fox 32” i „Dirt Jumper 3” to nie dowód
 const FORK_AD_NEG_RE = /(?<!\p{L})(?:kein\p{L}*|nicht|ohne|statt|anstatt)\s+(?:\p{L}+\s+){0,2}(?:pike|bomber|marzoc+h?i|fox|circus|pro|831|36)\b(?:\s+dj\b)?/giu;
+// „Fox 32 831” ma lagi 32 mm i jest z niższej półki; samo „831” bez „32” to nowy Fox 36
+const FOX_36_AD_RE = /\bfox\s?36(?:er)?\b|\bfox\b[^.,;\n\d]{0,25}\b36(?:er)?\b|\b36(?:er)?\s+fox\b/i;
+const FOX_32_AD_RE = /\bfox\s?32(?:er)?\b|\bfox\b[^.,;\n\d]{0,25}\b32(?:er)?\b|\b32(?:er)?\s+(?:fox|float|831)\b|\b831\b[^.,;\n\d]{0,15}\b32\s*mm/i;
 const forkNamedIn = (model, adText) => {
   const m = forkCore(model), t = String(adText || "").replace(FORK_AD_NEG_RE, " ");
-  return /\bpike\b/i.test(m) ? /\bpikes?(?:-?dj)?\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? /\b831\b|\bfox\s?36(?:er)?\b|\bfox\b[^.,;\n\d]{0,25}\b36(?:er)?\b|\b36(?:er)?\s+fox\b/i.test(t)
+  return /\bpike\b/i.test(m) ? /\bpikes?(?:-?dj)?\b(?!\s*(?:351|409|426|454)\b)/i.test(t) : /\bfox\b/i.test(m) ? FOX_36_AD_RE.test(t) || (/\b831\b/.test(t) && !FOX_32_AD_RE.test(t))
     : /\bcircus\b/i.test(m) ? /circus[^.,;\n]{0,20}\bpro\b(?!\s*taper)/i.test(t)
     : /\bbomber\b[\s-]*dj\b(?!\s*-?\s*[123]\b)|\bbomber\b[\s,(]*(?:(?:feder)?gabel[\s,(]*)?(?:(?:von|aus|modell|modelljahr|mj|bj|baujahr|jahrgang)\.?\s*)?202\d\b|marzoc+h?i(?![^.\n]{0,20}(?:dirt\s*j|drop\s*off))[^.,;\n]{0,15}\bdj\b(?!\s*-?\s*(?:[123]\b|bike|rad\b|fahrrad|rahmen|hardtail))/i.test(t); // v6.87: samo „Bomber” to też stare widelce
 };
@@ -2010,20 +2013,26 @@ const WHEEL_BRANDS = [
 ];
 const wheelBrands = (text) => WHEEL_BRANDS.filter(([, re]) => re.test(text || "")).map(([m]) => m);
 // Sprzedawca sam pisze o drogich kołach → model wyceny już to wie. NOA i Industry Nine robią tylko koła i piasty, a Hope i Chromag także hamulce, pedały i mostki
-const wheelsNamedIn = (adText) => { const t = String(adText || ""); return wheelBrands(t).some(m => m === "NOA" || m === "Industry Nine") || /(?:hope|chromag)[^.,;\n]{0,25}?(?:naben?|hubs?|laufr(?:a|ä|ae)d|lrs|r(?:ä|ae)der|felge|wheel|pro\s?\d)|(?:naben?|hubs?|laufr(?:a|ä|ae)d\p{L}*|lrs|r(?:ä|ae)der|felgen?|wheel\p{L}*)[^.,;\n]{0,25}?(?:hope|chromag)/iu.test(t); };
-const joinRead = (x, y) => !x || !y ? x || y || null : x.toLowerCase().includes(y.toLowerCase()) ? x : y.toLowerCase().includes(x.toLowerCase()) ? y : `${x}, ${y}`.slice(0, 90);
+const OTHER_PART = "(?:brems|brake|pedal|vorbau|stem|sattel|steuersatz|headset|kurbel|scheibe|disc)", WHEEL_WORD = "(?:naben?|hubs?|laufr(?:a|ä|ae)d\\p{L}*|lrs|r(?:ä|ae)der|felgen?|wheel\\p{L}*)", PART_GAP = `(?:(?!${OTHER_PART})[^.,;\\n]){0,25}?`; // „Hope Bremse und DT Swiss Felgen” to nie koła Hope
+const WHEELS_AD_RE = new RegExp(`(?:hope|chromag)${PART_GAP}(?:${WHEEL_WORD}|pro\\s?\\d)|${WHEEL_WORD}${PART_GAP}(?:hope|chromag)(?!\\s*(?:tech\\s*\\d\\s*)?(?:${OTHER_PART}|[mevx]\\s?\\d))`, "iu");
+const wheelsNamedIn = (adText) => { const t = String(adText || ""); return wheelBrands(t).some(m => m === "NOA" || m === "Industry Nine") || WHEELS_AD_RE.test(t); };
+const joinRead = (x, y) => !x || !y ? x || y || null : x.toLowerCase().includes(y.toLowerCase()) ? x : y.toLowerCase().includes(x.toLowerCase()) ? y : `${x}, ${y}`.slice(0, 300);
 const mergeWheels = (a, b) => !a || !b ? a || b || null : { obrecze: joinRead(a.obrecze, b.obrecze), piasty: joinRead(a.piasty, b.piasty), zdj: (a.marki.length || !b.marki.length ? a : b).zdj, marki: WHEEL_BRANDS.map(([m]) => m).filter(m => a.marki.includes(m) || b.marki.includes(m)) };
 // Odpowiedź → { obrecze, piasty, zdj, marki } | null; marki puste = litery są, ale to zwykłe koła. Każde koło osobno (lista) też się zdarza
-const wheelsOf = (v, read, nrOf) => (Array.isArray(v) ? v : [v]).map(o => {
-  const obrecze = read(o?.obrecze, 60) || null, piasty = read(o?.piasty, 60) || null;
+const wheelsOf = (v, flat, nrOf) => (Array.isArray(v) ? v : [v]).map(o => {
+  const obrecze = wheelRead(o?.obrecze, flat), piasty = wheelRead(o?.piasty, flat);
   return obrecze || piasty ? { obrecze, piasty, zdj: Number(o.zdj) > 0 ? nrOf(o.zdj) : null, marki: wheelBrands(`${obrecze || ""} | ${piasty || ""}`) } : null;
 }).reduce(mergeWheels, null);
-const fmtWheels = (k) => `${[k.obrecze ? `na obręczach „${k.obrecze}”` : null, k.piasty ? `na piastach „${k.piasty}”` : null].filter(Boolean).join(", ")}${k.zdj ? ` (zdj. ${k.zdj})` : ""}`;
+// „NOA, dalej nieczytelne” to odczytane NOA, a „brak”, „nie widać” i domysł („chyba Hope”) to nie odczyt
+const wheelRead = (x, flat) => [x].flat().map(y => flat(y, 300)).flatMap(t => !t || /(?<!\p{L})(?:może|chyba|raczej|pewnie|prawdopodobn\p{L}*)(?!\p{L})/iu.test(t) ? [] : !FORK_NOT_READ_RE.test(t) ? [t]
+  : /^(?:null|none|brak|nie[\s_])/i.test(t) ? [] : t.split(/[,;()]+/).map(p => p.trim()).filter(p => p && !FORK_NOT_READ_RE.test(p))).join(", ") || null;
+const fmtWheels = (k) => { const short = (t) => t.length > 60 ? `${t.slice(0, 57)}…` : t; return `${[k.obrecze ? `na obręczach „${short(k.obrecze)}”` : null, k.piasty ? `na piastach „${short(k.piasty)}”` : null].filter(Boolean).join(", ")}${k.zdj ? ` (zdj. ${k.zdj})` : ""}`; };
 const WHEELS_PLUS_PLN = 1000; // o tyle najwyżej drożeje dirt z kołami NOA (zasada właściciela: 3500–4000 zł → ok. 4500 zł); od tego zależy, czy przy „nie” pytać o koła
 const wheelsText = (k) => k?.marki?.length ? `koła ${k.marki.join(" i ")}: ${fmtWheels(k)}` : null;
 const wheelsField = (a) => wheelsText(a?.kola) ? [{ name: "🛞 Koła", value: `${a.kola.marki.join(" i ")} (${fmtWheels(a.kola)})`.slice(0, 200), inline: true }] : [];
 // Dopisek do weryfikacji i do powtórnej analizy, tylko przy rozpoznanej marce
-const wheelsNote = (k) => `${fmtWheels(k)}. To ${k.marki.join(" i ")}, czyli ${k.marki.includes("Industry Nine") ? "najdroższe koła albo piasty" : "koła z drogimi piastami"}: policz je według zasady WARTOŚĆ DROGICH CZĘŚCI z bazy, także gdy sprzedawca o nich nie pisze. Gdy na zdjęciach takie jest tylko jedno koło, dolicz mniej`;
+const PLAIN_HUB_RE = /shimano|deore|novatec|formula|joytech|quando|\bdt\b|dt\s*swiss|sram|mavic|bitex/i; // samo „EVO” zostawiamy: tak podpisane są też piasty NOA
+const wheelsNote = (k) => { const rims = !!k.piasty && !wheelBrands(k.piasty).length && PLAIN_HUB_RE.test(k.piasty); return `${fmtWheels(k)}. To ${k.marki.join(" i ")}, czyli ${rims ? "drogie obręcze, ale na zwykłych piastach" : k.marki.includes("Industry Nine") ? "najdroższe koła albo piasty" : "koła z drogimi piastami"}: policz je według zasady WARTOŚĆ DROGICH CZĘŚCI z bazy, także gdy sprzedawca o nich nie pisze. ${rims ? "Same obręcze podnoszą cenę dużo mniej niż koła z drogimi piastami" : "Gdy na zdjęciach takie jest tylko jedno koło, dolicz mniej"}`; };
 const FORK_ASK_BRANDS = [["RockShox", /rock\s*-?\s*shox/i], ["Marzocchi", /marzoc+h?i/i], ["Fox", /\bfox\b/i], ["Manitou", /manitou|(?<!flying[\s-]*)\bcircus/i], ["Suntour", /sun\s*tour/i], ["RST", /\brst\b/i], ["X-Fusion", /\bx[\s-]?fusion/i]];
 const forkBrandOf = (t) => { const hit = FORK_ASK_BRANDS.filter(([, re]) => re.test(t || "")); return hit.length === 1 ? hit[0][0] : null; }; // dwie marki naraz = nie wiadomo
 // Napis do porównań: „PIKEDJ”, „FOX36” i „CIRCUSPRO” to osobne słowa, dopisek w nawiasie („bez PRO”) to nie napis, a „Flying Circus” to rama Cube
@@ -2037,7 +2046,7 @@ const normalizeForkAsk = (v, nums = null) => {
   const seen = (Array.isArray(o.zdjecia) ? o.zdjecia : []).map(z => ({ nr: nrOf(z?.nr), luk: archOf(z?.luk), widac: flat(z?.widac) })).filter(z => z.luk === "przod" || z.luk === "tyl");
   const luk = archOf(o.luk) || "nie_widac", ok = seen.length > 0 && seen.every(z => z.luk === luk), best = ok ? seen.find(z => z.widac && z.nr) || seen[0] : null, napis = read(o.napis, 70) || null;
   const marka = forkBrandOf(read(o.marka, 30)), split = new Set(seen.map(z => z.luk)).size > 1; // na jednym zdjęciu z przodu, na innym z tyłu: łuk nie jest dowodem, zostaje sam napis
-  const lagi = legsOf(flat(o.lagi)), hamulce = brakePartsOf(o.hamulce), kola = wheelsOf(o.kola, read, nrOf); // v6.87, v6.89
+  const lagi = legsOf(flat(o.lagi)), hamulce = brakePartsOf(o.hamulce), kola = wheelsOf(o.kola, flat, nrOf); // v6.87, v6.89
   return { luk: ok ? luk : "nie_widac", ...(split ? { lukSprzeczny: true } : {}), gdzie: best ? [best.nr ? `zdj. ${best.nr}` : "", best.widac].filter(Boolean).join(": ") || null : null, zdjec: ok ? seen.length : 0,
     napis, napisZdj: napis && Number(o.napis_zdj) > 0 ? nrOf(o.napis_zdj) : null, marka, model: read(o.model, 40) || null, ...(marka && !(napis && (forkReadBrand(napis) === marka || /napis/i.test(flat(o.skad)))) ? { domysl: true } : {}), ...(lagi ? { lagi } : {}), ...(hamulce ? { hamulce } : {}), ...(kola ? { kola } : {}) };
 };
@@ -3725,11 +3734,11 @@ function App() {
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
         pauseRelay(r.via, pauseMs);
         if (!wasPaused && next) addLog(`💸 ${r.via}: brak salda — pomijam do ${new Date(Date.now() + pauseMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} (po doładowaniu wróci sam)`, "error");
-      } else if (r.via && next && RELAY_NO_MODEL_RE.test(String(err))) {
+      } else if (r.via && RELAY_NO_MODEL_RE.test(String(err))) {
         const pauseMs = testOverride("noModelPauseMs", RELAY_NO_MODEL_PAUSE_MS), wasPaused = Date.now() < (relayPauseUntilRef.current[emptyKey] || 0);
         pauseRelay(emptyKey, pauseMs); // tylko ten model u tego dostawcy
-        const msg = `${r.via} nie ma już modelu ${RELAY_MODEL_LABELS[usedModel] || usedModel}. Zamiast niego pytam od razu ${RELAY_MODEL_LABELS[next.model] || next.model} przez ${next.via || "klucz Anthropic"}. Inny model wybierzesz w Ustawieniach → Dostawcy AI.`;
-        if (!wasPaused) { addLog(`🚫 ${msg}`, "error"); notifyStatus("no_model", `🚫 ${msg}`); }
+        const msg = `${r.via} nie ma już modelu ${RELAY_MODEL_LABELS[usedModel] || usedModel}. ${next ? `Zamiast niego pytam od razu ${RELAY_MODEL_LABELS[next.model || model] || next.model || model} przez ${next.via || "klucz Anthropic"}.` : "Nie ma go kto zastąpić, więc takie oceny się nie udają."} Inny model wybierzesz w Ustawieniach → Dostawcy AI.`;
+        if (!wasPaused) { addLog(`🚫 ${msg}`, "error"); notifyStatus(`no_model|${emptyKey}`, `🚫 ${msg}`); }
       } else if (r.via && timedOut && opts.gentle) {
         // v6.64: tłumacz rozmowy ma krótszy limit czasu niż analiza — jego spóźnienie nie wstrzymuje modelu dla ocen rowerów
       } else if (r.via && timedOut && r.via !== "ApiDuck" && sameOutage) {
@@ -6260,16 +6269,20 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       const rest = allPhotos.filter(u => !askPhotos.includes(u)), batches = [askPhotos];
       for (let i = 0; i < rest.length; i += SHOCK_PHOTOS_MAX) batches.push(rest.slice(i, i + SHOCK_PHOTOS_MAX));
       const canBePro = !weakFork || FORK_SWAP_RE.test(adTxt); // seryjny Expert, chyba że sprzedawca wymienił widelec
-      const onlyWheels = !forkDecides(current); // v6.89: pytamy tylko z powodu kół; dalsze zdjęcia wtedy, gdy na kołach nie widać jeszcze żadnych liter
+      const onlyWheels = !forkDecides(current); // v6.89: pytamy tylko z powodu kół, więc nazwy widelca nie szukamy
       const unread = (a) => !onlyWheels && !a.sprzeczne && !forkSelfClash(a) && (forkAskVerdict(a).rodzaj === "nie_wiem" || (canBePro && forkMaybePro(a))) && (current.decyzja !== "tak" || !!dirtForkDoubt(current.widelec, { weak: weakFork, stock: stockFork, adText: adTxt, ask: a }));
+      // v6.89: dalsze zdjęcia także dla kół, gdy nie widać na nich jeszcze żadnych liter, a drogie zmieniłyby „nie” (rozpoznany drogi widelec sam wystarczy do powtórnej analizy)
+      const seekWheels = (a) => !a.kola && wheelsMatter(current) && (onlyWheels || forkAskVerdict(a).rodzaj !== "drogi");
       // STOP między pytaniami: po wznowieniu od następnego. half (v6.88): zwykłe pytanie o tę porcję już było, zostało „który to RockShox”
       let { ask, n, half = false } = current._forkPart || { ask: null, n: 0 };
       const park = () => { current = { ...current, _forkPart: { ask, n, half } }; };
-      while (n < batches.length && (n === 0 || unread(ask) || (onlyWheels && !ask.kola))) {
+      while (n < batches.length && (n === 0 || unread(ask) || seekWheels(ask))) {
         if (cut()) return null;
         let which = ask && !onlyWheels ? forkWhichRockShox(ask, adTxt) : null; // wiadomo już, że to RockShox: dalsze zdjęcia od razu z pytaniem o model
         if (which === "ksztalt" && !half) which = null; // marka to tylko domysł, a litery mogą być na dalszym zdjęciu
-        if (n > 0 && !half) addLog(onlyWheels ? `🛞 Napisów na kołach nie widać na ${batches.slice(0, n).flat().length} zdjęciach — pytam o kolejne (${batches[n].length}) — ${listing.title}` : `🔩 ${forkMaybePro(ask) ? "Wersji Manitou nie widać" : which ? "Nazwy RockShoxa nie widać" : "Widelca nie da się rozpoznać"} na ${batches.slice(0, n).flat().length} zdjęciach — pytam o kolejne (${batches[n].length}) — ${listing.title}`, "info");
+        const noName = !!which;
+        if (which && !half && seekWheels(ask)) which = null; // v6.89: o koła pyta tylko zwykłe pytanie, więc na tych zdjęciach pada najpierw ono
+        if (n > 0 && !half) addLog(!unread(ask) ? `🛞 Napisów na kołach nie widać na ${batches.slice(0, n).flat().length} zdjęciach — pytam o kolejne (${batches[n].length}) — ${listing.title}` : `🔩 ${forkMaybePro(ask) ? "Wersji Manitou nie widać" : noName ? "Nazwy RockShoxa nie widać" : "Widelca nie da się rozpoznać"} na ${batches.slice(0, n).flat().length} zdjęciach — pytam o kolejne (${batches[n].length}) — ${listing.title}`, "info");
         if (!which) {
           const got = await askForkPhotos(batches[n]);
           if (!got && cut()) return null;
@@ -6320,7 +6333,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         }
       } else if (seen?.rodzaj === "drogi") {
         current = { ...current, widelec: current.widelec?.zrodlo === "opis" && forkNamedAny(adTxt) ? current.widelec : withSeenFork(current.widelec, forkAsk), ...(/^widelec „/.test(current.bez_wartosci_powod || "") ? { bez_wartosci: false, bez_wartosci_powod: null } : {}) };
-      } else if (seen && !yes && !inPrice && current.decyzja === "nie" && forkCheap(current) && paysWith(current, forkPlusEur(current)) && (forkLetters(forkAsk)?.rodzaj === "drogi" || (forkAsk.lagi === "czarne" && ["napis", "opis"].includes(forkWhichRockShox(forkAsk, adTxt))))) {
+      } else if (seen && !yes && !inPrice && current.decyzja === "nie" && paysWith(current, forkPlusEur(current)) && (forkLetters(forkAsk)?.rodzaj === "drogi" || (forkCheap(current) && forkAsk.lagi === "czarne" && ["napis", "opis"].includes(forkWhichRockShox(forkAsk, adTxt))))) {
         // v6.88: RockShox na czarnych lagach, a nazwy nie widać i po wyglądzie też nie wiadomo. To może być Pike DJ, z którym byłaby okazja, więc „nie” nie zostaje po cichu
         // v6.89: tak samo, gdy litery mówią „drogi widelec”, a strona łuku im przeczy
         const read = forkLetters(forkAsk)?.model, high = read || "RockShox Pike DJ";
