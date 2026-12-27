@@ -17,8 +17,8 @@ const SEEN = (luk, napis = null, marka = null, model = null, widac = "poprzeczka
 const ask = (...a) => F.normalizeForkAsk(SEEN(...a));
 
 // ── 1. Pytanie i odczyt odpowiedzi ──
-await test("treść pytania jest dokładnie ta sprawdzona na prawdziwych rowerach (v6.87: 26 dirtów); model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
-  assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "f15243848ed82235", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
+await test("treść pytania jest dokładnie ta sprawdzona na prawdziwych rowerach (v6.87: 26 dirtów, v6.89 z kołami: 22); model i myślenie jak w próbie; bez nazwy roweru i bez oceny", async () => {
+  assert.equal(crypto.createHash("sha256").update(F.forkQuestion(8)).digest("hex").slice(0, 16), "6b74ed39a6ec8971", "zmiana pytania wymaga nowej próby na prawdziwych zdjęciach (POST /api/proba)");
   assert.deepEqual(F.FORK_ASK, { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 90000 });
   assert.match(F.forkQuestion(1), /^Na zdjęciu jest rower/); assert.match(F.forkQuestion(3), /^Na zdjęciach \(3\) jest rower/); assert.ok(!/okazj|dirt|cen[aęy]\b/i.test(F.forkQuestion(3)));
 });
@@ -155,9 +155,9 @@ await test("STOP w trakcie powtórnej analizy: po wznowieniu bez nowej pierwszej
   } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
 });
 
-await test("bez pytania: sprzedawca podaje widelec; nawet z drogim nie byłoby okazji; „nie” mimo drogiego widelca; brak klucza CheapDev", async () => {
+await test("bez pytania: sprzedawca podaje widelec (a z drogimi kołami, v6.89, też nie byłoby okazji); nawet z drogim nie byłoby okazji; „nie” mimo drogiego widelca; brak klucza CheapDev", async () => {
   const no = async (o, w, sale, d = "nie") => run({ title: "NS Decade 26 Dirt", ai: (b) => { assert.ok(!isFork(b), "pytanie o widelec"); return dirt(o.price, sale, w, { decyzja: d }); }, ...o }, async (app, r, reqs) => { assert.ok(!reqs.some(isFork)); assert.equal(await app.countLogs(/Widelec ze zdjęć/), 0); });
-  await no({ price: 450, desc: `${DESC} Gabel: Manitou Circus Expert.` }, CIRCUS, 560); await no({ price: 800 }, CIRCUS, 600); await no({ price: 800 }, PIKE, 860);
+  await no({ price: 450, desc: `${DESC} Gabel: Manitou Circus Expert.` }, CIRCUS, 430); await no({ price: 800 }, CIRCUS, 600); await no({ price: 800 }, PIKE, 860);
   await run({ title: "NS Decade 26 Dirt", price: 500, cfg: { cheapdevKey: "" }, ai: () => dirt(500, 980, PIKE) }, async (app, r, reqs) => { assert.equal(reqs.length, 2); assert.match(promptOf(reqs[1]), /7c\. ŁUK GOLENI WIDELCA — sprawdź/); assert.equal(r.decyzja, "niepewne", "jak w v6.80"); });
 });
 
