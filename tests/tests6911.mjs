@@ -101,7 +101,9 @@ await test("ogłoszenie bez marki: powtórna analiza dostaje wpis bazy marki ze 
 await test("AI czyta na ramie inną markę niż w ogłoszeniu: pytanie rozstrzyga; sama uwaga o napisie bez zmiany modelu nie powtarza analizy", async () => {
   const S = { title: "Specialized Stumpjumper Fully", model: LOOK({ marka: "Specialized", model: "Stumpjumper Comp", napisy_rama: "SPECIALIZED", polki: 1, lata: "2019-2020" }) };
   await run({ ...S, ai: (b) => isRedo(b) ? bike(R("Specialized", "Stumpjumper"), 1000) : bike(R("Commencal", "Meta AM"), 800) }, async (app, r, reqs, asks) => { assert.equal(kinds(reqs), "analiza powtórka"); assert.equal(asks.length, 1); assert.ok(!/Sprzedawca nie podał modelu/.test(promptOf(reqs[1]))); assert.equal(r.szacowana_sprzedaz_eur, 1000); assert.ok(!/🏷/.test(r.krotki_opis), "sprzedawca sam nazywa ten model"); });
-  await run({ ...S, ai: () => bike(R("Specialized", "Stumpjumper"), 1000, { zdjecia: "Na ramie napis COMMENCAL" }) }, async (app, r, reqs, asks) => { assert.equal(kinds(reqs), "analiza"); assert.equal(asks.length, 1); });
+  await run({ ...S, ai: () => bike(R("Specialized", "Stumpjumper"), 1000, { zdjecia: "Na ramie napis COMMENCAL" }) }, async (app, r, reqs, asks) => { assert.equal(kinds(reqs), "analiza"); assert.equal(asks.length, 1); assert.match(r.krotki_opis, /🏷 Osobne sprawdzenie zdjęć: na ramie „SPECIALIZED”, czyli Specialized Stumpjumper Comp$/); });
+  // w tytule jest Capra, a AI i osobne pytanie widzą Tuesa: bez powtórki, ale dopisek nie twierdzi, że sprzedawca milczy
+  await run({ title: "YT Capra Fully", model: LOOK(), ai: () => bike(TUES, 1450) }, async (app, r, reqs) => { assert.equal(kinds(reqs), "analiza weryfikacja"); assert.match(promptOf(reqs[1]), /=== MODEL ZE ZDJĘĆ — SPRAWDZONY OSOBNO ===\nZdjęcia obejrzał model/); assert.match(r.krotki_opis, /🏷 Model ze zdjęć: YT Tues/); });
 });
 
 const old = (o = {}) => bike(R("nieznana", null), 400, { typ_roweru: "dirt", decyzja: "nie", cena_zakupu_eur: PRICE, fakty: YEAR({ rocznik: 2012, rocznik_zakres: "2010–2013" }), dirt: { marka: "znana", wyglada_staro: true }, widelec: { model: "nieznany", zrodlo: "nieznany" }, ...o });

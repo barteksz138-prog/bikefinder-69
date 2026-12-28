@@ -5448,10 +5448,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // ── v6.91: MODEL ZE ZDJĘĆ ── od chwili odczytania dostaje go każda następna analiza i weryfikacja, razem z wpisem bazy i ściągą generacji tego modelu
     let seenModel = null, seenModelNote = null;
     const kbForModel = (m) => selectKbChunkIds([modelName(m), ...kbTexts], groqType, listing.fullDesc || listing.desc);
+    const adNamesModel = () => !!(knownModelInTitle(listing) || DIRT_MODEL_RE.test(adTxt));
     const useModel = (m) => {
       const name = modelName(m), min = brandMin ? null : brandMinYearOf(name, "", electricHint), ids = kbForModel(m);
       seenModel = modelInText(m, adTxt) ? { ...m, wOgloszeniu: true } : m;
-      seenModelNote = modelAskNote(m, { unnamed: !seenModel.wOgloszeniu, minYear: min ? `Minimalny rocznik dla ${min.model ? "modelu" : "marki"} ${BRAND_NAMES[min.brand] || min.brand}: ${min.year} (decyzja właściciela) — starszy → "nie".${min.hint ? ` ${min.hint}` : ""}` : null });
+      seenModelNote = modelAskNote(m, { unnamed: !seenModel.wOgloszeniu && !adNamesModel(), minYear: min ? `Minimalny rocznik dla ${min.model ? "modelu" : "marki"} ${BRAND_NAMES[min.brand] || min.brand}: ${min.year} (decyzja właściciela) — starszy → "nie".${min.hint ? ` ${min.hint}` : ""}` : null });
       genSheet = genSheetFor(name, "") || (seenModel.wOgloszeniu ? genSheet : null);
       if (!dirtGuide && (m.rodzaj === "dirt" || DIRT_MODEL_RE.test(name))) dirtGuide = true;
       setKb(dirtGuide && !ids.includes("dirt") ? ["dirt", ...ids] : ids);
@@ -6305,7 +6306,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     };
     // ── v6.91: MODEL ZE ZDJĘĆ — kiedy pytać (opis przy MODEL_ASK) ── → "brak" | "marka" | "stary" | "inny" | null
     const modelDoubt = (r) => {
-      if (road || !askPhotos.length || !relayKeyOf("cheapdev") || !(r.cena_zakupu_eur > 0) || r._modelAsked) return null;
+      if (road || !askPhotos.length || !relayKeyOf("cheapdev") || !(r.cena_zakupu_eur > 0)) return null;
       const byAge = ["dirt_stary", "dirt_stary_rok", "stary", "stary_oszac"].includes(r.odrzucenie) && r.fakty?.rocznik_zrodlo !== "podany";
       if (r.typ_roweru === "inny") return dirtGuide && !r.odrzucenie ? "inny" : null;
       if (!MTB_TYPES.includes(r.typ_roweru) || (r.odrzucenie && !byAge)) return null;
@@ -6313,8 +6314,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       // nawet dwa razy droższy rower nie dałby progu zysku → nazwa niczego nie zmieni
       if (!byAge && r.szacowana_sprzedaz_eur > 0 && paidPct(r, r.szacowana_sprzedaz_eur * 2) < minProfitFor(r.cena_zakupu_eur)) return null;
       if (foreignFrameBrand([modelName(r.rower), r.zdjecia].filter(Boolean).join(" · "), `${adTxt}\n${listing.viaNet ? "" : listing.bike || ""}`)) return "marka";
-      // AI nie podała modelu → liczy się, czy ogłoszenie nazywa znany model (tytuł albo wyszukiwanie, które go znalazło)
-      return (modelInText(r.rower, adTxt) ?? !!(knownModelInTitle(listing) || DIRT_MODEL_RE.test(adTxt))) ? null : "brak";
+      return (modelInText(r.rower, adTxt) ?? adNamesModel()) ? null : "brak"; // AI nie podała modelu → liczy się, czy ogłoszenie nazywa jakiś znany
     };
     const askModelPhotos = async (r) => {
       if (photoAskPaused()) { addLog(`ℹ️ Model ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
@@ -6368,12 +6368,14 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           else if (current.decyzja !== "tak") { // „nie” policzone dla innego modelu nie może zostać po cichu
             addLog(`⚠️ Powtórna analiza z modelem ze zdjęć nie powiodła się — przenoszę do niepewnych — ${listing.title}`, "error");
             const why = `na zdjęciach jest ${modelName(m)}, a wycena liczyła ${before ? `„${before}”` : "inny rower"}`;
-            current = { ...current, decyzja: "niepewne", oplaca_sie: false, odrzucenie: null, niepewne_kategoria: "inne", powod_decyzji: why, krotki_opis: `${UNCERTAIN_LABELS.inne} — ${why} i nie udało się jej powtórzyć: ${current.krotki_opis}`, _escalated: true };
+            current = { ...current, decyzja: "niepewne", oplaca_sie: false, odrzucenie: null, niepewne_kategoria: "inne", powod_decyzji: why, krotki_opis: `${UNCERTAIN_LABELS.inne} — ${why} i nie udało się jej powtórzyć: ${current.krotki_opis}` };
           } else addLog(`⚠️ Powtórna analiza z modelem ze zdjęć nie powiodła się — rozstrzygnie weryfikacja — ${listing.title}`, "error");
         }
-        if (!current.modelZdj) { current = { ...current, modelZdj: seenModel }; if (modelZdjText(current)) current.krotki_opis += ` 🏷 Model ze zdjęć: ${modelZdjText(current)}`; } // potwierdzony, bez drugiej analizy
+        if (!current.modelZdj) { // potwierdzony, bez drugiej analizy
+          const txt = modelZdjText({ modelZdj: seenModel });
+          current = { ...current, modelZdj: seenModel, krotki_opis: `${current.krotki_opis}${txt ? ` 🏷 Model ze zdjęć: ${txt}` : doubt === "marka" && m.rama ? ` 🏷 Osobne sprawdzenie zdjęć: na ramie „${m.rama.slice(0, 80)}”, czyli ${modelName(m)}` : ""}` };
+        }
       }
-      current = { ...current, _modelAsked: true };
     }
     // v5.13/v5.14: AI rozpoznało dirta, choć wcześniej na to nie wyglądało → jeszcze raz pierwsza analiza: z wpisem bazy
     // o dirtach, ściągą widelców i WSZYSTKIMI zdjęciami (wcześniej AI wyceniało dirta bez pasm dirtowych i z 4 zdjęć)
