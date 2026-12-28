@@ -148,20 +148,27 @@ await test("widelec seryjny z opisu dotyczy innego roweru (zamiana): po rozpozna
   });
 });
 
-await test("STOP w trakcie powtórnej analizy: po starcie nie płacimy drugi raz ani za pierwszą analizę, ani za pytanie o zdjęcia", async () => {
-  const C = { id: "6911000021", title: "YT Industries Fully Mountainbike", price: PRICE }; let phase = 1, hold = true;
-  const app = await openApp({ cfg: CFG, world: { detail: (id) => ({ desc: DESC, images: 3 }), groq: () => groqResp("full"), model: LOOK(), search: (k) => k === "torque" ? (phase >= 2 ? [A, C] : [A]) : [],
-    ai: async (b) => { if (b.action) return {}; if (ofTitle(b, A.title)) return NO(); if (isRedo(b) && hold) { await new Promise(res => setTimeout(res, 4000)); return bike(TUES, 1000); } return isRedo(b) ? bike(TUES, 1000) : bike(CAPRA, 930); } } });
-  try {
-    await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
-    await app.waitLog(/a wycena liczyła „YT Capra AL Base” — powtarzam analizę/, 40000); await app.stop(); await app.waitStopped(); hold = false;
-    const mine = () => app.st.aiReqs.filter(b => !b.action && ofTitle(b, C.title)), n = mine().length;
-    const q = JSON.parse(await app.ls("ddf_pending")).find(j => j.listing.listingId === C.id); assert.equal(q.firstResult._modelStep.ans.model, "Tues");
-    await app.start(); await app.waitLog(/⏩ Wznawiam od modelu ze zdjęć/, 40000);
-    await app.waitUntil(async () => JSON.parse(await app.ls("ddf_results") || "[]").some(x => x.listing?.listingId === C.id), 40000, "wynik po wznowieniu");
-    const after = mine().slice(n); assert.equal(kinds(after), "powtórka"); assert.equal(app.st.modelReqs.length, 1);
-    const r = JSON.parse(await app.ls("ddf_results")).find(x => x.listing.listingId === C.id).analysis; assert.equal(r.szacowana_sprzedaz_eur, 1000); assert.equal(r.modelZdj.model, "Tues"); assert.ok(!("_modelStep" in r));
-  } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
+await test("STOP w trakcie powtórnej analizy (inny model, dirt rozpoznany przez AI): po starcie nie płacimy drugi raz ani za pierwszą analizę, ani za pytanie o zdjęcia", async () => {
+  const go = async ({ C, typ, model, first, second, log, check }) => {
+    let phase = 1, hold = true, asked = 0;
+    const app = await openApp({ cfg: CFG, world: { detail: (id) => ({ desc: DESC, images: 3 }), groq: (b) => groqResp(/Torque AL alt/.test(JSON.stringify(b)) ? "full" : typ), model, search: (k) => k === "torque" ? (phase >= 2 ? [A, C] : [A]) : [],
+      ai: async (b) => { if (b.action) return {}; if (ofTitle(b, A.title)) return NO(); if (isVer(b)) return second(); if (++asked === 1) return first(); if (hold) await new Promise(res => setTimeout(res, 4000)); return second(); } } });
+    try {
+      await app.start(); await app.waitLog(/Cykl #1 zakończony/); phase = 2;
+      await app.waitLog(log, 40000); await app.stop(); await app.waitStopped(); hold = false;
+      const mine = () => app.st.aiReqs.filter(b => !b.action && !isVer(b) && ofTitle(b, C.title)), n = mine().length;
+      const q = JSON.parse(await app.ls("ddf_pending")).find(j => j.listing.listingId === C.id); assert.equal(q.firstResult._modelStep.ans.pewnosc, 95);
+      await app.start(); await app.waitLog(/⏩ Wznawiam od modelu ze zdjęć/, 40000);
+      await app.waitUntil(async () => JSON.parse(await app.ls("ddf_results") || "[]").some(x => x.listing?.listingId === C.id), 40000, "wynik po wznowieniu");
+      assert.equal(mine().slice(n).length, 1, "po starcie tylko powtórna analiza"); assert.ok(isRedo(mine()[n])); assert.equal(app.st.modelReqs.length, 1);
+      const r = JSON.parse(await app.ls("ddf_results")).find(x => x.listing.listingId === C.id).analysis; assert.ok(!("_modelStep" in r)); await check(r);
+    } finally { await app.stop().catch(() => {}); await app.waitStopped().catch(() => {}); await app.close(); }
+  };
+  await go({ C: { id: "6911000021", title: "YT Industries Fully Mountainbike", price: PRICE }, typ: "full", model: LOOK(), first: () => bike(CAPRA, 930), second: () => bike(TUES, 1000), log: /a wycena liczyła „YT Capra AL Base” — powtarzam analizę/,
+    check: (r) => { assert.equal(r.szacowana_sprzedaz_eur, 1000); assert.equal(r.modelZdj.model, "Tues"); } });
+  const trigger = () => bike(R("Da Bomb", "Trigger"), 650, { typ_roweru: "dirt", cena_zakupu_eur: 600, decyzja: "nie", dirt: { marka: "znana" }, widelec: { model: "nieznany", zrodlo: "nieznany" } });
+  await go({ C: { id: "6911000022", title: "Fahrrad 26 Zoll, schwarz", price: 600 }, typ: "full", model: LOOK({ marka: "Da Bomb", model: "Trigger", rodzaj: "dirt", lata: null }), first: trigger, second: trigger, log: /🔧 Rozpoznano dirta — powtarzam analizę/,
+    check: (r) => { assert.equal(r.typ_roweru, "dirt"); assert.equal(r.modelZdj.model, "Trigger"); assert.equal((r.krotki_opis.match(/Model ze zdjęć/g) || []).length, 1); } });
 });
 
 await test("bez pytania: rower za drogi nawet przy dwa razy wyższej wycenie, brak zdjęć, brak klucza CheapDev", async () => {

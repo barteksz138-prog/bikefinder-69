@@ -6383,9 +6383,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     let photosSeen = photoUrls.length;
     noteConflict(current);
     // ── v6.91: model ze zdjęć, gdy ogłoszenie go nie podaje, AI widzi na ramie inną markę albo dirt odpada jako stary lub inny rower ──
-    const doubt = modelDoubt(current);
+    const pause = () => ({ _aborted: true, _first: { ...current, _modelStep: { ans: modelAns } } }); // po wznowieniu bez płacenia drugi raz za to, co już jest
+    const doubt = current.modelZdj ? null : modelDoubt(current);
+    if (current.modelZdj) useModel(current.modelZdj); // wznowiona już po tym kroku
     if (doubt) {
-      const pause = () => ({ _aborted: true, _first: { ...current, _modelStep: { ans: modelAns } } }); // po wznowieniu bez płacenia drugi raz za to, co już jest
       if (!modelAns) {
         if (cut() || (!(await ensurePhotos(askPhotos, listing.title)) && cut())) return pause();
         modelAns = await askModelPhotos(current);
@@ -6420,9 +6421,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       addDirtKb();
       if (!current.odrzucenie) {
         addLog(`🔧 Rozpoznano dirta — powtarzam analizę z wpisem bazy o dirtach, ściągą widelców${allPhotos.length > 0 ? ` i wszystkimi zdjęciami (${allPhotos.length})` : ""} — ${listing.title}`, "info");
-        if (cut() || (!(await ensurePhotos(askPhotos, listing.title)) && cut())) return { _aborted: true };
+        if (cut() || (!(await ensurePhotos(askPhotos, listing.title)) && cut())) return pause();
         const redo = await attemptAnalysis(firstOv, { ...firstOpts, images: allPhotos.length > 0 ? allPhotos : null, stage: "analiza (dirt)" });
-        if (redo?._aborted || redo?._fatal) return redo;
+        if (redo?._aborted || redo?._fatal) return { ...redo, _first: pause()._first };
         if (redo && !redo._budget) { noteConflict(redo); current = redo; photosSeen = allPhotos.length; }
         else addLog(`⚠️ Powtórna analiza dirta nie powiodła się — zostaje wynik pierwszej próby — ${listing.title}`, "error");
       } else {
