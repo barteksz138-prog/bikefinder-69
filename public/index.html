@@ -1670,7 +1670,7 @@ const feedTermsOf = (b) => {
 // (v6.55: tylko po literze — „Jam 2” nie może złapać „Jam 29”)
 const feedHasWord = (t, w) => t.includes(" " + w + " ") || /\p{L}$/u.test(w) && new RegExp(" " + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+(?:\\.\\d+)? ").test(t);
 // v6.91: dział „Sport & Camping” — kiedy lista była czytana i co z przeglądu starszych ogłoszeń jest zrobione: seen = gotowe frazy, q + page + ids = fraza w toku,
-// jej strona i karty poprzedniej strony, fails = nieudane próby. Postęp zapisany nazwami fraz, więc zmiana zaznaczonych wyszukiwań w trakcie niczego nie gubi.
+// jej strona i karty poprzedniej strony, fails = nieudane próby pod rząd. Fraza jest zapisana z zakresem cen („canyon torque 200-1400”), więc zmiana wyszukiwań albo limitu w trakcie niczego nie gubi.
 const sportStateOf = (fl) => {
   const o = fl?.sportOld && typeof fl.sportOld === "object" ? fl.sportOld : {}, num = (v, d = 0) => Number.isFinite(v) ? v : d, arr = (v) => Array.isArray(v) ? v.filter(x => typeof x === "string") : [];
   return { sportAt: num(fl?.sportAt), sportOld: { seen: arr(o.seen), q: typeof o.q === "string" ? o.q : null, page: num(o.page, 1), ids: arr(o.ids), queued: num(o.queued), fails: o.fails && typeof o.fails === "object" ? o.fails : {}, ...(num(o.done) ? { done: o.done } : {}) } };
@@ -2289,23 +2289,26 @@ const namesModel = (text, model) => { // słowo modelu albo dwa sąsiednie pisan
   const words = modelWords(model), raw = rawModelWords(model), joined = raw.slice(1).map((w, i) => [raw[i], w]).filter(p => p.some(w => words.includes(w))).map(p => p.join(""));
   return [...words, ...joined].some(w => hasModelWord(text, w));
 };
+// Numer w nazwie to inny rower i inna cena: Bruce 1 i 2, Stitched 360 i 720, Stereo 120 i 140, ONE44 i ONE55. Bez kół (27,5), lat i wersji osprzętu z kropką (AL 6.0)
+const nameNumber = (n) => !/^(?:2[4-9]|275|650|700|19\d\d|20\d\d)$/.test(n);
+const modelNumbers = (m) => (String(m || "").replace(/²/g, "2").replace(/\d+[.,]\d+/g, " ").replace(/(\p{L}{2})(?=\d)/gu, "$1 ").match(/(?<![\p{L}\d])\d{1,4}(?![\p{L}\d])/gu) || []).filter(nameNumber);
+const otherNumber = (a, b) => { const na = modelNumbers(a), nb = modelNumbers(b); return na.length > 0 && nb.length > 0 && !na.some(n => nb.includes(n)); };
+// W ogłoszeniu liczy się tylko numer tuż po słowie modelu („Stitched 720”), bo reszta to wymiary, lata i części
+const otherNumberInText = (model, text) => {
+  const after = (t, w) => [...String(t || "").replace(/²/g, "2").matchAll(new RegExp(`(?<![\\p{L}\\d])${w}[\\s.\\-]{0,2}(\\d{1,4})(?![\\p{L}\\d]|[.,]\\d)`, "giu"))].map(x => x[1]).filter(nameNumber);
+  return modelWords(model).filter(w => /^\p{L}+$/u.test(w)).some(w => { const mine = after(model, w), ad = after(text, w); return mine.length > 0 && ad.length > 0 && !mine.some(n => ad.includes(n)); });
+};
 // Czy ogłoszenie nazywa wyceniany model. „Specialized Enduro” to model, choć „enduro” to też typ roweru. null: AI nie podała żadnego modelu
 const modelInText = (rower, text) => {
   const words = modelWords(rower?.model);
   if (!words.length && /speciali[sz]ed/i.test(rower?.marka || "") && /\benduro\b/i.test(rower.model || "")) return /speciali[sz]ed[^\n]{0,40}\benduro\b/i.test(text || "");
-  return words.length ? namesModel(text, rower.model) : null;
+  return words.length ? namesModel(text, rower.model) && !otherNumberInText(rower.model, text) : null;
 };
 const FRAME_BRANDS = { ...KB_BRAND_PATTERNS, ...KB_EMTB_ONLY_PATTERNS, haibike: /\bhaibike\b/i, merida: /\bmerida\b/i, scott: /\bscott\b/i, orbea: /\borbea\b/i, cannondale: /\bcannondale\b/i, rose: /\brose\b/i, bulls: /\bbulls\b/i, mondraker: /\bmondraker\b/i, lapierre: /\blapierre\b/i, kona: /\bkona\b/i, bergamont: /\bbergamont\b/i,
   conway: /\bconway\b/i, stevens: /\bstevens\b/i, liteville: /\bliteville\b/i, rotwild: /\brotwild\b/i, nicolai: /\bnicolai\b/i, pivot: /\bpivot\s+(?:mach|firebird|switchblade|trail|shuttle|phoenix)/i, ibis: /\bibis\b/i, yeti: /\byeti\b/i, bmc: /\bbmc\b/i, ktm: /\bktm\b/i, raymon: /\braymon\b/i, carver: /\bcarver\b/i, scapin: /\bscapin\b/i, saracen: /\bsaracen\b/i, polygon: /\bpolygon\b/i };
 const frameBrands = (t) => Object.keys(FRAME_BRANDS).filter(b => FRAME_BRANDS[b].test(t || ""));
 // Marka z ogłoszenia a to, co AI pisze o zdjęciach („na ramie napis COMMENCAL” przy Specialized): obca marka albo null. Gdy ogłoszenie marki nie podaje, nie ma czego porównać
 const foreignFrameBrand = (aiText, adText) => { const ad = frameBrands(adText); return ad.length ? frameBrands(aiText).find(b => !ad.includes(b)) || null : null; };
-// Numer w nazwie to inny rower i inna cena: Bruce 1 i 2, Stitched 360 i 720, Stereo 120 i 140, ONE44 i ONE55. Bez kół (27,5), lat i wersji osprzętu z kropką (AL 6.0)
-const modelNumbers = (m) => (String(m).replace(/\d+[.,]\d+/g, " ").match(/(?<![\p{L}\d])\d{1,4}(?![\p{L}\d])/gu) || []).filter(n => !/^(?:2[4-9]|275|650|700|19\d\d|20\d\d)$/.test(n));
-const otherNumber = (a, b) => {
-  const na = modelNumbers(a), nb = modelNumbers(b), code = (m) => rawModelWords(m).map(w => bareWord(w).match(/^(\p{L}{3,})(\d+)$/u)).filter(Boolean);
-  return (na.length > 0 && nb.length > 0 && !na.some(n => nb.includes(n))) || code(a).some(x => code(b).some(y => x[1] === y[1] && x[2] !== y[2]));
-};
 const sameModel = (a, b) => {
   const wa = modelWords(a?.model), wb = modelWords(b?.model);
   if (wa.length && wb.length) return (namesModel(b.model, a.model) || namesModel(a.model, b.model)) && !otherNumber(a.model, b.model);
@@ -2315,7 +2318,7 @@ const sameModel = (a, b) => {
 // Odpowiedź → { marka, model, lata: [od, do] | null, pewnosc, rodzaj?, polki?, rama, widelec }; gdy AI nie wie albo nie jest dość pewna: { nieznany: true, rodzaj } albo null
 const normalizeModelAsk = (v) => {
   const o = v && typeof v === "object" ? v : {}, flat = (x, n) => (Array.isArray(x) ? x : x && typeof x === "object" ? Object.values(x) : [x]).filter(y => typeof y === "string" || typeof y === "number").join(", ").trim().replace(/\s+/g, " ").slice(0, n), read = (x, n) => { const t = flat(x, n); return FORK_NOT_READ_RE.test(t) ? "" : t; };
-  const marka = read(o.marka, 40), sure = parseFloat(String(o.pewnosc ?? "").replace(",", ".")) || 0, pewnosc = Math.min(100, Math.max(0, Math.round(sure > 0 && sure <= 1 ? sure * 100 : sure))); // także „90%” i 0.9
+  const marka = read(o.marka, 40), sure = parseFloat(String(o.pewnosc ?? "").replace(",", ".")) || 0, pewnosc = Math.min(100, Math.max(0, Math.round(sure > 0 && sure < 1 && !/%/.test(o.pewnosc) ? sure * 100 : sure))); // także „90%” i 0.9
   const bare = read(o.model, 80).replace(MATERIAL_WORD_RE, " ").replace(/\(\s*[,;/]\s*/g, "(").replace(/\s*[,;/]\s*\)/g, ")").replace(/\(\s*\)|[\s/,;-]+$/g, " ").replace(/\s+/g, " ").trim(), model = marka && bare.toLowerCase().startsWith(marka.toLowerCase()) ? bare.slice(marka.length).trim() : bare;
   const rodzaj = ["dirt", "full", "hardtail", "bmx", "inny"].find(r => flat(o.rodzaj, 20).toLowerCase().startsWith(r));
   if (!(marka || model) || pewnosc < MODEL_ASK.sure) return rodzaj ? { nieznany: true, rodzaj } : null; // rodzaj widać także bez napisów na ramie
@@ -5477,9 +5480,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       seenModelNote = modelAskNote(m, { unnamed: !seenModel.wOgloszeniu && !adNamesModel(), minYear: min ? `Minimalny rocznik dla ${min.model ? "modelu" : "marki"} ${BRAND_NAMES[min.brand] || min.brand}: ${min.year} (decyzja właściciela) — starszy → "nie".${min.hint ? ` ${min.hint}` : ""}` : null });
       genSheet = genSheetFor(name, "") || (seenModel.wOgloszeniu ? genSheet : null);
       setKb(dirtGuide && !ids.includes("dirt") ? ["dirt", ...ids] : ids);
-      // widelec seryjny z opisu dotyczył innego roweru („tausche gegen Rose Bruce 2”)
-      if (stockFork?.src === "opis" && !sameModel(m, { model: stockFork.name })) stockFork = null;
-      if (weakFork?.src === "opis" && !sameModel(m, { model: weakFork.name })) weakFork = null;
+      // widelec seryjny innego roweru, np. z opisu („tausche gegen Rose Bruce 2”); w sporze o sam numer (Bruce 1 czy 2) wygrywa tytuł
+      const notThis = (fork) => !!fork && !!m.model && !(fork.src === "tytul" ? namesModel(fork.name, m.model) : sameModel(m, { model: fork.name }));
+      if (notThis(stockFork)) stockFork = null;
+      if (notThis(weakFork)) weakFork = null;
     };
 
     addLog(`🤖 ${aiName(geminiModel)} (etap 2): analizuję — ${listing.title}${listing.price != null ? ` za ${listing.price}€` : ""} | typ z etapu 1: ${groqType} | baza: ${kbIds.length > 0 ? kbChunkNames(kbIds) : "tylko część ogólna"}`, "info");
@@ -6343,7 +6347,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     const askModelPhotos = async (r) => {
       if (photoAskPaused()) { addLog(`ℹ️ Model ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
       const typ = dirtGuide || r.typ_roweru === "dirt" ? "dirt" : r.typ_roweru === "elektryk_gorski" ? "elektryk_gorski" : "full";
-      const got = await askInTurn({ ...MODEL_ASK, text: modelQuestion(askPhotos.length, typ), photos: askPhotos, stage: "model", name: "Model ze zdjęć", ok: (a) => "marka" in a || "model" in a,
+      const got = await askInTurn({ ...MODEL_ASK, text: modelQuestion(askPhotos.length, typ), photos: askPhotos, stage: "model", name: "Model ze zdjęć", ok: (a) => "marka" in a || "model" in a || "rodzaj" in a,
         without: "oceniam bez tego pytania", pausedInfo: { name: "Model ze zdjęć", then: "oceniam rowery bez tego pytania" } });
       if (!got) return null;
       const m = normalizeModelAsk(got.ans) || { nieznany: true };
@@ -8404,31 +8408,32 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   const sportOldTasks = () => {
     const taken = new Set();
     return [...feedSearchesSel().map(b => [feedTermsOf(b).join(" "), feedPriceOf(b)]), ...(unknownNet ? SPORT_OLD_WORDS.map(w => [w, [UNKNOWN_NET_MIN_EUR, maxBuyPrice]]) : [])]
-      .filter(([q, [lo, hi]]) => q && lo < hi && !taken.has(q) && taken.add(q));
+      .filter(([q, [lo, hi]]) => q && lo < hi && !taken.has(q) && taken.add(q)).map(([q, r]) => ({ phrase: q, lo: r[0], hi: r[1], key: `${q} ${r[0]}-${r[1]}` }));
   };
   const runSportOld = async () => {
     const fl = fastLaneRef.current, so = fl.sportOld;
     if (so.done || !fl.last.sport?.length || pendingRef.current.size > SPORT_OLD_QUEUE_MAX || Date.now() < scrapeBlockedUntilRef.current) return; // najpierw zwykła lista tego działu
     const tasks = sportOldTasks(), searches = feedSearchesSel(), labels = [], later = new Set(); // later: fraza nie odpowiada, wróci w następnym przeglądzie
-    const left = () => tasks.filter(([q]) => !so.seen.includes(q)), finish = (q) => Object.assign(so, { seen: [...so.seen, q], q: null, page: 1, ids: [] });
+    const left = () => tasks.filter(t => !so.seen.includes(t.key)), finish = (key) => Object.assign(so, { seen: [...so.seen, key], q: null, page: 1, ids: [] });
     for (let i = 0; i < SPORT_OLD_BATCH && labels.length < SPORT_OLD_QUEUE_MAX && runningRef.current; i++) { // etap 1 trwa ok. 3 s na ofertę, więc nie za dużo naraz
-      const open = left().filter(([q]) => !later.has(q)), task = open.find(([q]) => q === so.q) || open[0];
+      const open = left().filter(t => !later.has(t.key)), task = open.find(t => t.key === so.q) || open[0];
       if (!task) break;
-      const [phrase, [lo, hi]] = task;
-      if (so.q !== phrase) Object.assign(so, { q: phrase, page: 1, ids: [] });
+      const { phrase, lo, hi, key } = task;
+      if (so.q !== key) Object.assign(so, { q: key, page: 1, ids: [] });
       const r = await readFeedPage(sportUrlOf(so.page, lo, hi, phrase), `${FEED_KIND_NAMES.sport}, starsze: ${phrase}`);
       if (r.stop || isOffline()) break;
       if (r.err) {
         if (feedBlocked(r.err)) break;
-        later.add(phrase);
-        so.fails[phrase] = (so.fails[phrase] || 0) + 1;
-        if (so.fails[phrase] >= SPORT_OLD_TRIES) { addLog(`⚠️ Starsze ogłoszenia z działu „${FEED_KIND_NAMES.sport}”: fraza „${phrase}” ${SPORT_OLD_TRIES} razy bez odpowiedzi (${r.err}) — pomijam ją`, "error"); finish(phrase); }
+        later.add(key);
+        so.fails[key] = (so.fails[key] || 0) + 1;
+        if (so.fails[key] >= SPORT_OLD_TRIES) { addLog(`⚠️ Starsze ogłoszenia z działu „${FEED_KIND_NAMES.sport}”: fraza „${phrase}” ${SPORT_OLD_TRIES} razy bez odpowiedzi (${r.err}) — pomijam ją`, "error"); finish(key); }
         continue;
       }
+      delete so.fails[key];
       const ids = [...new Set(r.cards.map(c => c.listingId))], again = so.page > 1 && ids.every(id => so.ids.includes(id)); // za ostatnią stroną Kleinanzeigen podaje ją drugi raz
       if (!again) for (const c of r.cards) { const label = queueFeedCard(c, searches, { late: true }); if (label) labels.push(label); }
       if (!again && ids.length >= FEED_PAGE_CARDS && so.page < SPORT_OLD_PAGES) Object.assign(so, { page: so.page + 1, ids });
-      else finish(phrase);
+      else finish(key);
     }
     so.queued += labels.length;
     const todo = left().length;

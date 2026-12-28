@@ -93,7 +93,7 @@ await test("Starsze ogłoszenia: raz, frazami wyszukiwań i słowami drugiej sie
   } finally { await app.close(); }
 });
 
-await test("Starsze ogłoszenia: po restarcie od miejsca, w którym stanął, także po zmianie zaznaczonych wyszukiwań; chwilowy błąd nie gubi frazy, a stały nie zatrzymuje przeglądu", async () => {
+await test("Starsze ogłoszenia: po restarcie od miejsca, w którym stanął, także po zmianie zaznaczonych wyszukiwań i limitu ceny; chwilowy błąd nie gubi frazy, a stały nie zatrzymuje przeglądu", async () => {
   const run = async (sportOld, reply, check, o = {}) => {
     const asked = [];
     const feed = (k, n, st, url) => {
@@ -101,19 +101,26 @@ await test("Starsze ogłoszenia: po restarcie od miejsca, w którym stanął, ta
       if (k !== "sportold") return [];
       const [, page, q] = url.match(/(?:seite:(\d+)\/)?preis:\d+:\d+\/([^/]+)\/k0c230/);
       asked.push(`${q} ${page || 1}`);
-      return reply(q, asked.filter(x => x === asked.at(-1)).length) || [];
+      return reply(q, asked.filter(x => x === asked.at(-1)).length, page) || [];
     };
     const app = await openApp({ cfg: cfg(o), test: T, ls: { ddf_scan_state: base(["canyon_torque", "rose_bruce"]), ddf_fast_lane: LANE({ last: { mtb: ["1"], sport: ["1"] }, sportOld }) }, world: { feed, search: () => [], ai: ok } });
     try { await app.start(); await app.waitLog(/działu „Sport & Camping” przejrzane/, 90000); await check(app, asked); await app.stop(); await app.waitStopped(); } finally { await app.close(); }
   };
   // „enduro” nie odpowiada nigdy, „fully” dopiero za trzecim razem
-  await run({ seen: ["canyon torque", "rose the bruce", "dirt"], q: "dirtbike", page: 3, ids: ["1"], queued: 7 }, (q, n) => q === "enduro" || (q === "fully" && n < 3) ? { status: 500 } : [], async (app, asked) => {
+  await run({ seen: ["canyon torque 200-1400", "rose the bruce 200-1400", "dirt 250-1400"], q: "dirtbike 200-1400", page: 3, ids: ["1"], queued: 7 }, (q, n) => q === "enduro" || (q === "fully" && n < 3) ? { status: 500 } : [], async (app, asked) => {
     assert.equal(asked[0], "dirtbike 3", "ta sama strona co przed restartem"); assert.ok(!asked.some(x => /canyon torque|rose the bruce|dirt 1/.test(x)));
     assert.equal(asked.filter(x => x === "fully 1").length, 3); assert.equal(asked.filter(x => x === "enduro 1").length, 6); assert.ok(asked.indexOf("downhill 1") < asked.lastIndexOf("fully 1"), "nieudana fraza czeka na następny przegląd: " + asked.join(", "));
     await app.waitLog(/fraza „enduro” 6 razy bez odpowiedzi \(HTTP 500\) — pomijam ją/); await app.waitLog(/przejrzane: 13 fraz, do analizy trafiło 7\./);
   });
   // właściciel odznaczył w trakcie jedno wyszukiwanie: pozostałe nie przepadają
-  await run({ seen: ["canyon torque"], q: "rose the bruce", page: 1, queued: 0 }, () => [], async (app, asked) => assert.equal(asked[0], "rose the bruce 1"), { selectedBikes: ["rose_bruce"] });
+  await run({ seen: ["canyon torque 200-1400"], q: "rose the bruce 200-1400", page: 1, queued: 0 }, () => [], async (app, asked) => assert.equal(asked[0], "rose the bruce 1"), { selectedBikes: ["rose_bruce"] });
+  // podniósł limit ceny: frazy idą jeszcze raz, od pierwszej strony, bo droższych ofert wcześniej nie było na stronach
+  await run({ seen: ["canyon torque 200-1200"], q: "rose the bruce 200-1200", page: 2, ids: ["1"], queued: 0 }, () => [], async (app, asked) => assert.deepEqual(asked.slice(0, 2), ["canyon torque 1", "rose the bruce 1"]));
+  // pięć błędów pierwszej strony i jeden drugiej to nie sześć pod rząd
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: String(6910500000 + i), title: `Mondraker nr ${i}`, price: 300, cat: 230 }));
+  await run({ seen: ["canyon torque 200-1400", "rose the bruce 200-1400", "dirt 250-1400", "dirtbike 200-1400"], q: "fully 700-1400", page: 1, queued: 0, fails: { "fully 700-1400": 5 } }, (q, nr, page) => q !== "fully" ? [] : !page ? many : nr === 1 ? { status: 500 } : [], async (app, asked) => {
+    assert.ok(asked.filter(x => x === "fully 2").length === 2, "druga strona po błędzie jeszcze raz: " + asked.join(", ")); assert.equal(await app.countLogs(/fraza „fully” 6 razy/), 0);
+  });
 });
 
 await test("Starsze ogłoszenia: wyróżnione ogłoszenie na każdej stronie nie zatrzymuje czytania; powtórzona ostatnia strona tak", async () => {
