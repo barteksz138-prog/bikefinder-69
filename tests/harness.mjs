@@ -61,6 +61,12 @@ export async function scrapeReply(world, st, target) {
 }
 export async function aiReply(world, st, body) {
   if (body.provider === "groq") { st.groqReqs.push(body); return { status: 200, json: world.groq ? world.groq(body, st) : groqResp("full") }; }
+  if (body.provider === "photos") { // v6.90: pobranie zdjęć przed pytaniem do AI; world.photos(body, st) → { wanted, got } albo null, bez niego wszystkie są od razu
+    (st.photoReqs ||= []).push(body);
+    const n = Math.min(body.imageUrls.length, 8);
+    const r = world.photos ? await world.photos(body, st) : { wanted: n, got: n };
+    return r ? { status: 200, json: r } : { abort: true }; // null = serwer nie odpowiedział
+  }
   st.aiReqs.push(body);
   const r = await world.ai(body, st);
   if (r && r.__delay) await new Promise(res => setTimeout(res, r.__delay));
@@ -101,6 +107,7 @@ export async function openApp({ cfg = {}, ls = {}, world, keepContext, test }) {
     }
     if (url.startsWith("http://app.localhost/api/gemini")) {
       const r = await aiReply(world, st, JSON.parse(req.postData()));
+      if (r.abort) return route.abort();
       return route.fulfill({ status: r.status, contentType: "application/json", body: JSON.stringify(r.json) }).catch(() => {});
     }
     if (url.startsWith("http://app.localhost/api/siec")) { // v6.84: world.net(st) → czy jest internet; bez niego 404, jak na Vercelu i starszym serwerze

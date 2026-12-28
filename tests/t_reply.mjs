@@ -27,7 +27,7 @@ async function setup() {
   const fetchImpl = async (url, o = {}) => {
     const c = { url: String(url).replace("https://discord.com/api/v10", ""), method: o.method, body: typeof o.body === "string" ? JSON.parse(o.body) : o.body };
     w.calls.push(c);
-    const special = w.discord?.(c); if (special) return { ok: special.status < 300, status: special.status, headers: new Headers(), json: async () => special.json ?? {} };
+    const special = w.discord?.(c) || (c.url === "/users/@me/channels" ? { status: 403 } : null); if (special) /* v6.90: wyłączone wiadomości prywatne; rozmowę na priv sprawdza t_notify.mjs */ return { ok: special.status < 300, status: special.status, headers: new Headers(), json: async () => special.json ?? {} };
     const json = c.method === "POST" && /^\/channels\/\d+\/messages$/.test(c.url) ? { id: String(523456789012345600n + BigInt(++w.n)), channel_id: c.url.split("/")[2] } : {};
     return { ok: true, status: 200, headers: new Headers(), json: async () => json };
   };
