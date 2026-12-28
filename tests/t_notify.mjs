@@ -110,13 +110,14 @@ await test("Limit Discorda przy zakładaniu: czeka tyle, ile każe, i kończy; k
 await test("Nowe powiadomienia nie trafią do szerszego grona: kanał o tej nazwie widoczny dla innych, niewidoczny wzór, zakaz czytania historii", async () => {
   // kanał o właściwej nazwie już jest, ale widzą go wszyscy: bot go nie bierze i mówi, co zrobić
   const open = { id: "843456789012345678", type: 0, name: "do-negocjacji", parent_id: CAT, permission_overwrites: [] }, d = discord({ extra: [open] }), k = maker(d), res = await k.create();
-  assert.equal(res.ok, false); assert.equal(k.get("nego"), null); assert.equal(res.made.length, 4); assert.match(res.failed[0].error, /widzi go więcej osób niż kanał obok/); assert.equal(d.posts.filter((p) => p.channel_id === open.id).length, 0);
+  assert.equal(res.ok, false); assert.equal(k.get("nego"), null); assert.equal(res.made.length, 4); assert.match(res.failed[0].error, /widzą go inne osoby niż kanał obok/); assert.equal(d.posts.filter((p) => p.channel_id === open.id).length, 0);
   // te same osoby widzą, różni się co innego (np. bot nie mógł przepisać wszystkiego): kanał jest dobry
   const same = { ...open, permission_overwrites: [{ id: BOT_ROLE, type: 0, allow: String(VIEW | SEND), deny: "0" }, { id: GUILD, type: 0, allow: "0", deny: String(VIEW) }] }, d2 = discord({ extra: [same] }), k2 = maker(d2); assert.deepEqual((await k2.create()).found, ["nego"]); assert.equal(k2.get("nego"), open.id);
-  // jedna osoba ma w nim dodatkowe pozwolenie na czytanie historii; węższy kanał jest w porządku
+  // jedna osoba ma w nim dodatkowe pozwolenie na czytanie historii, jedna go nie widzi (przestałaby dostawać powiadomienia); ktoś bez historii to nie przeszkoda
   const quietAll = RULES.map((o) => (o.id === GUILD ? { ...o, deny: String(VIEW | HISTORY) } : o)), one = (extra) => ({ ...open, permission_overwrites: [...quietAll, ...extra] }), like = { permission_overwrites: quietAll };
   assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: String(HISTORY), deny: "0" }])] })).create()).failed.map((f) => f.kind), ["nego"]);
-  assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: "0", deny: String(VIEW) }])] })).create()).found, ["nego"]);
+  assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: "0", deny: String(VIEW) }])] })).create()).failed.map((f) => f.kind), ["nego"]);
+  assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: "0", deny: String(HISTORY) }])] })).create()).found, ["nego"]);
   // bot nie widzi kanału „na granicy”: nie bierze wzoru z kanału okazji, który mogą widzieć wszyscy
   const d3 = discord({ like: { permission_overwrites: [] } }); d3.channels.splice(d3.channels.findIndex((c) => c.id === NEAR), 1); const r3 = await maker(d3).create();
   assert.deepEqual(r3.failed.map((f) => f.kind), ["nego", "fault"]); assert.match(r3.failed[0].error, /nie widzę kanału „na granicy”/); assert.deepEqual(r3.made, ["olx", "list", "sell"]);
@@ -383,7 +384,11 @@ await test("Cofnięte uprawnienia: przypomnienie nie otwiera rozmowy na priv na 
   const w = await setup(); await w.publish(); w.svc.deals.setAllowed(MATE.user.id, true); await w.click("deal:wrote:" + LID, MATE); w.svc.deals.setAllowed(MATE.user.id, false);
   w.t += REMIND_AFTER + MIN; await w.svc.deals.tick(); assert.equal(w.inDm(MATE).length, 1, "tylko dawna karta"); assert.equal(w.rec().dm, null); assert.match(w.on(DEAL).at(-1).body.content, /<@700000000000000002> minęła doba/);
   assert.match((await w.dm("deal:replied:" + LID, MATE)).data.content, /Statusy i transport ustawia właściciel/); assert.equal(w.rec().status, "wrote");
-  w.svc.deals.setAllowed(MATE.user.id, true); await w.click("deal:replied:" + LID, MATE); assert.equal(w.inDm(MATE).length, 2);
+  const [card] = w.inDm(MATE); w.svc.deals.setAllowed(MATE.user.id, true); await w.svc.deals.tick(); assert.equal(w.inDm(MATE).length, 1, "wraca ta sama karta"); assert.equal(w.rec().dm.id, card.id); assert.ok(w.edits(card.id).length > 0);
+  assert.equal((await w.dm("deal:replied:" + LID, MATE)).type, 7); assert.equal(w.rec().status, "replied"); assert.equal(w.inDm(MATE).length, 1);
+  // cofnięte, a potem kliknięcie zarządzającego na serwerze: też ta sama karta; gdy rower prowadzi już ktoś inny, dawna karta nie wraca
+  const v = await setup(); await v.publish(); await v.click("deal:take:" + LID); const mine = v.rec().dm.id; v.svc.deals.setAllowed(OWNER.user.id, false); assert.equal(v.rec().dm, null); await v.click("deal:wrote:" + LID); assert.equal(v.rec().dm.id, mine); assert.equal(v.inDm(OWNER).length, 1);
+  v.svc.deals.setAllowed(MATE.user.id, true); await v.click("deal:take:" + LID); await v.click("deal:take:" + LID); await v.click("deal:take:" + LID, MATE); const his = v.rec().dm.id; v.svc.deals.setAllowed(MATE.user.id, false); await v.click("deal:wrote:" + LID); assert.notEqual(v.rec().dm.id, his); v.svc.deals.setAllowed(MATE.user.id, true); assert.equal(v.rec().dm.uid, OWNER.user.id);
 });
 
 console.log(results.join("\n"));
