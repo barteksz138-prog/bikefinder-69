@@ -110,9 +110,13 @@ await test("Limit Discorda przy zakładaniu: czeka tyle, ile każe, i kończy; k
 await test("Nowe powiadomienia nie trafią do szerszego grona: kanał o tej nazwie widoczny dla innych, niewidoczny wzór, zakaz czytania historii", async () => {
   // kanał o właściwej nazwie już jest, ale widzą go wszyscy: bot go nie bierze i mówi, co zrobić
   const open = { id: "843456789012345678", type: 0, name: "do-negocjacji", parent_id: CAT, permission_overwrites: [] }, d = discord({ extra: [open] }), k = maker(d), res = await k.create();
-  assert.equal(res.ok, false); assert.equal(k.get("nego"), null); assert.equal(res.made.length, 4); assert.match(res.failed[0].error, /widzą go inne osoby niż kanał obok/); assert.equal(d.posts.filter((p) => p.channel_id === open.id).length, 0);
+  assert.equal(res.ok, false); assert.equal(k.get("nego"), null); assert.equal(res.made.length, 4); assert.match(res.failed[0].error, /widzi go więcej osób niż kanał obok/); assert.equal(d.posts.filter((p) => p.channel_id === open.id).length, 0);
   // te same osoby widzą, różni się co innego (np. bot nie mógł przepisać wszystkiego): kanał jest dobry
   const same = { ...open, permission_overwrites: [{ id: BOT_ROLE, type: 0, allow: String(VIEW | SEND), deny: "0" }, { id: GUILD, type: 0, allow: "0", deny: String(VIEW) }] }, d2 = discord({ extra: [same] }), k2 = maker(d2); assert.deepEqual((await k2.create()).found, ["nego"]); assert.equal(k2.get("nego"), open.id);
+  // jedna osoba ma w nim dodatkowe pozwolenie na czytanie historii; węższy kanał jest w porządku
+  const quietAll = RULES.map((o) => (o.id === GUILD ? { ...o, deny: String(VIEW | HISTORY) } : o)), one = (extra) => ({ ...open, permission_overwrites: [...quietAll, ...extra] }), like = { permission_overwrites: quietAll };
+  assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: String(HISTORY), deny: "0" }])] })).create()).failed.map((f) => f.kind), ["nego"]);
+  assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: "0", deny: String(VIEW) }])] })).create()).found, ["nego"]);
   // bot nie widzi kanału „na granicy”: nie bierze wzoru z kanału okazji, który mogą widzieć wszyscy
   const d3 = discord({ like: { permission_overwrites: [] } }); d3.channels.splice(d3.channels.findIndex((c) => c.id === NEAR), 1); const r3 = await maker(d3).create();
   assert.deepEqual(r3.failed.map((f) => f.kind), ["nego", "fault"]); assert.match(r3.failed[0].error, /nie widzę kanału „na granicy”/); assert.deepEqual(r3.made, ["olx", "list", "sell"]);
@@ -156,7 +160,7 @@ async function setup({ t0 = Date.UTC(2026, 11, 23, 11, 0), opts = {} } = {}) {
   const w = { t: t0, d: discord(opts), page: adPage(), dir: tmp(), hooks: [], logs: [] };
   const fetchImpl = async (url, o = {}) => {
     const route = String(url).replace("https://discord.com/api/v10", ""), body = typeof o.body === "string" ? JSON.parse(o.body) : o.body;
-    if (/^\/(interactions|webhooks)\//.test(route)) { if (w.lost) throw new Error("fetch failed"); w.hooks.push({ method: o.method, url: route, body }); return answer(200, { id: "1" }); }
+    if (/^\/(interactions|webhooks)\//.test(route)) { if (w.lost) throw new Error("fetch failed"); w.onHook?.(); w.hooks.push({ method: o.method, url: route, body }); return answer(200, { id: "1" }); }
     return w.d.rest(o.method, route, body);
   };
   class WS { constructor() {} send() {} close() {} }
@@ -347,7 +351,7 @@ await test("Stare sprawdzenie ogłoszenia nie zmienia nowego alertu, a przypomni
   await w.svc.deals.tick(); assert.equal(w.rec().ad, null); assert.ok(w.rec().nextCheckAt > w.t); assert.equal(w.rec().status, null); assert.equal(w.d.posts.filter((p) => /DO NEGOCJACJI/.test(JSON.stringify(p.body))).length, 0);
   // dwa zaległe przypomnienia: gdy wysyła się pierwsze, przy drugim rowerze ktoś jeszcze raz klika „Napisałem”
   const v = await setup(), L2 = "6900000002"; await v.publish(); await v.publish({ noticeId: "x2", evaluation: { url: LINK.replace(LID, L2), title: "Drugi", verdict: "approved", model: "m", reason: "r", category: "full", priceEur: 1200 } });
-  const me = { id: OWNER.user.id, name: "Szef" }; await v.click("deal:wrote:" + LID); v.svc.deals.act(L2, "wrote", me); await v.svc.deals.syncDm(v.svc.deals.get(L2), true); v.t += REMIND_AFTER + MIN; const { rest } = v.d;
+  const me = { id: OWNER.user.id, name: "Szef" }; await v.click("deal:wrote:" + LID); v.svc.deals.act(L2, "wrote", me); await v.svc.deals.syncDm(v.svc.deals.get(L2)); v.t += REMIND_AFTER + MIN; const { rest } = v.d;
   v.d.rest = async (...a) => { if (a[0] === "POST" && /inęła doba/.test(a[2]?.content || "")) { v.d.rest = rest; v.svc.deals.act(L2, "wrote", me); } return rest(...a); };
   await v.svc.deals.tick(); assert.equal(v.inDm(OWNER).filter((p) => /inęła doba/.test(p.body.content)).length, 1); assert.ok(v.svc.deals.get(L2).remindAt > v.t + 20 * HOUR);
 });
@@ -357,12 +361,19 @@ await test("Discord przyjął kartę, ale odpowiedź zginęła: ponowienie po mi
   await w.click("deal:take:" + LID); assert.equal(w.rec().dm, null); w.t += 2 * MIN; await w.svc.deals.tick();
   const [a, b] = w.inDm(OWNER).map((p) => p.body); assert.ok(a.nonce && a.nonce.length <= 25 && a.enforce_nonce); assert.equal(a.nonce, b.nonce); assert.ok(w.edits(w.rec().dm.id).length >= 1);
   await w.click("deal:take:" + LID); w.t += MIN; await w.click("deal:take:" + LID); assert.equal(w.inDm(OWNER).length, 2, "zwolniony i wzięty znowu: ta sama karta");
+  // zamiast czekać na zegar, klika po 15 sekundach „Napisałem”: znacznik jest ten sam
+  const v = await setup(); await v.publish(); const send = v.d.rest; v.d.rest = async (...a) => { const r = await send(...a); if (a[1] === `/channels/${DM}/messages`) { v.d.rest = send; throw new Error("socket hang up"); } return r; };
+  await v.click("deal:take:" + LID); v.t += 15000; await v.click("deal:wrote:" + LID); const two = v.inDm(OWNER).map((p) => p.body.nonce); assert.equal(two.length, 2); assert.equal(two[0], two[1]);
 });
 
 await test("Cofnięcie uprawnień jest ważniejsze od kliknięcia, które czekało w kolejce", async () => {
   const w = await setup(); await w.publish(); w.svc.deals.setAllowed(MATE.user.id, true); const { rest } = w.d;
-  w.svc.deals.act(LID, "wrote", { id: MATE.user.id, name: "kolega" }); const job = w.svc.deals.syncDm(w.rec(), true); w.svc.deals.setAllowed(MATE.user.id, false); await job;
-  assert.equal(w.inDm(MATE).length, 0); assert.equal(w.svc.deals.dmLead(w.rec(), MATE.user.id), false);
+  // cofnięte, gdy odpowiedź na kliknięcie szła jeszcze do Discorda
+  w.onHook = () => { w.onHook = null; w.svc.deals.setAllowed(MATE.user.id, false); }; await w.click("deal:wrote:" + LID, MATE);
+  assert.equal(w.rec().status, "wrote"); assert.equal(w.inDm(MATE).length, 0); assert.equal(w.svc.deals.dmLead(w.rec(), MATE.user.id), false); w.t += 2 * MIN; await w.svc.deals.tick(); assert.equal(w.inDm(MATE).length, 0);
+  // przywrócone po godzinie: karta przychodzi bez klikania, a przypomnienie idzie na priv
+  w.t += HOUR; w.svc.deals.setAllowed(MATE.user.id, true); await w.svc.deals.tick(); assert.equal(w.inDm(MATE).length, 1); assert.equal(w.svc.deals.dmLead(w.rec(), MATE.user.id), true);
+  w.t += REMIND_AFTER; await w.svc.deals.tick(); assert.match(w.inDm(MATE).at(-1).body.content, /Minęła doba/); assert.equal(w.on(DEAL).length, 1);
   // cofnięte w trakcie samej wysyłki
   const v = await setup(); await v.publish(); v.svc.deals.setAllowed(MATE.user.id, true); const send = v.d.rest; v.d.rest = async (...a) => { const r = await send(...a); if (a[1] === `/channels/9${MATE.user.id.slice(1)}/messages`) v.svc.deals.setAllowed(MATE.user.id, false); return r; };
   await v.click("deal:wrote:" + LID, MATE); assert.equal(v.svc.deals.dmLead(v.rec(), MATE.user.id), false); assert.equal(v.rec().dm, null); assert.ok(rest);
