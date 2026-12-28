@@ -13,7 +13,7 @@ Wymagany Node.js 22 lub nowszy (aktualna wersja LTS ze strony nodejs.org).
 3. Zakładka **General Information**: pole **Interactions Endpoint URL** zostaw **puste**. Gdy jest wypełnione, kliknięcia nie dotrą do laptopa.
 4. Zakładka **OAuth2 → URL Generator**:
    - zaznacz zakresy `bot` i `applications.commands`;
-   - w uprawnieniach zaznacz: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files i Manage Channels (Manage Channels jest potrzebne tylko do kanałów-liczników);
+   - w uprawnieniach zaznacz: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files i Manage Channels (Manage Channels jest potrzebne do osobnych kanałów powiadomień i do kanałów-liczników);
    - otwórz wygenerowany link i dodaj bota na swój serwer.
 
 ## 2. Skopiuj ID
@@ -46,20 +46,44 @@ Pod każdą okazją i ofertą „na granicy” (także szosą) są rzędy przyci
 - **🙋 Biorę**, **✉️ Napisałem**, **💬 Odpisał**, **✅ Kupiłem**, **❌ Odpadło**: status i imię widać w tej samej wiadomości. Drugie kliknięcie „Biorę” zwalnia rower. „Kupiłem” pyta o cenę, „Odpadło” o powód.
 - **Kto może klikać:** osoby z uprawnieniem **Zarządzanie serwerem** oraz osoby dodane komendą `/ustaw osoba kto:@ktoś` (cofnięcie: `moze:False`). Roweru, który prowadzi ktoś inny, nie da się przejąć, chyba że ma się Zarządzanie serwerem.
 - **👀 Ogłoszenie:** bot zagląda do ogłoszenia po 15 minutach, 1, 6 i 24 godzinach i dopisuje, czy wisi, jest zarezerwowane albo usunięte oraz czy zmieniła się cena. Rower, który ktoś prowadzi, sprawdza potem co 12 godzin przez tydzień.
-- **⏰ Przypomnienie:** doba po „Napisałem” bez „Odpisał” daje jedno przypomnienie z gotowym ponowieniem po niemiecku. W nocy (22–8) i przy usuniętym ogłoszeniu nie przychodzi.
+- **⏰ Przypomnienie:** doba po „Napisałem” bez „Odpisał” daje jedno przypomnienie z gotowym ponowieniem po niemiecku. Od v6.90 przychodzi na priv (patrz „Rozmowa na priv”). W nocy (22–8) i przy usuniętym ogłoszeniu nie przychodzi.
 - **✉️ Wiadomość do sprzedawcy** jest gotowa do skopiowania w każdej okazji. Od v6.63 zaczyna się od pytania o rzecz, której nie ma w opisie (np. kiedy był serwis widelca), więc kolejne wiadomości różnią się od siebie. Sposób płatności, miejscowość dostawy i podpis ustawia się w skanerze: **Ustawienia → Discord → Wiadomości do sprzedawcy i transport**. Przelew natychmiastowy wymaga konta z przelewami SEPA Instant w euro.
 
 - **📋 Wiadomość (v6.64):** wysyła tylko Tobie sam tekst do sprzedawcy, bez ramki. W aplikacji na iPhonie tekstu z ramki nie da się skopiować, a tu wystarczy przytrzymać wiadomość i wybrać „Kopiuj tekst”. Tak samo działają **📋 Ponowienie** pod przypomnieniem oraz **📋 Zapytanie** i **📝 Post na Facebooka** w transporcie.
 
-- **🤝 Do negocjacji (v6.62):** oferta „na granicy”, której nikt nie wziął i która dalej wisi, wraca po 3, 7 i 14 dniach z trochę wyższą kwotą w gotowej wiadomości, najwyżej do „opłaca się do”. Najwyżej 5 dziennie, między 8:00 a 20:00. Wyłącznik jest w tych samych ustawieniach co sposób płatności.
+- **🤝 Do negocjacji (v6.62):** oferta „na granicy”, której nikt nie wziął i która dalej wisi, wraca po 3, 7 i 14 dniach z trochę wyższą kwotą w gotowej wiadomości, najwyżej do „opłaca się do”. Najwyżej 5 dziennie, między 8:00 a 20:00, na kanał 🤝 do-negocjacji (v6.90). Wyłącznik jest w tych samych ustawieniach co sposób płatności.
 
 - **🔧 Do naprawy (v6.63):** usterki z ogłoszenia, cena części z tabeli i czas pracy. Zysk w alercie jest już po odjęciu części. Kwoty zmieniasz w skanerze: **Ustawienia → Zysk i budżet → Koszty napraw**.
 
 - **🔧 Usterki (v6.65):** przycisk jest pod rowerem, w którym coś jest do zrobienia. Pokazuje tylko Tobie możliwe przyczyny od najtańszej, z kosztem i sposobem rozpoznania na odległość. **📋 Pytanie do sprzedawcy** daje gotowy tekst po niemiecku.
 
-- **🎲 Usterka do wyjaśnienia (v6.65):** elektryk z niesprawnym silnikiem, który opłaca się, jeśli wystarczy serwis, a nie opłaca się z nowym silnikiem. Przychodzi na kanał „na granicy” z dwoma zyskami i ceną bezpieczną w obu przypadkach. Wiadomość do sprzedawcy to samo pytanie o silnik, bez proponowania ceny. Gdy rower opłaca się nawet z nowym silnikiem, przychodzi jako zwykła okazja z dopiskiem „(silnik nie działa)”.
+- **🎲 Usterka do wyjaśnienia (v6.65):** elektryk z niesprawnym silnikiem, który opłaca się, jeśli wystarczy serwis, a nie opłaca się z nowym silnikiem. Przychodzi na kanał 🎲 usterka-do-wyjaśnienia (v6.90, bez niego na „na granicy”) z dwoma zyskami i ceną bezpieczną w obu przypadkach. Wiadomość do sprzedawcy to samo pytanie o silnik, bez proponowania ceny. Gdy rower opłaca się nawet z nowym silnikiem, przychodzi jako zwykła okazja z dopiskiem „(silnik nie działa)”.
 
 Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc także przy zamkniętej karcie skanera.
+
+## Osobne kanały powiadomień (v6.90)
+
+Każde powiadomienie, które bot wysyła sam z siebie, ma swój kanał:
+
+| Kanał | Co przychodzi | Obok kanału |
+|---|---|---|
+| 🤝 do-negocjacji | oferta „na granicy”, która dalej wisi po 3, 7 i 14 dniach | na granicy |
+| 🎲 usterka-do-wyjaśnienia | elektryk z niesprawnym silnikiem, opłacalny po samym serwisie | na granicy |
+| ⌛ olx-wygasa | wystawiony rower wisi od 27 dni, a OLX zdejmuje ogłoszenie po 30 | okazje |
+| 📦 rower-stoi | kupiony rower, którego po 14 dniach nikt nie wystawił | okazje |
+| 📉 długo-wisi | rower wystawiony od 60 dni | okazje |
+
+- **Zakładanie:** `/ustaw kanaly` (tylko zarządzający) albo przycisk **Załóż brakujące kanały** w skanerze: Ustawienia → Discord. Bot tworzy je w tej samej kategorii co kanał obok, z tymi samymi uprawnieniami i w tym samym stylu nazwy. Potrzebuje uprawnienia **Zarządzanie kanałami**: Ustawienia serwera → Role → rola bota.
+- **Inny kanał:** `/ustaw kanal rodzaj:… kanal:#…`. Nazwę i miejsce kanału możesz zmienić na Discordzie, bo bot pamięta jego numer.
+- Skasowany kanał przestaje się liczyć: powiadomienie wraca na dawne miejsce, a `/ustaw kanaly` założy go od nowa.
+- Numery kanałów: `data/discord-kanaly.json` na laptopie.
+
+## Rozmowa na priv (v6.90)
+
+- Po **🙋 Biorę**, **✉️ Napisałem**, **💬 Odpisał** albo **✅ Kupiłem** bot wysyła Ci kartę tego roweru na priv. Są pod nią te same przyciski: statusy, 🔤 Przetłumacz, 🚚 Transport, 🔧 Usterki. Odpowiedzi zostają w tej rozmowie, a status zmienia się też na kanale.
+- **⏰ Przypomnienie** po dobie przychodzi na priv, pod kartą roweru.
+- Gdy masz wyłączone wiadomości prywatne z tego serwera, bot powie Ci, jak je włączyć (nazwa serwera → Ustawienia prywatności → Wiadomości prywatne), a do tego czasu wszystko zostaje na kanale. Dla takich przypomnień można wskazać osobny kanał: `/ustaw kanal rodzaj:⏰ sprzedawca nie odpisał`.
+- Na priv status zmienia tylko osoba, która prowadzi ten rower. Gdy przejmie go ktoś inny, karta na priv to pokaże. Cofnięcie uprawnień (`/ustaw osoba … moze:False`) kończy też rozmowę na priv.
 
 ## Tłumacz rozmowy (v6.64)
 
@@ -86,7 +110,7 @@ Sprawdzanie ogłoszeń i przypomnienia działają w serwerze na laptopie, więc 
 - **💰 Sprzedane:** zysk w miesiącu i roku, marża (zysk podzielony przez koszt, jak w arkuszu), średni czas od kupna do sprzedaży. Od trzech rowerów z alertów także przeciętna pomyłka wycen skanera.
 - **📄 Plik CSV:** pierwsze 11 kolumn w tej samej kolejności co w arkuszu „Dziennik sprzedaży rowerów”, więc da się je wkleić.
 - **Kwoty:** poniżej 1600 bez waluty to euro, od 1600 złotówki; „900 zł” albo „2500 €” rozstrzyga samo. Koszty można dodać: „300+150”. **Daty:** „20.12”, „1 grudnia”, „wczoraj”, „3 dni temu” albo puste, czyli dziś.
-- **Przypomnienia:** po 14 dniach od kupna albo dojazdu bez „Wystawiony” (potem co tydzień) i po 60 dniach od wystawienia bez „Sprzedany” (potem co miesiąc), najwyżej 4 na etap, od 8:00 do 21:00. Po każdej zmianie wpisu jest tydzień spokoju, po nowej cenie miesiąc. Rower z alertu przypomina się na kanale, na którym był alert, dodany ręcznie na kanale okazji.
+- **Przypomnienia:** po 14 dniach od kupna albo dojazdu bez „Wystawiony” (potem co tydzień) i po 60 dniach od wystawienia bez „Sprzedany” (potem co miesiąc), najwyżej 4 na etap, od 8:00 do 21:00. Po każdej zmianie wpisu jest tydzień spokoju, po nowej cenie miesiąc. Każde ma swój kanał (v6.90). Bez niego rower z alertu przypomina się na kanale, na którym był alert, a dodany ręcznie na kanale okazji.
 - **📝 Ogłoszenie (v6.68):** wpisujesz, co zrobione, jakie są wady i ile ma przebiegu, a resztę bot zna z alertu i z niemieckiego opisu. Dostajesz pasmo z cennika, propozycję ceny z zapasem na targowanie, zysk przy tej cenie, listę zdjęć do zrobienia i pytania, które na pewno zada kupujący. Tytuł i opis przychodzą osobno, gotowe do skopiowania. Bot ostrzega, gdy w tekście jest liczba albo część, której nie ma w danych, a gdy AI przemilczy pękniętą albo naprawianą ramę, sam dopisuje o tym zdanie. Gotowe ogłoszenie zostaje przy rowerze; drugie kliknięcie pokazuje je bez pytania AI, a **✏️ Popraw dane** pisze je od nowa. Karta skanera musi być otwarta.
 - **OLX po 30 dniach (v6.68):** 27 dni od „Wystawiony” bot przypomina, że OLX zdejmie ogłoszenie. **✅ Przedłużone** liczy następne 30 dni, **🔁 Przedłuża się samo** wyłącza to przypomnienie (włączysz je z powrotem przyciskiem **🔔 Przypominaj o OLX** przy rowerze).
 - **Kto co widzi:** osoba z uprawnieniem **Zarządzanie serwerem** cały magazyn, osoba dodana komendą `/ustaw osoba` tylko rowery, które sama kupiła. Kwoty są wyłącznie w prywatnych wiadomościach. Na kanale przypomnienie podaje tytuł ogłoszenia (albo nazwę wpisaną ręcznie, bez kwot) i liczbę dni.
@@ -156,7 +180,7 @@ Wiadomości idą na kanał problemów: przez bota, a gdy bot jest wyłączony, n
 ## Jeden panel, statystyki dnia i migawki ogłoszeń (v6.46)
 
 - **Jeden panel:** `/panel` w dowolnym kanale pokazuje przyciski **Sprawdź rower**, **🔤 Przetłumacz**, **🧭 Odbiory**, **📦 Magazyn** (od v6.67), a niżej **💡 Napisz do Claude** i **Pobierz dane**. „Pobierz dane” działa tylko dla osób z uprawnieniem Zarządzanie serwerem. Stare panele działają dalej. Żeby mieć nowy układ, wpisz `/panel` jeszcze raz.
-- **`/ustaw kanal rodzaj:…`** (tylko zarządzający; opcjonalnie `kanal:` — domyślnie ten, w którym piszesz):
+- **`/ustaw kanal rodzaj:…`** (tylko zarządzający; opcjonalnie `kanal:` — domyślnie ten, w którym piszesz). Kanały powiadomień opisuje „Osobne kanały powiadomień”, a statystyki to:
   - **Statystyki dnia:** w tym kanale bot trzyma jedną wiadomość na dzień: nowe ogłoszenia, sprawdzone, okazje, na granicy, niepewne i odrzucone. Wiadomość jest aktualizowana na bieżąco, mniej więcej co minutę. Następnego dnia powstaje nowa, a poprzednie zostają.
   - **Licznik: sprawdzone rowery** i **Licznik: wysłane okazje:** bot zmienia nazwę kanału, np. „🔍 Sprawdzono dziś: 123” albo „🔥 Okazje dziś: 4”. Discord pozwala zmienić nazwę najwyżej 2 razy na 10 minut, więc licznik w nazwie odświeża się co około 10 minut. Najlepiej użyć kanałów głosowych, bo zachowują spacje i wielkie litery. Bot potrzebuje do tego uprawnienia **Zarządzanie kanałami** (Manage Channels) w tych kanałach.
 - **Szosy i gravele:** oferty niepewne i „na granicy” idą tylko na kanał szos, a nie na kanał niepewnych ani „na granicy”.

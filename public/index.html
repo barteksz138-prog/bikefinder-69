@@ -2882,7 +2882,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.89 (2026-12-27)";
+const APP_VERSION = "v6.90 (2026-12-28)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -2948,6 +2948,8 @@ REGUŁY:
 - "wyglada_staro": true tylko gdy na zdjęciach widać co najmniej dwie cechy starego roweru (sprzed ok. 2012): hamulce szczękowe V-brake albo mocowania pod nie, przednia przerzutka lub kilka tarcz z przodu, cienkie lagi widelca (ok. 28–30 mm) z kołem na szybkozamykacz, wąska kierownica z długim mostkiem, wyraźna korozja albo odpryski lakieru i wyblakłe naklejki. Bez zdjęć albo przy wątpliwości → false.
 - Marka nieznana + widelec nierozpoznany + "wyglada_staro": true → program odrzuca rower (decyzja właściciela).
 - Pole "widelec" w odpowiedzi: marka i model + źródło ("napis" na zdjęciu / "opis" / "wyglad" / "seryjny" — przyjęty według WIDELEC SERYJNY / "nieznany").`;
+const PHOTO_RETRY_MS = [15000, 45000], PHOTO_ENOUGH = 0.7; // v6.90: gdy pobrało się mniej niż 70% zdjęć, czekamy i próbujemy jeszcze dwa razy
+const photosWanted = (n) => Math.ceil(n * PHOTO_ENOUGH);
 const MAX_PHOTOS_ALL = 20;     // górny limit "wszystkich zdjęć" (Claude przyjmuje do 20 zdjęć bez dodatkowych ograniczeń rozmiaru)
 const DETAILS_WAIT_MAX_MS = 2 * 60 * 60 * 1000;  // ile czekać na pełny opis (blokada / błąd strony), zanim ocenimy z fragmentu
 const DETAILS_MAX_AGE_MS = 30 * 60 * 1000;      // oferta czekająca dłużej niż 30 min: przed analizą/wysyłką pobieramy stronę ponownie (cena, dostępność)
@@ -3140,6 +3142,7 @@ function App() {
   const setBuyerField = (k, v) => setBuyer(prev => cleanBuyer({ ...prev, [k]: v }));
   const setBotField = (k, v) => setDiscordBot(prev => ({ ...prev, [k]: v }));
   const [botStatus, setBotStatus] = useState(null);
+  const [notifyCh, setNotifyCh] = useState(null); // v6.90: osobne kanały powiadomień — stan trzyma serwer (data/discord-kanaly.json)
   const bridgeChannelsRef = useRef({ near: false, uncertain: false });
   const bridgeNextPollRef = useRef(0);
   const discordWorkerRef = useRef(null);
@@ -4017,6 +4020,21 @@ function App() {
     }
   };
 
+  // v6.90: zdjęcia pobiera serwer na laptopie, zanim zapytamy AI (potem ma je w pamięci przez 10 min). Przy słabym internecie z 9 zdjęć potrafiło przyjść jedno,
+  // a AI resztę zgadywała. Zwraca false tylko wtedy, gdy zdjęć dalej brakuje: ocena idzie wtedy z tym, co jest, i mówi o tym w ostrzeżeniu.
+  const ensurePhotos = async (urls, title) => {
+    if (!Array.isArray(urls) || urls.length < 2) return true;
+    for (let n = 0; ; n++) {
+      const r = await callProxy({ provider: "photos", imageUrls: urls }, { timeoutMs: 100000, session: true }).catch(() => ({ failed: true })); // brak odpowiedzi to też nieudana próba
+      if (mustWait()) return false; // STOP albo brak internetu: oferta wraca do kolejki
+      if (!r?.failed && (!(r?.wanted > 0) || r.got >= photosWanted(r.wanted))) return true; // wanted nie ma, gdy serwer jest starszy i nie zna tego pytania: dalej jak dotąd
+      if (!r.got && !(await netOk())) return false;
+      const wait = PHOTO_RETRY_MS[n];
+      addLog(`📷 ${r.failed ? "Zdjęcia się nie pobrały" : `Pobrało się tylko ${r.got} z ${r.wanted} zdjęć`}${wait ? `, próbuję jeszcze raz za ${Math.round(wait / 1000)} s` : ", oceniam z tym, co jest"} — ${title}`, wait ? "info" : "error");
+      if (!wait || !(await sleepWhileRunning(testOverride("photoRetryMs", wait)))) return false;
+    }
+  };
+
   // Wywołanie AI — obsługuje Gemini i Groq przez backend proxy /api/gemini
   // overrides: opcjonalne nadpisania generationConfig (używane przy eskalacji do "myślenia" — patrz analyzeWithGemini)
   // cachedContent (opcjonalnie) — nazwa explicit cache (patrz analyzeWithGemini/getCachedContentName).
@@ -4182,7 +4200,7 @@ function App() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, ...data, ...(["publish", "config"].includes(action) && !data.test ? { okno: winId } : {}) }),
-        signal: requestSignal(DISCORD_TIMEOUT_MS, false),
+        signal: requestSignal(action === "channels" ? 60000 : DISCORD_TIMEOUT_MS, false), // v6.90: zakładanie kanałów to kilkanaście zapytań do Discorda
       });
       const result = await response.json().catch(() => null);
       if (result?.lost) loseLockRef.current?.(); // v6.75: skanuje już inne okno
@@ -4242,7 +4260,7 @@ function App() {
     [listing.listingId, listing.price, analysis?.krotki_opis].join("|"));
   const sendBotListing = (category, listing, analysis, payload, verdict, reason, near) => callDiscordBridge("publish", {
     category, payload, evaluation: botEvaluation(listing, analysis, verdict, reason), alert: alertKey(verdict, listing),
-    noticeId: botNoticeId(category, listing, analysis),
+    noticeId: botNoticeId(category, listing, analysis), ...(near?.fault ? { kind: "fault" } : {}), // v6.90: „🎲 Usterka do wyjaśnienia” ma swój kanał
     // v6.61: do przycisku „Transport”; przy „na granicy” także kwoty, żeby bot mógł wrócić do oferty po kilku dniach
     // v6.64: limit — najwyższa cena, przy której zysk jeszcze spełnia próg (tłumacz odpowiedzi mówi, czy nowa cena sprzedawcy się opłaca)
     deal: { location: listing.location || "", ebike: analysis?.typ_roweru === "elektryk_gorski",
@@ -6050,6 +6068,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           } else {
             delete parsed.zdjecia;
           }
+          // v6.90: gdy większość zdjęć się nie pobrała, mówi to też karta na Discordzie
+          if (images && typeof data?.imagesAttached === "number" && data.imagesAttached < photosWanted(data.imagesWanted || Math.min(images.length, 8))) { // 8 = tyle zdjęć przyjmuje CheapDev
+            const few = data.imagesAttached > 0 ? `AI widziała tylko ${data.imagesAttached} z ${images.length} zdjęć, reszta się nie pobrała` : "AI nie widziała zdjęć, bo się nie pobrały";
+            parsed.ostrzezenia = [few, parsed.ostrzezenia].filter(Boolean).join("; ").slice(0, 280); parsed.krotki_opis += ` ⚠️ ${few}.`;
+          }
 
           return { ...parsed, _decisionModel: data?._decisionModel || null };
 
@@ -6154,6 +6177,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     } else {
     // ── Próba #1 ── zawsze ze zdjęciami (jeśli są i analiza zdjęć jest włączona)
     if (photoUrls.length > 0 && weakDesc) addLog(`📷 Słaby opis (${descForWeak.length} znaków) — zdjęcia są głównym źródłem informacji — ${listing.title}`, "info");
+    if (!(await ensurePhotos(photoUrls, listing.title)) && cut()) return { _aborted: true };
     current = await attemptAnalysis(firstOv, { ...firstOpts, images: photoUrls.length > 0 ? photoUrls : null, routeMode });
     if (!current) return null; // twardy błąd (quota/parsing) — już zalogowany wyżej
     if (current._aborted || current._budget || current._fatal) return current; // STOP, budżet albo krytyczny błąd — oferta zostaje w kolejce
@@ -6166,7 +6190,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       addDirtKb();
       if (!current.odrzucenie) {
         addLog(`🔧 Rozpoznano dirta — powtarzam analizę z wpisem bazy o dirtach, ściągą widelców${allPhotos.length > 0 ? ` i wszystkimi zdjęciami (${allPhotos.length})` : ""} — ${listing.title}`, "info");
-        if (cut()) return { _aborted: true };
+        if (cut() || (!(await ensurePhotos(askPhotos, listing.title)) && cut())) return { _aborted: true };
         const redo = await attemptAnalysis(firstOv, { ...firstOpts, images: allPhotos.length > 0 ? allPhotos : null, stage: "analiza (dirt)" });
         if (redo?._aborted || redo?._fatal) return redo;
         if (redo && !redo._budget) { noteConflict(redo); current = redo; photosSeen = allPhotos.length; }
@@ -6195,7 +6219,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         : null;
       addLog(`🧠 ${aiName(geminiModel)}: ${why} — druga, dokładniejsza analiza (${stepLabel(plan.esc)}${escImages.length > 0 ? `, zdjęć: ${escImages.length}` : ""}) — ${listing.title}`, "info");
       const [escOv, escOpts] = stepConfig(plan.esc);
-      if (cut()) return { _aborted: true };
+      if (cut() || (escImages.length > photosSeen && !(await ensurePhotos(askPhotos, listing.title)) && cut())) return { _aborted: true };
       const esc = await attemptAnalysis(escOv, { ...escOpts, extra: escNote, images: escImages.length > 0 ? escImages : null, stage: "dokładna" });
       if (esc?._aborted || esc?._fatal) return esc; // STOP / krytyczny błąd — oferta zostaje w kolejce i będzie dokończona później
       if (esc?._budget) {
@@ -6223,8 +6247,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     // v6.89: „nie”, z którego zrobiłyby okazję drogie koła, a sprzedawca o nich nie pisze: model wyceny łatwo przeoczy napis na feldze
     const wheelsMatter = (r) => r.decyzja !== "tak" && !wheelsNamedIn(adTxt) && (r.bez_wartosci !== true || /^widelec „/.test(r.bez_wartosci_powod || ""))
       && !paysWith(r, 0) && paysWith(r, WHEELS_PLUS_PLN / EUR_PLN_RATE * (r.pekniecie?.sprzedaz_cala_eur != null ? 0.5 : 1));
+    // v6.90 (uwaga z Discorda): „na granicy” liczone z Pike'iem DJ, bo taki jest seryjnie, a na goleniach stoi REBA. „Na granicy” nie ma weryfikacji, więc widelec trzeba sprawdzić tutaj
+    const nearGuess = (r) => r.decyzja === "nie" && !!listing.fullDesc && forkInPrice(r) && !forkNamedIn(r.widelec.model, adTxt) && hasNearDiscord() && !!nearDealOf(r);
     const forkDecides = (r) => {
-      if (r.decyzja === "tak") return true;
+      if (r.decyzja === "tak" || nearGuess(r)) return true;
       if (forkInPrice(r)) return r.decyzja === "nie" && /^widelec „/.test(r.bez_wartosci_powod || "") && hasNearDiscord() && !!nearDealOf({ ...r, bez_wartosci: false });
       return r.bez_wartosci !== true && !forkNamedAny(adTxt) && paysWith(r, forkPlusEur(r));
     };
@@ -6308,6 +6334,13 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       }
       return ask;
     };
+    // v6.90: razem z widelcem zmienia się ostrzeżenie o nim („sprawdź widelec, przyjęto seryjny”), a gdy napis go potwierdził, znika
+    const withFork = (r, widelec) => {
+      const was = forkNeedsCheck(r.widelec), now = forkNeedsCheck(widelec), old = r.ostrzezenia;
+      if (!was || was === now || !old?.includes(was)) return { ...r, widelec };
+      const text = old.replace(was, () => now || "").replace(/; (?=; )|^; |; $/g, "") || null;
+      return { ...r, widelec, ostrzezenia: text, krotki_opis: r.krotki_opis.replace(` ⚠️ ${old}`, () => text ? ` ⚠️ ${text}` : "") };
+    };
     let forkAsk = current._forkAsk || null; // STOP w trakcie: po wznowieniu odpowiedź już jest i nie płacimy za nią drugi raz
     const forkConflictOf = (r) => forkAsk && forkAskVerdict(forkAsk).rodzaj === "slabszy" && isHighDirtFork(r.widelec?.model) && forkNamedIn(r.widelec.model, adTxt) ? forkCore(r.widelec.model) : null; // v6.82
     if (!current._forkUsed && (forkAsk || forkMatters(current))) {
@@ -6317,7 +6350,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       if (cut()) return { _aborted: true, _first: current };
       const seen = forkAsk ? forkAskVerdict(forkAsk) : null, inPrice = forkInPrice(current), yes = current.decyzja === "tak", kola = forkAsk?.kola?.marki.length ? forkAsk.kola : null;
       // „!inPrice” bywa też przy widelcu, który model wyceny zna z opisu, tylko policzył tanio (braki, usterki). v6.89: takiego widelca nie powtarzamy, skoro pytaliśmy o koła
-      const redoFork = !!seen && (seen.rodzaj === "drogi" ? !inPrice && !yes && (forkDecides(current) || !isHighDirtFork(current.widelec?.model)) : seen.rodzaj === "slabszy" && inPrice && yes && !forkNamedIn(current.widelec.model, adTxt));
+      const redoFork = !!seen && (seen.rodzaj === "drogi" ? !inPrice && !yes && (forkDecides(current) || !isHighDirtFork(current.widelec?.model)) : seen.rodzaj === "slabszy" && inPrice && (yes || nearGuess(current)) && !forkNamedIn(current.widelec.model, adTxt));
       const redoWheels = !!kola && !yes && wheelsMatter(current); // v6.89: przy „tak” o kołach dowie się weryfikacja, więc drugiej analizy nie trzeba
       if (redoFork || redoWheels) {
         // Wycena stała na innym widelcu, niż widać na zdjęciach, albo nie liczyła drogich kół, i to zmienia decyzję → ta sama analiza jeszcze raz, już z odczytem
@@ -6333,13 +6366,16 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           addLog(`⚠️ Powtórna analiza z kołami ze zdjęć nie powiodła się — przenoszę do niepewnych — ${listing.title}`, "error");
           current = { ...current, kola, decyzja: "niepewne", oplaca_sie: false, niepewne_kategoria: "inne", powod_decyzji: `na zdjęciach są ${wheelsText(kola)}, a wycena ich nie liczyła`,
             krotki_opis: `${UNCERTAIN_LABELS.inne} — na zdjęciach są ${wheelsText(kola)}, a wycena ich nie liczyła i nie udało się jej powtórzyć: ${current.krotki_opis}` };
+        } else if (seen.rodzaj === "slabszy") { // v6.90: „na granicy” z widelcem, którego nie ma na zdjęciach, nie wychodzi
+          addLog(`⚠️ Powtórna analiza z widelcem ze zdjęć nie powiodła się — nie wysyłam „na granicy” — ${listing.title}`, "error");
+          current = { ...current, _nearSkip: true, widelec: withSeenFork(current.widelec, forkAsk), krotki_opis: `Na zdjęciach jest ${seen.model}, a wycena liczyła droższy widelec: ${current.krotki_opis}` };
         } else { // „nie” liczone ze słabszym widelcem nie może zostać po cichu
           addLog(`⚠️ Powtórna analiza z widelcem ze zdjęć nie powiodła się — przenoszę do niepewnych — ${listing.title}`, "error");
           current = { ...current, decyzja: "niepewne", oplaca_sie: false, niepewne_kategoria: "inne", widelec: withSeenFork(current.widelec, forkAsk), powod_decyzji: `na zdjęciach jest ${seen.model}, a wycena liczyła słabszy widelec`,
             krotki_opis: `${UNCERTAIN_LABELS.inne} — na zdjęciach jest ${seen.model}, a wycena liczyła słabszy widelec i nie udało się jej powtórzyć: ${current.krotki_opis}` };
         }
       } else if (seen?.rodzaj === "drogi") {
-        current = { ...current, widelec: current.widelec?.zrodlo === "opis" && forkNamedAny(adTxt) ? current.widelec : withSeenFork(current.widelec, forkAsk), ...(/^widelec „/.test(current.bez_wartosci_powod || "") ? { bez_wartosci: false, bez_wartosci_powod: null } : {}) };
+        current = { ...withFork(current, current.widelec?.zrodlo === "opis" && forkNamedAny(adTxt) ? current.widelec : withSeenFork(current.widelec, forkAsk)), ...(/^widelec „/.test(current.bez_wartosci_powod || "") ? { bez_wartosci: false, bez_wartosci_powod: null } : {}) };
       } else if (seen && !yes && !inPrice && current.decyzja === "nie" && paysWith(current, forkPlusEur(current)) && (forkLetters(forkAsk)?.rodzaj === "drogi" || (forkCheap(current) && forkAsk.lagi === "czarne" && ["napis", "opis"].includes(forkWhichRockShox(forkAsk, adTxt))))) {
         // v6.88: RockShox na czarnych lagach, a nazwy nie widać i po wyglądzie też nie wiadomo. To może być Pike DJ, z którym byłaby okazja, więc „nie” nie zostaje po cichu
         // v6.89: tak samo, gdy litery mówią „drogi widelec”, a strona łuku im przeczy
@@ -6348,6 +6384,8 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
         addLog(`ℹ️ ${why} — „nie” zmieniam na „niepewne” — ${listing.title}`, "info");
         current = { ...current, decyzja: "niepewne", oplaca_sie: false, niepewne_kategoria: "inne", powod_decyzji: why, pytanie: current.pekniecie ? current.pytanie : sellerQuestion({ fork: high }), krotki_opis: `${UNCERTAIN_LABELS.inne} — ${why}: ${current.krotki_opis}` };
       }
+      // v6.90: „na granicy” liczone z drogim widelcem, którego nie potwierdza ani sprzedawca, ani zdjęcia, mówi o tym wprost
+      if (nearGuess(current) && (!seen || seen.rodzaj === "nie_wiem") && !/widel/i.test(current.ostrzezenia || "")) current = { ...current, ostrzezenia: [`wycena liczy ${forkCore(current.widelec.model)}, a sprzedawca nie podaje widelca i ${seen ? "na zdjęciach nie widać jego nazwy" : "zdjęć nie udało się sprawdzić"}`, current.ostrzezenia].filter(Boolean).join("; ").slice(0, 280) };
       if (kola && !current.kola) current = { ...current, kola, krotki_opis: `${current.krotki_opis} 🛞 ${wheelsText(kola)}` }; // v6.89: na karcie widać, że skaner je zauważył
       if (forkAsk) current = { ...current, _forkPart: undefined, _forkUsed: true }; // bez odpowiedzi (przerwa, awaria) po wznowieniu spróbujemy jeszcze raz
     }
@@ -6370,6 +6408,9 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       return { ...current, decyzja: "niepewne", oplaca_sie: false, niepewne_kategoria: "za_malo_opisu",
         krotki_opis: `${UNCERTAIN_LABELS.za_malo_opisu} — wyglądało na okazję, ale pełny opis był niedostępny (ocena z fragmentu): ${current.krotki_opis}` };
     }
+
+    // v6.90: weryfikacja i krótkie pytania patrzą na wszystkie zdjęcia, a pierwsza analiza pobrała najwyżej cztery (dirt: wszystkie)
+    if (!(await ensurePhotos(askPhotos, listing.title)) && cut()) return { _aborted: true, _first: current };
 
     // Krótkie pytanie samymi zdjęciami do modelu weryfikacji: w długim poleceniu model widzi to, co pasuje do nazwy roweru
     const askPhotosOnly = async (question, stage) => {
@@ -8896,6 +8937,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     return () => { alive = false; clearTimeout(t1); if (t2) clearInterval(t2); };
   }, [discordBot, buyer, plnRate]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // v6.90: osobne kanały powiadomień (Ustawienia → Discord)
+  const askChannels = async (op) => {
+    if (op === "create") setNotifyCh(v => ({ ...(v || {}), busy: true }));
+    const r = await callDiscordBridge("channels", { op });
+    setNotifyCh(v => ({ channels: r.channels || v?.channels || [], busy: false, done: op === "create", error: r.ok ? null : r.error || "nie udało się" }));
+    if (op === "create") addLog(r.ok ? "🔔 Każde powiadomienie ma swój kanał na Discordzie" : `⚠️ Kanały powiadomień: ${r.error || "nie udało się"}`, r.ok ? "success" : "error");
+  };
+  useEffect(() => { if (tab === "settings" && botMode) askChannels("list"); }, [tab, botMode, botStatus?.connected]); // także w karcie podglądu, która sama nie łączy się z botem // eslint-disable-line react-hooks/exhaustive-deps
+
   // v6.46: statystyki dnia do bota (embed dnia + liczniki w nazwach kanałów) — co minutę, gdy się zmieniły; dziś i wczoraj
   useEffect(() => {
     if (!botMode) return;
@@ -10176,6 +10226,23 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   </div>
                 )}
               </div>
+              {botMode && notifyCh?.channels?.length > 0 && (
+                <div className="fld" data-testid="notify-channels">
+                  <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
+                    🔔 Osobne kanały powiadomień
+                  </label>
+                  {notifyCh.channels.map(c => (
+                    <div key={c.kind} style={{ fontSize: 13, padding: "2px 0" }}>{c.icon} {c.label}: {c.channel ? "✅ ma swój kanał" : "bez osobnego kanału"}</div>
+                  ))}
+                  {notifyCh.channels.some(c => !c.channel) && (
+                    <button className="mini-btn" disabled={notifyCh.busy} onClick={() => askChannels("create")} style={{ marginTop: 6, padding: "7px 12px", fontSize: 12 }}>{notifyCh.busy ? "Zakładam…" : "Załóż brakujące kanały"}</button>
+                  )}
+                  {notifyCh.error && <div className="hint" style={{ fontSize: 12, marginTop: 6, color: "#f59e0b" }}>⚠️ {notifyCh.error}</div>}
+                  <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
+                    Bot zakłada kanały obok kanału okazji i „na granicy”, z tymi samymi uprawnieniami. Potrzebuje do tego na serwerze uprawnienia „Zarządzanie kanałami”. Inny kanał wskażesz na Discordzie komendą /ustaw kanal. Przypomnienie, że sprzedawca nie odpisał, przychodzi na priv.
+                  </div>
+                </div>
+              )}
               <div className="fld" data-testid="buyer">
                 <label style={{ fontSize: 11, color: "#94a3b8", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 }}>
                   ✉️ Wiadomości do sprzedawcy i transport

@@ -9,7 +9,10 @@ const MAX_IMAGES = 20;
 const CHEAPDEV_MAX_IMAGES = 8;           // 4 przy zwykłej analizie; "niepewne" i weryfikacja okazji — wszystkie zdjęcia (do 20)
 const IMAGE_CONCURRENCY = 4;     // pobieramy po 4 naraz, nie wszystkie jednocześnie — łagodniej dla serwera zdjęć Kleinanzeigen
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const IMAGE_TIMEOUT_MS = 8000;
+const IMAGE_TIMEOUT_MS = 10000;
+// v6.90: 27.12.2026 z 9 zdjęć dirta pobrało się jedno, klamka hamulca. AI przyjęła seryjnego Pike'a DJ, a na goleniach była REBA. Zdjęcie, które nie przyszło
+// za pierwszym razem, pobieramy jeszcze raz w mniejszym rozmiarze ($_59, 720×960, ok. 3× lżejsze) i z dłuższym limitem
+const IMAGE_RETRY_TIMEOUT_MS = 20000, IMAGE_RETRY_WINDOW_MS = 45 * 1000, IMAGE_FAILED_MS = 60 * 1000; // okno: przy 20 zdjęciach i słabym internecie drugie próby nie zjedzą całego czasu na odpowiedź AI
 const MAX_TOTAL_BASE64 = 16 * 1024 * 1024; // Google przyjmuje do ok. 20 MB w jednym zapytaniu
 const ALLOWED_IMAGE_TYPES = { "image/jpeg": "image/jpeg", "image/jpg": "image/jpeg", "image/png": "image/png", "image/webp": "image/webp" };
 
@@ -20,8 +23,9 @@ const IMAGE_CACHE_TTL_MS = 10 * 60 * 1000;
 const IMAGE_CACHE_MAX_BYTES = 48 * 1024 * 1024; // base64
 const imageCache = new Map();   // url → { part, at, size } (kolejność wstawienia = od najstarszego)
 const imageInflight = new Map(); // url → Promise<part|null>
+const imageFailed = new Map();   // url → kiedy się nie udało (przez minutę nie próbujemy znowu, żeby pytanie do AI nie czekało na to samo drugi raz)
 export const __imageCacheStats = { fetches: 0, hits: 0 };
-export const __clearImageCache = () => { imageCache.clear(); imageInflight.clear(); __imageCacheStats.fetches = 0; __imageCacheStats.hits = 0; };
+export const __clearImageCache = () => { imageCache.clear(); imageInflight.clear(); imageFailed.clear(); __imageCacheStats.fetches = 0; __imageCacheStats.hits = 0; };
 const cacheImage = (url, part) => {
   const size = part.inlineData.data.length;
   if (size > IMAGE_CACHE_MAX_BYTES / 4) return;
@@ -31,20 +35,26 @@ const cacheImage = (url, part) => {
   for (const e of imageCache.values()) total += e.size;
   for (const [k, e] of imageCache) { if (total <= IMAGE_CACHE_MAX_BYTES) break; imageCache.delete(k); total -= e.size; }
 };
-const fetchImagePart = async (url) => {
+const fetchImagePart = async (url, again = false, retry = true) => {
   if (typeof url !== "string" || !IMG_URL_RE.test(url)) return null;
   const hit = imageCache.get(url);
   if (hit && Date.now() - hit.at < IMAGE_CACHE_TTL_MS) { __imageCacheStats.hits++; return hit.part; }
   if (hit) imageCache.delete(url);
   if (imageInflight.has(url)) { __imageCacheStats.hits++; return imageInflight.get(url); }
-  const p = fetchImagePartNow(url).then(part => { if (part) cacheImage(url, part); return part; }).finally(() => imageInflight.delete(url));
+  if (!again && Date.now() - (imageFailed.get(url) || 0) < IMAGE_FAILED_MS) return null;
+  const p = fetchImagePartNow(url, retry).then(part => {
+    if (part) { cacheImage(url, part); imageFailed.delete(url); }
+    else { imageFailed.set(url, Date.now()); if (imageFailed.size > 500) imageFailed.delete(imageFailed.keys().next().value); }
+    return part;
+  }).finally(() => imageInflight.delete(url));
   imageInflight.set(url, p);
   return p;
 };
-const fetchImagePartNow = async (url) => {
+const fetchImagePartNow = async (url, retry) => (await downloadImage(url, IMAGE_TIMEOUT_MS)) || (retry ? downloadImage(url.replace(/\$_57\.JPG$/i, () => "$_59.JPG"), IMAGE_RETRY_TIMEOUT_MS) : null);
+const downloadImage = async (url, timeoutMs) => {
   __imageCacheStats.fetches++;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), IMAGE_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const resp = await fetch(url, {
       headers: {
@@ -70,19 +80,24 @@ const fetchImagePartNow = async (url) => {
 
 // Zdjęcia idą PRZED tekstem w ostatniej wiadomości (zalecenie Google dla zapytań z obrazami).
 // maxPerImage — limit pojedynczego zdjęcia u danego dostawcy (Claude: 5 MB po zakodowaniu)
-const attachImages = async (messages, imageUrls, maxPerImage = Infinity, maxCount = MAX_IMAGES) => {
-  if (!Array.isArray(imageUrls) || imageUrls.length === 0 || !Array.isArray(messages) || messages.length === 0) {
-    return { contents: messages, attached: 0 };
-  }
+const loadImages = async (imageUrls, maxCount, again = false) => {
   let urls = [...new Set(imageUrls)].filter(u => typeof u === "string" && IMG_URL_RE.test(u)).slice(0, MAX_IMAGES);
   // limit liczby zdjęć u pośrednika: pierwsze (maxCount − 1) + ostatnie (ostatnie zdjęcie bywa tabliczką / detalem)
   if (urls.length > maxCount) urls = [...urls.slice(0, maxCount - 1), urls[urls.length - 1]];
+  const fetched = [], t0 = Date.now();
+  for (let i = 0; i < urls.length; i += IMAGE_CONCURRENCY) {
+    const retry = Date.now() - t0 < IMAGE_RETRY_WINDOW_MS;
+    fetched.push(...await Promise.all(urls.slice(i, i + IMAGE_CONCURRENCY).map(u => fetchImagePart(u, again, retry))));
+  }
+  return fetched;
+};
+const attachImages = async (messages, imageUrls, maxPerImage = Infinity, maxCount = MAX_IMAGES) => {
+  if (!Array.isArray(imageUrls) || imageUrls.length === 0 || !Array.isArray(messages) || messages.length === 0) {
+    return { contents: messages, attached: 0, wanted: 0 };
+  }
   // Google przyjmuje do ok. 20 MB danych w jednym zapytaniu — trzymamy zdjęcia łącznie poniżej 16 MB (base64)
   let total = 0;
-  const fetched = [];
-  for (let i = 0; i < urls.length; i += IMAGE_CONCURRENCY) {
-    fetched.push(...await Promise.all(urls.slice(i, i + IMAGE_CONCURRENCY).map(fetchImagePart)));
-  }
+  const fetched = await loadImages(imageUrls, maxCount);
   // Najpierw limit pojedynczego zdjęcia, potem łączny — licznik rośnie TYLKO o zdjęcia faktycznie dołączone,
   // więc pominięte duże zdjęcie nie blokuje późniejszych małych.
   const parts = [];
@@ -93,7 +108,7 @@ const attachImages = async (messages, imageUrls, maxPerImage = Infinity, maxCoun
     total += len;
     parts.push(p);
   }
-  if (parts.length === 0) return { contents: messages, attached: 0 };
+  if (parts.length === 0) return { contents: messages, attached: 0, wanted: fetched.length };
   // Zdjęcia wstawiamy ZA stałą częścią promptu (baza cen + reguły, oznaczona cacheControl), a PRZED danymi
   // ogłoszenia. Inaczej różne zdjęcia na początku zapytania psułyby wspólny początek promptu i cache
   // (Claude dopasowuje cały prefiks razem ze zdjęciami; automatyczny cache Gemini działa tak samo).
@@ -105,6 +120,7 @@ const attachImages = async (messages, imageUrls, maxPerImage = Infinity, maxCoun
   return {
     contents: [...messages.slice(0, -1), { ...last, parts: merged }],
     attached: parts.length,
+    wanted: fetched.length, // tyle zdjęć wybraliśmy dla tego dostawcy
   };
 };
 
@@ -319,6 +335,11 @@ export default async function handler(req, res) {
   try { body = req.body; } catch { return res.status(400).json({ error: "Niepoprawny JSON" }); }
 
   const { provider, model, apiKey, messages, generationConfig, imageUrls, relay } = body || {};
+  // v6.90: samo pobranie zdjęć do pamięci, PRZED pytaniem do AI. Karta skanera wie wtedy, ile ich naprawdę jest, i czeka, zamiast płacić za ocenę bez zdjęć
+  if (provider === "photos") {
+    const got = Array.isArray(imageUrls) ? await loadImages(imageUrls, CHEAPDEV_MAX_IMAGES, true) : [];
+    return res.status(200).json({ wanted: got.length, got: got.filter(Boolean).length });
+  }
   if (!apiKey)   return res.status(400).json({ error: "Brak apiKey" });
   if (!model)    return res.status(400).json({ error: "Brak model" });
 
@@ -353,9 +374,9 @@ export default async function handler(req, res) {
       // freemodel-gpt (v6.21): GPT; apiduck-openai (v6.24): GPT i DeepSeek — format OpenAI
       if (!OPENAI_RELAYS[provider].models.test(model)) return res.status(400).json({ error: { message: `Niepoprawny model dla ${OPENAI_RELAYS[provider].label}` } });
       const wantsImages = Array.isArray(imageUrls) && imageUrls.length > 0;
-      const { contents, attached } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64, provider === "cheapdev-openai" ? CHEAPDEV_MAX_IMAGES : MAX_IMAGES) : { contents: messages, attached: 0 };
+      const { contents, attached, wanted } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64, provider === "cheapdev-openai" ? CHEAPDEV_MAX_IMAGES : MAX_IMAGES) : { contents: messages, attached: 0 };
       const { status, body: out } = await callOpenAiRelay({ relay: provider, model, apiKey, contents, generationConfig });
-      if (wantsImages && out && !out.error) out.imagesAttached = attached;
+      if (wantsImages && out && !out.error) { out.imagesAttached = attached; out.imagesWanted = wanted; }
       return res.status(status).json(out);
 
     } else if (provider === "anthropic") {
@@ -363,9 +384,9 @@ export default async function handler(req, res) {
       if (relay != null && !Object.prototype.hasOwnProperty.call(CLAUDE_ENDPOINTS, relay)) return res.status(400).json({ error: { message: "Nieznany pośrednik Claude" } });
       const wantsImages = Array.isArray(imageUrls) && imageUrls.length > 0;
       // Anthropic odrzuca zdjęcia powyżej 5 MB (base64) — takie pomijamy od razu, zamiast tracić całe zapytanie
-      const { contents, attached } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64, relay === "cheapdev" ? CHEAPDEV_MAX_IMAGES : MAX_IMAGES) : { contents: messages, attached: 0 };
+      const { contents, attached, wanted } = wantsImages ? await attachImages(messages, imageUrls, CLAUDE_MAX_IMAGE_BASE64, relay === "cheapdev" ? CHEAPDEV_MAX_IMAGES : MAX_IMAGES) : { contents: messages, attached: 0 };
       const { status, body: out } = await callClaude({ model, apiKey, contents, generationConfig, relay: relay || "anthropic" });
-      if (wantsImages && out && !out.error) out.imagesAttached = attached;
+      if (wantsImages && out && !out.error) { out.imagesAttached = attached; out.imagesWanted = wanted; }
       return res.status(status).json(out);
 
     } else {

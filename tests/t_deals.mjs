@@ -28,7 +28,7 @@ async function setup({ page = adPage(), t0 = Date.UTC(2026, 11, 23, 11, 0) } = {
   const fetchImpl = async (url, opts = {}) => {
     const c = { url: String(url).replace("https://discord.com/api/v10", ""), method: opts.method, body: typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body };
     w.calls.push(c);
-    const r = w.discord(c) || { status: 200, json: c.method === "POST" && /\/messages$/.test(c.url) ? { id: MSG, channel_id: c.url.split("/")[2] } : {} };
+    const r = w.discord(c) || (c.url === "/users/@me/channels" ? { status: 403 } : null) /* v6.90: wyłączone wiadomości prywatne, więc wszystko zostaje na kanale; rozmowę na priv sprawdza t_notify.mjs */ || { status: 200, json: c.method === "POST" && /\/messages$/.test(c.url) ? { id: MSG, channel_id: c.url.split("/")[2] } : {} };
     return { ok: r.status < 300, status: r.status, headers: new Headers(), json: async () => r.json ?? {} };
   };
   class WS { constructor() {} send() {} close() {} }

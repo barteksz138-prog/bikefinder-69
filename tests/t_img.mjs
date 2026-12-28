@@ -56,4 +56,19 @@ for (const body of [
 res = mkRes(); __clearImageCache();
 await handler({ method: "POST", body: { provider: "anthropic", relay: "apiduck", model: "claude-sonnet-5-5", apiKey: "k", imageUrls: ten, messages: [{ role: "user", parts: [{ text: "x" }] }] } }, res);
 assert.equal(res.body.imagesAttached, 10, `ApiDuck: bez limitu 8 (${JSON.stringify(res.body).slice(0,300)})`);
+// v6.90: zdjęcie, które nie przyszło, pobieramy jeszcze raz w mniejszym rozmiarze; { provider: "photos" } pobiera je do pamięci przed pytaniem do AI i mówi, ile jest
+{
+  const big = (n) => U(n).replace("$_59", "$_57"), plain = global.fetch, asked = []; let broken = new Set();
+  global.fetch = async (url, opts) => { if (url.startsWith("https://img.")) { asked.push(url); const n = Number(url.match(/1234567(\d)-/)[1]); if (broken.has(`${n}${/\$_57/.test(url) ? "duże" : "małe"}`)) throw new Error("aborted"); } return plain(url, opts); };
+  const ask = async (provider, ns) => { const r = mkRes(); await handler({ method: "POST", body: { provider, imageUrls: ns.map(big), ...(provider === "photos" ? {} : { relay: "cheapdev", model: "claude-sonnet-5-5", apiKey: "cd-k", messages: [{ role: "user", parts: [{ text: "x" }] }] }) } }, r); return r; };
+  __clearImageCache(); broken = new Set(["2duże"]);
+  let r = await ask("photos", [1, 2, 3]); assert.equal(r.code, 200); assert.deepEqual(r.body, { wanted: 3, got: 3 }); assert.deepEqual(asked.filter(u => /12345672-/.test(u)).map(u => u.slice(-9)), ["=$_57.JPG", "=$_59.JPG"], "drugi raz mniejsze");
+  asked.length = 0; r = await ask("anthropic", [1, 2, 3]); assert.equal(r.body.imagesAttached, 3); assert.equal(asked.length, 0, "AI dostaje zdjęcia z pamięci");
+  __clearImageCache(); asked.length = 0; r = await ask("photos", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]); assert.deepEqual(r.body, { wanted: 8, got: 8 }); assert.ok(asked.some(u => /12345679-/.test(u)) && !asked.some(u => /1234567[78]-/.test(u)), "te same 8, które dostanie AI: siedem pierwszych i ostatnie");
+  __clearImageCache(); broken = new Set(["1duże", "1małe", "2duże", "2małe"]); r = await ask("photos", [1, 2, 3]); assert.deepEqual(r.body, { wanted: 3, got: 1 });
+  asked.length = 0; r = await ask("anthropic", [1, 2, 3]); assert.equal(r.body.imagesAttached, 1); assert.equal(asked.length, 0, "przed chwilą się nie udało, więc pytanie do AI nie czeka drugi raz na to samo");
+  broken.clear(); r = await ask("photos", [1, 2, 3]); assert.deepEqual(r.body, { wanted: 3, got: 3 }, "a skaner próbuje jeszcze raz"); assert.equal((await ask("anthropic", [1, 2, 3])).body.imagesAttached, 3);
+  for (const x of [undefined, null, "x", [], ["https://example.com/a.jpg"]]) { r = mkRes(); await handler({ method: "POST", body: { provider: "photos", imageUrls: x } }, r); assert.deepEqual(r.body, { wanted: 0, got: 0 }); }
+  global.fetch = plain;
+}
 console.log("IMAGE LIMIT TESTS OK");
