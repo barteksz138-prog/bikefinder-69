@@ -114,6 +114,8 @@ await test("Starsze ogłoszenia: po restarcie od miejsca, w którym stanął, ta
   });
   // właściciel odznaczył w trakcie jedno wyszukiwanie: pozostałe nie przepadają
   await run({ seen: ["canyon torque 200-1400"], q: "rose the bruce 200-1400", page: 1, queued: 0 }, () => [], async (app, asked) => assert.equal(asked[0], "rose the bruce 1"), { selectedBikes: ["rose_bruce"] });
+  // szosy włączone: starszych szos nie szuka (na żywo to kilkaset ogłoszeń), choć zwykła lista tego działu je czyta
+  await run({ seen: ["canyon torque 200-1400"], queued: 0 }, () => [], async (app, asked) => { await app.waitLog(/przejrzane: 13 fraz/); assert.ok(!asked.some(x => /rennrad|gravel|endurace|cyclocross/.test(x)), asked.join(", ")); }, { roadEnabled: true });
   // podniósł limit ceny: frazy idą jeszcze raz, od pierwszej strony, bo droższych ofert wcześniej nie było na stronach
   await run({ seen: ["canyon torque 200-1200"], q: "rose the bruce 200-1200", page: 2, ids: ["1"], queued: 0 }, () => [], async (app, asked) => assert.deepEqual(asked.slice(0, 2), ["canyon torque 1", "rose the bruce 1"]));
   // pięć błędów pierwszej strony i jeden drugiej to nie sześć pod rząd
