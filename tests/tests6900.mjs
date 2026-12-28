@@ -130,7 +130,7 @@ await test("Ustawienia → Discord: lista kanałów powiadomień, przycisk zakł
     assert.match(await box.innerText(), /🤝 do negocjacji: bez osobnego kanału[\s\S]*⌛ ogłoszenie na OLX wygasa: bez osobnego kanału/);
     await box.getByRole("button", { name: "Załóż brakujące kanały" }).click(); await app.waitUntil(async () => /⚠️ Bot nie ma na serwerze uprawnienia/.test(await box.innerText()), 8000, "opis błędu");
     fail = false; await box.getByRole("button", { name: "Załóż brakujące kanały" }).click(); await app.waitUntil(async () => /do negocjacji: ✅ ma swój kanał/.test(await box.innerText()), 8000, "kanały założone");
-    assert.equal(await box.getByRole("button").count(), 0, "nic już nie brakuje"); assert.deepEqual(app.st.discord.filter(d => d.action === "channels").map(d => d.op), ["list", "create", "create"]); assert.deepEqual(app.st.errors, []);
+    assert.equal(await box.getByRole("button").count(), 0, "nic już nie brakuje"); const ops = app.st.discord.filter(d => d.action === "channels").map(d => d.op); assert.equal(ops[0], "list"); assert.deepEqual(ops.filter(op => op !== "list"), ["create", "create"]); // lista odświeża się też po połączeniu bota assert.deepEqual(app.st.errors, []);
   } finally { await app.close(); }
 });
 
