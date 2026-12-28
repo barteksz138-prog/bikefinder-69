@@ -6,7 +6,7 @@ const results = [];
 async function test(name, fn) { try { await fn(); results.push(`✅ ${name}`); } catch (e) { results.push(`❌ ${name}: ${String(e.message).replace(/\s+/g, " ").slice(0, 500)}`); } }
 const now = Date.now();
 const base = (ids) => ({ searches: Object.fromEntries(ids.map(id => [id, { baselineAt: now - 3600e3, lastScanAt: now - 120e3, lastNewAt: now, urlVersion: 4, priceRange: "200:1400" }])) });
-const DONE = { n: 0, page: 1, queued: 0, done: 1 };
+const DONE = { queued: 0, done: 1 };
 const LANE = (o = {}) => ({ last: { mtb: ["1"], dirt: ["1"], ebike: ["1"], road: ["1"], sport: ["1"] }, lastFullAt: 9e15, gaps: 0, sportAt: 0, sportOld: DONE, ...o });
 const promptOf = (b) => (b.messages?.[0]?.parts || []).map(p => p.text || "").join("\n");
 const genReqs = (st) => st.aiReqs.filter(b => !b.action);
@@ -88,27 +88,46 @@ await test("Starsze ogłoszenia: raz, frazami wyszukiwań i słowami drugiej sie
     await app.waitUntil(() => app.st.searchCalls.feedsport >= f + 2, 30000, "kolejne przeglądy");
     assert.equal(asked.length, n, "drugi raz już nie szuka");
     const so = (await lane(app)).sportOld;
-    assert.ok(so.done > 0 && so.n === 13);
+    assert.ok(so.done > 0 && !so.seen.length && !so.ids.length, "po skończeniu w pamięci zostaje tylko data");
     await app.stop(); await app.waitStopped();
   } finally { await app.close(); }
 });
 
-await test("Starsze ogłoszenia: po restarcie od frazy, na której stanął, a błąd strony nie zatrzymuje przeglądu", async () => {
-  const asked = [];
+await test("Starsze ogłoszenia: po restarcie od miejsca, w którym stanął, także po zmianie zaznaczonych wyszukiwań; chwilowy błąd nie gubi frazy, a stały nie zatrzymuje przeglądu", async () => {
+  const run = async (sportOld, reply, check, o = {}) => {
+    const asked = [];
+    const feed = (k, n, st, url) => {
+      if (k === "feedsport") return [TENT];
+      if (k !== "sportold") return [];
+      const [, page, q] = url.match(/(?:seite:(\d+)\/)?preis:\d+:\d+\/([^/]+)\/k0c230/);
+      asked.push(`${q} ${page || 1}`);
+      return reply(q, asked.filter(x => x === asked.at(-1)).length) || [];
+    };
+    const app = await openApp({ cfg: cfg(o), test: T, ls: { ddf_scan_state: base(["canyon_torque", "rose_bruce"]), ddf_fast_lane: LANE({ last: { mtb: ["1"], sport: ["1"] }, sportOld }) }, world: { feed, search: () => [], ai: ok } });
+    try { await app.start(); await app.waitLog(/działu „Sport & Camping” przejrzane/, 90000); await check(app, asked); await app.stop(); await app.waitStopped(); } finally { await app.close(); }
+  };
+  // „enduro” nie odpowiada nigdy, „fully” dopiero za trzecim razem
+  await run({ seen: ["canyon torque", "rose the bruce", "dirt"], q: "dirtbike", page: 3, ids: ["1"], queued: 7 }, (q, n) => q === "enduro" || (q === "fully" && n < 3) ? { status: 500 } : [], async (app, asked) => {
+    assert.equal(asked[0], "dirtbike 3", "ta sama strona co przed restartem"); assert.ok(!asked.some(x => /canyon torque|rose the bruce|dirt 1/.test(x)));
+    assert.equal(asked.filter(x => x === "fully 1").length, 3); assert.equal(asked.filter(x => x === "enduro 1").length, 6); assert.ok(asked.indexOf("downhill 1") < asked.lastIndexOf("fully 1"), "nieudana fraza czeka na następny przegląd: " + asked.join(", "));
+    await app.waitLog(/fraza „enduro” 6 razy bez odpowiedzi \(HTTP 500\) — pomijam ją/); await app.waitLog(/przejrzane: 13 fraz, do analizy trafiło 7\./);
+  });
+  // właściciel odznaczył w trakcie jedno wyszukiwanie: pozostałe nie przepadają
+  await run({ seen: ["canyon torque"], q: "rose the bruce", page: 1, queued: 0 }, () => [], async (app, asked) => assert.equal(asked[0], "rose the bruce 1"), { selectedBikes: ["rose_bruce"] });
+});
+
+await test("Starsze ogłoszenia: wyróżnione ogłoszenie na każdej stronie nie zatrzymuje czytania; powtórzona ostatnia strona tak", async () => {
+  const c = (i, title = `Canyon Torque Teile ${i}`) => ({ id: String(6910400000 + i), title, price: 210, cat: 230 }), top = c(0), page = (a, b) => [top, ...Array.from({ length: b - a + 1 }, (_, i) => c(a + i))], asked = [];
   const feed = (k, n, st, url) => {
     if (k === "feedsport") return [TENT];
-    if (k !== "sportold") return [];
-    const q = url.match(/preis:\d+:\d+\/([^/]+)\/k0c230/)[1];
-    asked.push(q);
-    return q === "enduro" ? { status: 500 } : [];
+    if (k !== "sportold" || !/canyon torque/.test(url)) return [];
+    const p = Number((url.match(/seite:(\d+)/) || [])[1] || 1); asked.push(p);
+    return p === 1 ? page(1, 24) : [...page(25, 47), TORQUE]; // druga strona ma 25 kart i wraca zamiast trzeciej
   };
-  const app = await openApp({ cfg: cfg(), test: T, ls: { ddf_scan_state: base(["canyon_torque", "rose_bruce"]), ddf_fast_lane: LANE({ last: { mtb: ["1"], sport: ["1"] }, sportOld: { n: 4, page: 1, queued: 7 } }) },
-    world: { feed, search: () => [], ai: ok } });
+  const app = await openApp({ cfg: cfg({ filterKeywords: "Teile" }), test: T, ls: { ddf_scan_state: base(["canyon_torque", "rose_bruce"]), ddf_fast_lane: LANE({ sportOld: undefined }) }, world: { feed, search: () => [], ai: ok } });
   try {
-    await app.start();
-    await app.waitLog(/przejrzane: 13 fraz, do analizy trafiło 7\./, 90000);
-    assert.equal(asked[0], "fully", "cztery pierwsze frazy były już przed restartem");
-    assert.equal(asked.filter(q => q === "enduro").length, 3, "trzy próby i dalej");
+    await app.start(); await app.waitLog(/działu „Sport & Camping” przejrzane/, 90000);
+    assert.deepEqual(asked, [1, 2, 3]); await app.waitUntil(() => analyzed(app.st, TORQUE.title), 30000, "rower z drugiej strony");
     await app.stop(); await app.waitStopped();
   } finally { await app.close(); }
 });
