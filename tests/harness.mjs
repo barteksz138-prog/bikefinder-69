@@ -10,7 +10,7 @@ import { astroPage } from "./strona-astro.mjs"; // v6.80: { astro: true } = nowa
 
 export const IMG = (n, set = "ab") => `https://img.kleinanzeigen.de/api/v1/prod-ads/images/${set}/1234567${n}-1234-1234-1234-123456789abc?rule=$_57.JPG`;
 const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-export const card = (l) => `<article class="aditem" data-adid="${l.id}"><a href="/s-anzeige/x/${l.id}-217-1234">${esc(l.title)}</a><div class="aditem-main--top--left">${esc(l.loc || "10115 Berlin")}</div>${l.date ? `<div class="aditem-main--top--right"><i class="icon"></i> ${esc(l.date)}</div>` : ""}<h2>${esc(l.title)}</h2><p class="aditem-main--middle--description">${esc(l.desc || "Gepflegtes Bike")}</p><p class="aditem-main--middle--price-shipping--price">${l.price} €</p></article>`;
+export const card = (l) => `<article class="aditem" data-adid="${l.id}"><a href="/s-anzeige/x/${l.id}-${l.cat || 217}-1234">${esc(l.title)}</a><div class="aditem-main--top--left">${esc(l.loc || "10115 Berlin")}</div>${l.date ? `<div class="aditem-main--top--right"><i class="icon"></i> ${esc(l.date)}</div>` : ""}<h2>${esc(l.title)}</h2><p class="aditem-main--middle--description">${esc(l.desc || "Gepflegtes Bike")}</p><p class="aditem-main--middle--price-shipping--price">${l.price} €</p></article>`;
 export const detailHtml = (d) => { if (d.astro) return astroPage({ ...d, photos: d.images ?? 2 }); const n = d.images ?? 2, set = d.imgSet || "ab"; const gal = Array.from({ length: Math.max(0, n - 1) }, (_, i) => `<div class="galleryimage-element"><img src="${IMG(i + 2, set)}"></div>`).join(""); return `<html><head>${n > 0 ? `<meta property="og:image" content="${IMG(1, set)}">` : ""}</head><body>${d.title ? `<h1 id="viewad-title">${esc(d.title)}</h1>` : ""}${d.seller ? `<div id="viewad-contact"><a href="/s-bestandsliste.html?userId=${d.seller}">Alle Anzeigen</a></div>` : ""}<div id="viewad-description-text">${esc(d.desc)}</div>${gal}${d.foreign ? `<section class="recommendations"><img src="${IMG(9)}"></section><img src="${IMG(8)}">` : ""}${d.price ? `<h2 id="viewad-price">${d.price} €</h2>` : ""}${d.deleted !== undefined ? `<script>var adState = { showPausedVeil: false, showDeletedVeil: ${d.deleted} };</script>` : ""}</body></html>`; }; // v6.55: deleted — znacznik „Gelöscht” ze strony ogłoszenia
 // v6.1: ten sam odcisk treści co contentKey(l, false) w aplikacji (v6.10: adresy zdjęć w odcisku w postaci $_59) (tytuł + opis + zdjęcia ze strony ogłoszenia z detailHtml)
 export const hashStr = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
@@ -49,7 +49,9 @@ export async function scrapeReply(world, st, target) {
     return { body: detailHtml(d.price === undefined && st.cardPrices[id] != null ? { ...d, price: st.cardPrices[id] } : d) }; // price: null → strona bez ceny
   }
   // v6.40: lista kategorii (tryb próbny) — osobny klucz „feed”, żeby nie mieszać się z licznikami wyszukiwań
-  const feedKind = /\/c217\+fahrraeder\.type_s:mountainbike$/.test(target) ? "feed" : /\/c217\+fahrraeder\.type_s:\(cross/.test(target) ? "feedroad"
+  // v6.91: dział „Sport & Camping”: „feedsport” = lista, „sportold” = fraza z jednorazowego przeglądu starszych ogłoszeń
+  const sport = target.match(/\/s-sport-camping\/anzeige:angebote\/(?:seite:\d+\/)?preis:\d+:\d+\/([^/]+\/k0)?c230\+sport_camping\.art_s:radsport$/);
+  const feedKind = sport ? (sport[1] ? "sportold" : "feedsport") : /\/c217\+fahrraeder\.type_s:mountainbike$/.test(target) ? "feed" : /\/c217\+fahrraeder\.type_s:\(cross/.test(target) ? "feedroad"
     : /\/c217\+fahrraeder\.type_s:\(bmx/.test(target) ? "feeddirt" : /\/c217\+fahrraeder\.type_s:ebike$/.test(target) ? "feedebike" : null; // v6.48: + dirty, e-bike
   const key = feedKind || (/Trek%20Slash|Trek Slash/.test(target) ? "slash" : /Canyon%20Torque|Canyon Torque/.test(target) ? "torque" : "other");
   st.searchCalls[key] = (st.searchCalls[key] || 0) + 1;
@@ -67,8 +69,10 @@ export async function aiReply(world, st, body) {
     const r = world.photos ? await world.photos(body, st) : { wanted: n, got: n };
     return r ? { status: 200, json: r } : { abort: true }; // null = serwer nie odpowiedział
   }
-  st.aiReqs.push(body);
-  const r = await world.ai(body, st);
+  // v6.91: osobne pytanie o model roweru ze zdjęć; world.model(body, st) → odpowiedź, bez niego „nie wiadomo” (starsze testy o to pytanie nie pytają)
+  const isModel = /Modelu ani rocznika nie znamy/.test(body.messages?.[0]?.parts?.map(p => p.text || "").join("\n") || "");
+  (isModel ? (st.modelReqs ||= []) : st.aiReqs).push(body);
+  const r = isModel ? world.model ? await world.model(body, st) : geminiResp(JSON.stringify({ marka: null, model: null, pewnosc: 0 }), { imagesAttached: body.imageUrls?.length || 0 }) : await world.ai(body, st);
   if (r && r.__delay) await new Promise(res => setTimeout(res, r.__delay));
   return { status: (r && r.__status) || 200, json: r && r.__json !== undefined ? r.__json : r };
 }

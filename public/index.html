@@ -1641,7 +1641,16 @@ const FULL_PASS_EVERY_MS = 60 * 60 * 1000;        // pełne przejście wszystkic
 const NIGHT_FAST_BATCH = 20;                      // nocne sprawdzanie cen w szybkim przeglądzie — mniejsze porcje, ale częściej
 const NIGHT_FAST_DISCOVER_BATCH = 3;
 const FEED_TYPE_FILTER = { mtb: "mountainbike", dirt: "(bmx%2Csonstiges)", ebike: "ebike", road: "(cross%2Crennrad)" };
-const FEED_KIND_NAMES = { mtb: "MTB", dirt: "dirty (BMX / inne)", ebike: "e-bike", road: "szosy" };
+const FEED_KIND_NAMES = { mtb: "MTB", dirt: "dirty (BMX / inne)", ebike: "e-bike", road: "szosy", sport: "Sport & Camping" };
+// v6.91: DZIAŁ „SPORT & CAMPING” (właściciel 28.12.2026: „sprawdź, co się stało z tym Rose”, Bruce 2 za 600 €). Część sprzedawców wystawia cały rower nie w „Fahrräder”
+// (dział 217), tylko w „Sport & Camping” (230, rodzaj „Radsport”), a żadne wyszukiwanie ani lista tam nie zaglądały. Na żywo 28.12.2026 (200–1400 €): ok. 120 ogłoszeń
+// dziennie, w tym 2–3 ze słowem „Fully”, a frazy zaznaczonych wyszukiwań znalazły tam m.in. sześć Rose Bruce i osiem Canyonów Torque.
+const SPORT_LIST_EVERY_MS = 5 * 60 * 1000;        // rzadziej niż pozostałe listy, bo rowerów jest tam mało
+const SPORT_GAP_MS = 6 * 60 * 60 * 1000, SPORT_GAP_PAGES = 12; // po dłuższej przerwie sięga dalej: godzinne wyszukiwania tego działu nie czytają, więc nikt inny tych ofert nie znajdzie
+// Starsze ogłoszenia z tego działu skaner przegląda raz, po kilka stron na szybki przegląd i tylko przy krótkiej kolejce. Lista pokazuje najwyżej 50 stron (ok. 2 tygodnie),
+// dlatego szuka frazami: zaznaczone wyszukiwania i słowa drugiej sieci. Nowe oferty zawsze idą do analizy przed nimi (job.late).
+const SPORT_OLD_BATCH = 4, SPORT_OLD_PAGES = 4, SPORT_OLD_QUEUE_MAX = 6, FEED_PAGE_CARDS = 25;
+const SPORT_OLD_WORDS = ["fully", "enduro", "downhill", "freeride", "dirt jump", "slopestyle", "all mountain", "trailbike", "e-mtb"];
 // v6.49 (decyzja właściciela 19.12.2026): DRUGA SIEĆ — nowe karty z list MTB / dirty / e-bike spoza wyszukiwań, od 700 €, ze słowem
 // typu (fully, enduro, downhill / DH, freeride, dirt, trail, e-MTB…) → jak nowa oferta: etap 1 (Groq odsiewa inne typy), potem AI.
 const UNKNOWN_NET_MIN_EUR = 700;
@@ -1659,6 +1668,11 @@ const feedTermsOf = (b) => {
 // v6.48: słowo frazy może mieć doklejony numer wersji („Fuel EX” łapie „Fuel EX8”, „EX9.8”), ale nie inne litery („Torquemada”)
 // (v6.55: tylko po literze — „Jam 2” nie może złapać „Jam 29”)
 const feedHasWord = (t, w) => t.includes(" " + w + " ") || /\p{L}$/u.test(w) && new RegExp(" " + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+(?:\\.\\d+)? ").test(t);
+// v6.91: dział „Sport & Camping” — kiedy lista była czytana i na której frazie stanął przegląd starszych ogłoszeń ({ n, page, queued } albo { done, queued })
+const sportStateOf = (fl) => {
+  const o = fl?.sportOld && typeof fl.sportOld === "object" ? fl.sportOld : {}, num = (v, d = 0) => Number.isFinite(v) ? v : d;
+  return { sportAt: num(fl?.sportAt), sportOld: { n: num(o.n), page: num(o.page, 1), queued: num(o.queued), fails: num(o.fails), ...(num(o.done) ? { done: o.done } : {}) } };
+};
 const feedSieve = (listing, searches, priceOf) => {
   const t = feedNormText(`${listing.title || ""} ${listing.desc || ""}`);
   for (const b of searches) {
@@ -1729,7 +1743,7 @@ const SEARCH_GAP_MS = 6000;                       // v5.12: odstęp między wysz
 const VERLOG_MAX = 400;                           // v6.67: dziennik weryfikacji okazji (ddf_verlog)
 const EVENTS_MAX = 300;                           // dziennik ważnych zdarzeń (Status → Dziennik) — trwały, przeżywa odświeżenie
 // Ważne zdarzenia do dziennika (oprócz wszystkich błędów): start/stop, wysłane alerty, blokady, budżet, autostart
-const EVENT_RE = /^(🚀|⏹|⛔|📨 Wysłano|🤏 Wysłano|🎲 Wysłano|❓ Zaległa|🔁|💰 .*wyczerp|🏷️ Wersja|⏱ Weryfikacja|🔩|🛞)/; // v6.60: + czas weryfikacji i krótkie pytanie o amortyzator; v6.89: + koła ze zdjęć
+const EVENT_RE = /^(🚀|⏹|⛔|📨 Wysłano|🤏 Wysłano|🎲 Wysłano|❓ Zaległa|🔁|💰 .*wyczerp|🏷️ Wersja|⏱ Weryfikacja|🔩|🛞|🏷 |🏕)/; // v6.60: + czas weryfikacji i krótkie pytanie o amortyzator; v6.89: + koła ze zdjęć; v6.91: + model ze zdjęć i dział „Sport & Camping”
 // Znane dirty / slopestyle — Groq bywa przekonany, że to "inny" albo "stary" (sztywny tył, 26" to w dirtach norma)
 const DIRT_MODEL_RE = /(the\s*bruce|two\s*6\s*player|two6player|dartmoor\s+(gamer|shine)|stitched|specialized\s+p\.?\s?(3|26|24)\b|p\.?\s?slope|dirt\s*love|commencal\s+absolut|radon\s+slush|marin\s+alcatraz|trickshot|ns\s*(bikes\s+)?(movement|zircus|metropolis|decade|capital)|santa\s*cruz\s+jackal|voltage\s*yz|norco\s+rampage|kona\s+shonky|flying\s*circus|trek\s+ticket|airdrop\s+fade)/i;
 // Tytuł wskazujący na samą część — wtedy "inny" od Groqa zostaje (nie ratujemy znanym modelem)
@@ -2227,6 +2241,79 @@ const dirtForkWeakSale = (eur, rate, unknownBrand = false) => {
   return zl <= b.top ? eur : Math.round(Math.max(b.min, zl - b.cut) / rate);
 };
 // ==FORK_END==
+
+// ==MODELASK_START==
+// ── v6.91: MODEL ZE ZDJĘĆ (właściciel 28.12.2026 o YT za 950 €: „dlaczego ten rower wycenił na tylko 930? Z 6/7 k warty”) ──
+// Sprzedawca nie podał modelu, a model wyceny wziął zjazdowego Tuesa za Caprę, choć nazwa stoi na ramie. Próba na żywo 28.12.2026 (POST /api/proba, 15 fulli z ukrytą
+// nazwą, te same zdjęcia): Gemini 4 Helium rozpoznało model 15 razy na 15, DeepSeek V4.1 Flash 6 razy (5 razy bez odpowiedzi). W całej wycenie bez podpowiedzi DeepSeek pomylił
+// model w 8 z 26 prób (Tues i Jeffsy → Capra, Status → Stumpjumper), a z odpowiedzią Helium ani razu na 6. Dirty i e-MTB sprawdzone tego samego dnia: docs/NOTATKI.md.
+// Osobne pytanie pada, gdy (1) wycenianego modelu nie ma w ogłoszeniu, więc AI wzięła go ze zdjęć albo zgadła, (2) AI czyta na ramie inną markę niż w ogłoszeniu,
+// (3) dirt odpada jako stary albo jako inny rower. Materiału ramy nie podpowiada: na tym YT Helium wzięło aluminium za karbon i cena wyszła za wysoka.
+const MODEL_ASK = { models: ["gemini-4-helium", "gemini-4-hydrogen"], level: "medium", timeoutMs: 90000, sure: 60 }; // sure: od tylu procent pewności odpowiedź się liczy
+const MODEL_ASK_BIKES = { full: "full (pełne zawieszenie)", elektryk_gorski: "elektryczny rower górski (e-MTB)", dirt: "prawdopodobnie dirt: rower do skoków ze sztywnym tyłem" };
+const modelQuestion = (n, typ) => {
+  const dirt = typ === "dirt", emtb = typ === "elektryk_gorski";
+  return `${n === 1 ? "Na zdjęciu" : `Na zdjęciach (${n})`} jest rower z ogłoszenia, ${MODEL_ASK_BIKES[typ]}. Modelu ani rocznika nie znamy. Ustal je z tego, co NAPRAWDĘ widać.
+1. Przepisz litery i logo: na ramie (każda rura osobno${dirt ? ", także główka ramy i tylny trójkąt" : ""}, także ciemne na ciemnym), na widelcu, ${dirt ? "" : "na amortyzatorze, "}${emtb ? "na silniku przy korbie, na baterii" : "na korbie"}.
+${dirt ? `2. Rodzaj roweru: "dirt" (dirt jump, slopestyle, street: sztywny tył, niska rama, siodło nisko, koła zwykle 26 cali), "full" (jest tylny amortyzator), "hardtail" (górski do jazdy po trasach, wyższa rama, przerzutki), "bmx" (koła 20 cali, sztywny widelec), "inny".
+3. ` : `2. Widelec: "polki" = 1, gdy lagi wchodzą tylko w koronę pod główką ramy, albo 2, gdy lagi idą wyżej i trzyma je też druga półka nad główką (widelec zjazdowy).
+3. Rama: "spoiny" = "tak", gdy przy łączeniach rur widać spoiny (aluminium), "nie", gdy przejścia są gładkie (karbon), albo "nie_widac".
+4. `}Dopiero teraz model, generacja i po czym je poznajesz. Czego nie wiadomo, zostaw null.
+Odpowiedz samym JSON-em: {"napisy_rama": "...", "napisy_widelec": "...", ${dirt ? `"rodzaj": "dirt | full | hardtail | bmx | inny"` : `"napisy_damper": "...", ${emtb ? `"napisy_silnik": "...", ` : ""}"polki": 1, "spoiny": "..."`}, "marka": "...", "model": "...", "lata": "...", "pewnosc": 0, "dlaczego": "krótko"}`;
+};
+// Słowa, które nazywają model: bez materiału, wersji osprzętu, rozmiaru kół i typu roweru („Capra AL Base 29” → „capra”). Same cyfry (Liteville 301, Santa Cruz 5010) tylko wtedy, gdy nic innego nie ma
+const MODEL_FILL = new Set("al alu alloy aluminium aluminum carbon karbon karbonowy carbone cfr hpa hpc hpt race pro comp expert elite base core factory ultimate limited edition ltd special custom mtb fully full suspension enduro trail downhill freeride hardtail dirt jump dirtjump dirtbike slopestyle bike bikes fahrrad rad mountainbike mountain all e-bike ebike emtb elektro hybrid the und and mit plus gen mk generacja generation rocznik wersja version model modell zoll inch cali team women wmns wms men junior evo sport nieznany nieznana nierozpoznany brak null none industries".split(" "));
+const MATERIAL_WORD_RE = /(?<![\p{L}\d:])(?:cf|cfr|al|alu|alloy|aluminium|aluminum|carbon|karbon|hpa|hpc|hpt|c:?62|cc|c)(?![\p{L}\d])/giu;
+const rawModelWords = (model) => String(model || "").replace(/²/g, "2").toLowerCase().split(/[^\p{L}\p{N}.-]+/u).map(w => w.replace(/[.-]/g, "")).filter(Boolean);
+const modelWords = (model) => {
+  const all = rawModelWords(model).filter(w => !MODEL_FILL.has(w));
+  const named = all.filter(w => (w.match(/\p{L}/gu) || []).length >= 3 || (/\d/.test(w) && /\p{L}/u.test(w)));
+  return named.length ? named : all.filter(w => /^\d{3,4}$/.test(w));
+};
+// Słowo w tekście, także rozdzielone („All Mtn”, „X-Duro”, „P.3”); po literach może stać numer wersji („Capra29”), ale nie dalsze litery
+const hasModelWord = (text, w) => new RegExp(`(?<![\\p{L}\\d])${[...w].map(c => c.replace(/[^\p{L}\p{N}]/gu, "\\$&")).join("[\\s.\\-]?")}(?!${/\d$/.test(w) ? "\\d" : "\\p{L}"})`, "iu").test(String(text || "").replace(/²/g, "2"));
+// Czy ogłoszenie nazywa wyceniany model. „Specialized Enduro” to model, choć „enduro” to też typ roweru. null: AI nie podała żadnego modelu
+const namesModel = (text, model) => { // słowo modelu albo dwa sąsiednie pisane razem („FuelEX8”, „AllMtn”)
+  const words = modelWords(model), raw = rawModelWords(model), joined = raw.slice(1).map((w, i) => [raw[i], w]).filter(p => p.some(w => words.includes(w))).map(p => p.join(""));
+  return [...words, ...joined].some(w => hasModelWord(text, w));
+};
+const modelInText = (rower, text) => {
+  const words = modelWords(rower?.model);
+  if (!words.length && /speciali[sz]ed/i.test(rower?.marka || "") && /\benduro\b/i.test(rower.model || "")) return /speciali[sz]ed[^\n]{0,40}\benduro\b/i.test(text || "");
+  return words.length ? namesModel(text, rower.model) : null;
+};
+const FRAME_BRANDS = { ...KB_BRAND_PATTERNS, ...KB_EMTB_ONLY_PATTERNS, haibike: /\bhaibike\b/i, merida: /\bmerida\b/i, scott: /\bscott\b/i, orbea: /\borbea\b/i, cannondale: /\bcannondale\b/i, rose: /\brose\b/i, bulls: /\bbulls\b/i, mondraker: /\bmondraker\b/i, lapierre: /\blapierre\b/i, kona: /\bkona\b/i, bergamont: /\bbergamont\b/i,
+  conway: /\bconway\b/i, stevens: /\bstevens\b/i, liteville: /\bliteville\b/i, rotwild: /\brotwild\b/i, nicolai: /\bnicolai\b/i, pivot: /\bpivot\b/i, ibis: /\bibis\b/i, yeti: /\byeti\b/i, bmc: /\bbmc\b/i, ktm: /\bktm\b/i, raymon: /\braymon\b/i, carver: /\bcarver\b/i, scapin: /\bscapin\b/i, saracen: /\bsaracen\b/i, polygon: /\bpolygon\b/i };
+const frameBrands = (t) => Object.keys(FRAME_BRANDS).filter(b => FRAME_BRANDS[b].test(t || ""));
+// Marka z ogłoszenia a to, co AI pisze o zdjęciach („na ramie napis COMMENCAL” przy Specialized): obca marka albo null. Gdy ogłoszenie marki nie podaje, nie ma czego porównać
+const foreignFrameBrand = (aiText, adText) => { const ad = frameBrands(adText); return ad.length ? frameBrands(aiText).find(b => !ad.includes(b)) || null : null; };
+const sameModel = (a, b) => {
+  const wa = modelWords(a?.model), wb = modelWords(b?.model);
+  if (wa.length && wb.length) return namesModel(b.model, a.model) || namesModel(a.model, b.model);
+  const ba = frameBrands(a?.marka), bb = frameBrands(b?.marka); // model zna tylko jedna strona: liczy się marka
+  return !wa.length && ba.length > 0 && ba.some(x => bb.includes(x));
+};
+// Odpowiedź → { marka, model, lata: [od, do] | null, pewnosc, rodzaj?, polki?, rama, widelec } | null, gdy AI nie wie albo nie jest dość pewna
+const normalizeModelAsk = (v) => {
+  const o = v && typeof v === "object" ? v : {}, flat = (x, n) => (Array.isArray(x) ? x : x && typeof x === "object" ? Object.values(x) : [x]).filter(y => typeof y === "string" || typeof y === "number").join(", ").trim().replace(/\s+/g, " ").slice(0, n), read = (x, n) => { const t = flat(x, n); return FORK_NOT_READ_RE.test(t) ? "" : t; };
+  const marka = read(o.marka, 40), pewnosc = Math.min(100, Math.max(0, Math.round(Number(o.pewnosc) <= 1 && Number(o.pewnosc) > 0 ? Number(o.pewnosc) * 100 : Number(o.pewnosc)) || 0));
+  const bare = read(o.model, 80).replace(MATERIAL_WORD_RE, " ").replace(/\(\s*[,;/]\s*/g, "(").replace(/\s*[,;/]\s*\)/g, ")").replace(/\(\s*\)|[\s/,;-]+$/g, " ").replace(/\s+/g, " ").trim(), model = marka && bare.toLowerCase().startsWith(marka.toLowerCase()) ? bare.slice(marka.length).trim() : bare;
+  if (!(marka || model) || pewnosc < MODEL_ASK.sure) return null;
+  const lata = flat(o.lata, 40), nowY = new Date().getFullYear(), years = (lata.match(/(?:19|20)\d\d/g) || []).map(Number).filter(y => y >= 1980 && y <= nowY + 1);
+  if (years.length === 1 && /(?<!\p{L})(?:od|po)(?!\p{L})|\+|nowsz|obecnie|dziś/iu.test(lata)) years.push(Math.max(years[0], nowY)); // „od 2020”
+  const rodzaj = ["dirt", "full", "hardtail", "bmx", "inny"].find(r => flat(o.rodzaj, 20).toLowerCase().startsWith(r)), polki = Number(o.polki);
+  return { marka: marka || null, model: model || null, lata: years.length ? [Math.min(...years), Math.max(...years)] : null, pewnosc, ...(rodzaj ? { rodzaj } : {}), ...(polki === 1 || polki === 2 ? { polki } : {}), rama: read(o.napisy_rama, 160) || null, widelec: read(o.napisy_widelec, 100) || null };
+};
+const modelName = (m) => [m?.marka, m?.model].filter(Boolean).join(" ");
+const modelYears = (m) => !m?.lata ? "" : m.lata[0] === m.lata[1] ? `${m.lata[0]}` : `${m.lata[0]}–${m.lata[1]}`;
+const fmtModelAsk = (m) => `${modelName(m)}${m.lata ? `, rama z lat ${modelYears(m)}` : ""} (${m.pewnosc}% pewności)${m.rama ? `, na ramie „${m.rama.slice(0, 80)}”` : ""}`;
+// Na kartę: tylko wtedy, gdy sprzedawca tego modelu nie nazywa
+const modelZdjText = (a) => a?.modelZdj && !a.modelZdj.wOgloszeniu ? `${modelName(a.modelZdj)}${a.modelZdj.lata ? ` (rama z lat ${modelYears(a.modelZdj)})` : ""}` : null;
+const modelZdjField = (a) => modelZdjText(a) ? [{ name: "🏷️ Model ze zdjęć", value: `${modelZdjText(a)}${a.modelZdj.rama ? `, napisy na ramie: ${a.modelZdj.rama}` : ""}`.slice(0, 200), inline: true }] : [];
+// Dopisek do każdej następnej analizy i do weryfikacji
+const modelAskNote = (m, { unnamed = false, minYear = null } = {}) => `=== MODEL ZE ZDJĘĆ — SPRAWDZONY OSOBNO ===
+${unnamed ? "Sprzedawca nie podał modelu. " : ""}Zdjęcia obejrzał model, który czyta je pewniej od Ciebie: ${modelName(m)}${m.lata ? `, rama mniej więcej z lat ${modelYears(m)}` : ""}, pewność ${m.pewnosc}%.${m.rama ? ` Napisy na ramie: ${m.rama}.` : ""}${m.polki || m.widelec ? ` Widelec: ${[m.polki === 2 ? "dwie półki (zjazdowy)" : m.polki ? "jedna półka" : null, m.widelec ? `napisy: ${m.widelec}` : null].filter(Boolean).join(", ")}.` : ""} Przyjmij tę markę i ten model i wyceń rower z jego wpisu w bazie (gdy modelu tam nie ma, z kategorii). ${m.lata ? "Lata to tylko wskazówka: r" : "R"}ocznik i wersję ustal sam, także z osprzętu. Materiału ramy nikt tu nie sprawdzał: ustal go według zasad MATERIAŁ RAMY.${minYear ? ` ${minYear}` : ""}`;
+// ==MODELASK_END==
 
 // ==FRAME_START== v6.5: MATERIAŁ RAMY (alu / karbon). Testy na 18 ogłoszeniach (11.2026): AI ze zdjęć bez napisu myli alu z karbonem
 // (Haiku 2–5 z 9 ram alu, Sonnet 1–2 z 9 — m.in. YT Capra AL, która miała „AL” w tytule), więc o wycenie decyduje kolejno: tekst ogłoszenia
@@ -2853,6 +2940,7 @@ const dealSnapshot = (a) => ({
   ...(a.naprawy ? { naprawy: a.naprawy } : {}), ...(a.pytanie ? { pytanie: a.pytanie } : {}), // v6.63
   ...(a.silnik ? { silnik: a.silnik } : {}), // v6.65
   ...(a.kola ? { kola: a.kola } : {}), // v6.89
+  ...(a.modelZdj ? { modelZdj: a.modelZdj } : {}), // v6.91
 });
 const slimListing = (l) => ({
   listingId: l.listingId, title: l.title, price: l.price ?? null, href: l.href, desc: l.desc || "",
@@ -2882,7 +2970,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.90 (2026-12-28)";
+const APP_VERSION = "v6.91 (2026-12-28)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3376,9 +3464,9 @@ function App() {
   if (fastLaneRef.current === null) {
     let fl = null;
     try { fl = JSON.parse(localStorage.getItem(FAST_LANE_KEY) || "null"); } catch {}
-    fastLaneRef.current = { last: (fl && typeof fl.last === "object" && fl.last) || {}, lastFullAt: Number(fl?.lastFullAt) || 0, lastFeedAt: 0, gaps: Number(fl?.gaps) || 0 };
+    fastLaneRef.current = { last: (fl && typeof fl.last === "object" && fl.last) || {}, lastFullAt: Number(fl?.lastFullAt) || 0, lastFeedAt: 0, gaps: Number(fl?.gaps) || 0, ...sportStateOf(fl) };
   }
-  const persistFastLane = () => { const f = fastLaneRef.current; safeSetItem(FAST_LANE_KEY, JSON.stringify({ last: f.last, lastFullAt: f.lastFullAt, gaps: f.gaps })); };
+  const persistFastLane = () => { const f = fastLaneRef.current; safeSetItem(FAST_LANE_KEY, JSON.stringify({ last: f.last, lastFullAt: f.lastFullAt, gaps: f.gaps, sportAt: f.sportAt, sportOld: f.sportOld })); };
   // v6.40: tryb próbny listy kategorii (cfg.feedTrial === false wyłącza — używane w testach); v6.48: tylko bez szybkiego toru
   const feedTrialOn = cfg.feedTrial !== false && cfg.fastLane === false;
   const feedTrialRef = useRef(null);
@@ -3409,7 +3497,7 @@ function App() {
     seenIdsRef.current = loadSeenMap();
     try { // v6.48: stan szybkiego toru (inna karta mogła go zmienić)
       const fl = JSON.parse(localStorage.getItem(FAST_LANE_KEY) || "null");
-      if (fl && typeof fl === "object") Object.assign(fastLaneRef.current, { last: (typeof fl.last === "object" && fl.last) || {}, lastFullAt: Number(fl.lastFullAt) || 0, gaps: Number(fl.gaps) || 0 });
+      if (fl && typeof fl === "object") Object.assign(fastLaneRef.current, { last: (typeof fl.last === "object" && fl.last) || {}, lastFullAt: Number(fl.lastFullAt) || 0, gaps: Number(fl.gaps) || 0, ...sportStateOf(fl) });
     } catch {}
     pendingRef.current = loadPending();
     try {
@@ -4252,6 +4340,7 @@ function App() {
       ...(analysis.tylny_amortyzator ? { tylny_amortyzator: `${analysis.tylny_amortyzator.jest}${analysis.tylny_amortyzator.gdzie ? ` (${analysis.tylny_amortyzator.gdzie})` : ""}` } : {}), // v6.60
       ...(driveText(analysis.naped_e) ? { silnik: driveText(analysis.naped_e) } : {}), // v6.86
       ...(wheelsText(analysis.kola) ? { kola: wheelsText(analysis.kola) } : {}), // v6.89
+      ...(modelName(analysis.rower) ? { wyceniony_jako: modelName(analysis.rower) } : {}), ...(modelZdjText(analysis) ? { model_ze_zdjec: modelZdjText(analysis) } : {}), // v6.91
       rozmiar_ramy: analysis.rozmiar_ramy, bez_wartosci: analysis.bez_wartosci, bez_wartosci_powod: analysis.bez_wartosci_powod, ostrzezenia: analysis.ostrzezenia,
       zdjecia: analysis._photos ?? null,
     },
@@ -5116,7 +5205,7 @@ WALUTY W NOTATKACH — BARDZO WAŻNE: ceny zakupu w Niemczech są w euro, ale ce
     // Pierwsza analiza (Haiku): środkowy rok zakresu i środek pasma — dotąd najstarsza generacja i dolna granica
     // odrzucały część dobrych rowerów, zanim zobaczył je weryfikator. Weryfikacja (Sonnet): generacja po ramie ze
     // ściągą generacji (test 14.11.2026: 13/18 trafionych generacji vs 3/18 bez ściągi) i dolna granica pasma.
-    const genSheet = road ? null : genSheetFor(listing.title, listing.bike);
+    let genSheet = road ? null : genSheetFor(listing.title, listing.bike);
     const stageYearRule = (o) => road ? (o?.verify ? ROAD_YEAR_RULE_VERIFY : ROAD_YEAR_RULE_FIRST) : o?.verify
       ? `ZASADA ROCZNIKA I PASMA (weryfikacja): generację ustal po cechach ramy${genSheet ? " (ŚCIĄGA GENERACJI w punkcie 7)" : ""}. Gdy pasuje kilka roczników — wpisz najstarszy pasujący z rozpoznanej generacji; rocznik tylko oszacowany albo skąpy opis → DOLNA granica pasma; generacji nie da się ustalić → najniższe pasmo modelu.`
       : `ZASADA ROCZNIKA I PASMA (pierwsza analiza): gdy pasuje kilka roczników — wpisz ŚRODKOWY rok pasującego zakresu (przy parzystej liczbie lat wcześniejszy ze środkowych, np. 2018–2021 → 2019) i wyceniaj generację, do której ten rok należy; rocznik tylko oszacowany → ŚRODEK pasma tej generacji (nie dolna granica); generacji nie da się ustalić → środkowa z pasujących generacji (przy parzystej liczbie — starsza ze środkowych), środek jej pasma. Reguły dirtów z bazy (np. dirt bez rocznika ze słabszym widelcem → dolna granica) i limit rocznika ${minYear} obowiązują bez zmian.`;
@@ -5301,6 +5390,7 @@ Odpowiedz WYŁĄCZNIE w JSON (zero markdown, zero komentarzy, zero tekstu poza J
     "cena_nowego_eur": liczba lub null,
     "kompletny_rower": true | false
   },
+  "rower": { "marka": "marka roweru albo null", "model": "model i wersja, którą wyceniasz, np. \"Capra AL Base\"; nie wiesz, jaki to model → null" },
   "widelec": { "model": "marka i model widelca, np. \"RockShox Pike DJ\", albo \"nieznany\"", "zrodlo": "napis" | "opis" | "wyglad" | "seryjny" | "nieznany", "sztywny": true | false },
   "dirt": TYLKO dla typu "dirt": { "marka": "znana" | "nieznana", "wyglada_staro": true | false } — dla pozostałych typów null,
   "tylny_amortyzator": TYLKO dla typów "full" i "elektryk_gorski": { "jest": "tak" | "nie" | "nie_widac", "gdzie": "max 15 słów PO POLSKU, bez podwójnych cudzysłowów: numer zdjęcia i miejsce amortyzatora (np. zdj. 2: pod rurą górną, napis RockShox) albo co jest zamiast niego (np. zdj. 1: rurki przyspawane do rury podsiodłowej)" } — dla pozostałych typów null,
@@ -5349,12 +5439,22 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
 
     // v5.14: AI rozpoznało dirta, którego wcześniej nikt nie rozpoznał → do dalszych analiz dołączamy wpis bazy o dirtach
     // (ściąga widelców odwołuje się do jego pasm). Wpisy marki zostają — na wypadek, gdyby AI pomyliło typ.
-    const addDirtKb = () => {
-      if (kbIds.includes("dirt")) return;
-      kbIds = ["dirt", ...kbIds];
-      const next = buildKbSection(kbIds);
+    const setKb = (ids) => {
+      const next = buildKbSection(kbIds = ids);
       dynamicSuffix = next + dynamicSuffix.slice(kbSection.length);
       kbSection = next;
+    };
+    const addDirtKb = () => { if (!kbIds.includes("dirt")) setKb(["dirt", ...kbIds]); };
+    // ── v6.91: MODEL ZE ZDJĘĆ ── od chwili odczytania dostaje go każda następna analiza i weryfikacja, razem z wpisem bazy i ściągą generacji tego modelu
+    let seenModel = null, seenModelNote = null;
+    const kbForModel = (m) => selectKbChunkIds([modelName(m), ...kbTexts], groqType, listing.fullDesc || listing.desc);
+    const useModel = (m) => {
+      const name = modelName(m), min = brandMin ? null : brandMinYearOf(name, "", electricHint), ids = kbForModel(m);
+      seenModel = modelInText(m, adTxt) ? { ...m, wOgloszeniu: true } : m;
+      seenModelNote = modelAskNote(m, { unnamed: !seenModel.wOgloszeniu, minYear: min ? `Minimalny rocznik dla ${min.model ? "modelu" : "marki"} ${BRAND_NAMES[min.brand] || min.brand}: ${min.year} (decyzja właściciela) — starszy → "nie".${min.hint ? ` ${min.hint}` : ""}` : null });
+      genSheet = genSheetFor(name, "") || (seenModel.wOgloszeniu ? genSheet : null);
+      if (!dirtGuide && (m.rodzaj === "dirt" || DIRT_MODEL_RE.test(name))) dirtGuide = true;
+      setKb(dirtGuide && !ids.includes("dirt") ? ["dirt", ...ids] : ids);
     };
 
     addLog(`🤖 ${aiName(geminiModel)} (etap 2): analizuję — ${listing.title}${listing.price != null ? ` za ${listing.price}€` : ""} | typ z etapu 1: ${groqType} | baza: ${kbIds.length > 0 ? kbChunkNames(kbIds) : "tylko część ogólna"}`, "info");
@@ -5375,7 +5475,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       const modelForCall = opts.model && opts.model !== geminiModel ? opts.model : null;
       const callMode = opts.verify && opts.model ? { ...(opts.routeMode || {}), role: "ver" } : opts.routeMode || null; // tryb eco nie podaje modelu → kolejka analizy
       const images = Array.isArray(opts.images) && opts.images.length > 0 ? opts.images : null;
-      const dyn = [dynamicSuffix, dirtGuide ? DIRT_FORK_GUIDE : null, dirtGuide ? stockForkNote : null, dirtGuide ? weakForkNote : null, stageYearRule(opts), opts.extra, images ? photoNote(images.length) : null].filter(Boolean).join("\n\n");
+      const dyn = [dynamicSuffix, dirtGuide ? DIRT_FORK_GUIDE : null, dirtGuide ? stockForkNote : null, dirtGuide ? weakForkNote : null, stageYearRule(opts), opts.extra, seenModelNote, images ? photoNote(images.length) : null].filter(Boolean).join("\n\n");
       let photoLogged = false; // log o zdjęciach raz na analizę (przy pierwszej odpowiedzi bez błędu)
       let badJsonRetried = false; // v6.3: jedna natychmiastowa powtórka przy zepsutej składni JSON
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -5460,7 +5560,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           // v6.55: czy to e-MTB, rozstrzyga odpowiedź AI (silnik albo typ); gdy typu nie podało — typ z etapu 1. Od tego zależy limit marki (Cube)
           const aiElectric = !road && (f.e_bike === true || parsed.typ_roweru === "elektryk_gorski"
             || (groqType === "elektryk_gorski" && ![...MTB_TYPES, "inny"].includes(parsed.typ_roweru)));
-          const brandMinAi = road ? null : brandMinYearOf(listing.title, listing.bike, aiElectric);
+          const brandMinAi = road ? null : brandMinYearOf(listing.title, listing.bike, aiElectric) || (seenModel ? brandMinYearOf(modelName(seenModel), "", aiElectric) : null); // v6.91
           const minYearAi = road ? ROAD_MIN_YEAR : Math.max(MIN_BIKE_YEAR, brandMinAi?.year || 0);
           // v6.15: nazwa modelu istnieje dopiero od danego rocznika (np. Stereo ONE44 od 2023) — oszacowany rocznik i zakres nie mogą być starsze
           if (rocznikZrodlo === "oszacowany" && firstYear && rocznik < firstYear.year) {
@@ -5495,6 +5595,10 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             kompletny_rower: f.kompletny_rower !== false,
           };
           parsed.fakty = fakty;
+          // v6.91: co AI wycenia (porównujemy z ogłoszeniem i ze zdjęciami)
+          const nameOf = (v) => typeof v === "string" && v.trim() && !FORK_NOT_READ_RE.test(v.trim()) ? v.trim().slice(0, 60) : null;
+          if (!road) parsed.rower = parsed.rower && typeof parsed.rower === "object" ? { marka: nameOf(parsed.rower.marka), model: nameOf(parsed.rower.model) } : null;
+          if (seenModel) parsed.modelZdj = seenModel; else delete parsed.modelZdj;
 
           // Typ: zaufany z Etapu 1 albo z odpowiedzi Gemini. Rower z silnikiem nie jest zwykłym full/dirt.
           // Gdy AI (np. po obejrzeniu zdjęć) widzi inny typ niż Groq — zapamiętujemy sprzeczność; okazja z taką
@@ -6015,6 +6119,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           }
           parsed._summary = parsed.krotki_opis; // v5.12: wersja bez ⚠️/📷 — na Discordzie te informacje mają osobne pola
           if (parsed.kola) parsed.krotki_opis += ` 🛞 ${wheelsText(parsed.kola)}`; // v6.89: na karcie widać, czy skaner zauważył koła
+          if (modelZdjText(parsed)) parsed.krotki_opis += ` 🏷 Model ze zdjęć: ${modelZdjText(parsed)}`; // v6.91
           // Ostrzeżenia do ręcznej weryfikacji (np. podejrzanie niska cena) — informacja, nie zmiana decyzji
           parsed.ostrzezenia = typeof parsed.ostrzezenia === "string" && parsed.ostrzezenia.trim() && !/^(null|brak|none|-)$/i.test(parsed.ostrzezenia.trim())
             ? parsed.ostrzezenia.trim().slice(0, 200) : null;
@@ -6167,10 +6272,72 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     let typeConflictNote = null;
     const noteConflict = (r) => { if (r?._typeConflict && !typeConflictNote) typeConflictNote = `Etap 1 (Groq) rozpoznał typ „${groqType}”, a jedna z analiz AI „${r._typeConflict}”`; };
     const [firstOv, firstOpts] = stepConfig(plan.first);
+    const paidPct = (r, sale) => ((sale - r.cena_zakupu_eur - transportCostEur) / r.cena_zakupu_eur) * 100;
+    // Osobne pytanie o same zdjęcia (widelec, v6.91: także model): kolejne modele z CheapDev, aż któryś odpowie → { ans, label, nums } albo null.
+    // Po awarii wszystkich przerwa wspólna dla tych pytań, żeby następne rowery nie czekały (właściciel: „co, gdy wywali CheapDev?”).
+    const photoPauseKey = `${RELAY_INFO.cheapdev.label}|widelec`;
+    const photoAskPaused = () => Date.now() < Math.max(relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0, relayPauseUntilRef.current[photoPauseKey] || 0);
+    const askInTurn = async ({ models, level, timeoutMs, text, photos, stage, name, ok, without, pausedInfo }) => {
+      let outages = 0;
+      for (const [n, model] of models.entries()) {
+        if (cut()) return null;
+        const label = RELAY_MODEL_LABELS[model], next = models[n + 1];
+        try {
+          if (!budgetAllows(estimateCallCostUsd(model, text.length, 4000, photos.length))) return null; // brak budżetu zgłosi weryfikacja
+          const r = await askCheapdev({ model, level, timeoutMs: testOverride("forkAskTimeoutMs", timeoutMs), text, images: photos, stage, session: true });
+          if (!r.photos || !(r.ans && ok(r.ans))) throw new Error(r.photos ? "odpowiedź nie do odczytania" : "nie udało się pobrać zdjęć");
+          // Gdy części zdjęć nie udało się pobrać, nie wiadomo, które to były, więc bez numerów
+          return { ans: r.ans, label, nums: r.photos === photos.length ? photos.map(u => allPhotos.indexOf(u) + 1) : [] };
+        } catch (e) {
+          if (cut()) return null;
+          const why = e?.name === "TimeoutError" ? `brak odpowiedzi w ${Math.round(timeoutMs / 1000)} s` : String(e?.message || e).slice(0, 120);
+          addLog(`⚠️ ${name} (${label}): ${why} — ${next ? next === model ? "pytam jeszcze raz" : `pytam ${RELAY_MODEL_LABELS[next]}` : without} — ${listing.title}`, "info");
+          if (e?.name === "TimeoutError" || RELAY_OUTAGE_RE.test(why) || RELAY_NO_BALANCE_RE.test(why)) outages++;
+          if (next) await sleep(testOverride("forkAskRetryMs", 3000));
+        }
+      }
+      if (outages === models.length) {
+        const ms = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
+        pauseRelay(photoPauseKey, ms);
+        addLog(`⏸ ${pausedInfo.name}: ${RELAY_INFO.cheapdev.label} nie odpowiada — przez ${Math.round(ms / 60000)} min ${pausedInfo.then}`, "error");
+      }
+      return null;
+    };
+    // ── v6.91: MODEL ZE ZDJĘĆ — kiedy pytać (opis przy MODEL_ASK) ── → "brak" | "marka" | "stary" | "inny" | null
+    const modelDoubt = (r) => {
+      if (road || !askPhotos.length || !relayKeyOf("cheapdev") || !(r.cena_zakupu_eur > 0) || r._modelAsked) return null;
+      const byAge = ["dirt_stary", "dirt_stary_rok", "stary", "stary_oszac"].includes(r.odrzucenie) && r.fakty?.rocznik_zrodlo !== "podany";
+      if (r.typ_roweru === "inny") return dirtGuide && !r.odrzucenie ? "inny" : null;
+      if (!MTB_TYPES.includes(r.typ_roweru) || (r.odrzucenie && !byAge)) return null;
+      if (r.typ_roweru === "dirt" && byAge) return "stary";
+      // nawet dwa razy droższy rower nie dałby progu zysku → nazwa niczego nie zmieni
+      if (!byAge && r.szacowana_sprzedaz_eur > 0 && paidPct(r, r.szacowana_sprzedaz_eur * 2) < minProfitFor(r.cena_zakupu_eur)) return null;
+      if (foreignFrameBrand([modelName(r.rower), r.zdjecia].filter(Boolean).join(" · "), `${adTxt}\n${listing.viaNet ? "" : listing.bike || ""}`)) return "marka";
+      // AI nie podała modelu → liczy się, czy ogłoszenie nazywa znany model (tytuł albo wyszukiwanie, które go znalazło)
+      return (modelInText(r.rower, adTxt) ?? !!(knownModelInTitle(listing) || DIRT_MODEL_RE.test(adTxt))) ? null : "brak";
+    };
+    const askModelPhotos = async (r) => {
+      if (photoAskPaused()) { addLog(`ℹ️ Model ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam bez tego pytania — ${listing.title}`, "info"); return null; }
+      const typ = dirtGuide || r.typ_roweru === "dirt" ? "dirt" : r.typ_roweru === "elektryk_gorski" ? "elektryk_gorski" : "full";
+      const got = await askInTurn({ ...MODEL_ASK, text: modelQuestion(askPhotos.length, typ), photos: askPhotos, stage: "model", name: "Model ze zdjęć", ok: (a) => "marka" in a || "model" in a,
+        without: "oceniam bez tego pytania", pausedInfo: { name: "Model ze zdjęć", then: "oceniam rowery bez tego pytania" } });
+      if (!got) return null;
+      const m = normalizeModelAsk(got.ans);
+      addLog(`🏷 Model ze zdjęć (${got.label}): ${m ? fmtModelAsk(m) : "nie da się rozpoznać"} — ${listing.title}`, "info");
+      return m || { nieznany: true };
+    };
+    // Czy odpowiedź zmienia wycenę: inny model, brak jego wpisu w pierwszej analizie, nowsza rama niż ta, za którą rower odpadł, albo jednak dirt
+    const modelChanges = (m, r, why) => {
+      const limit = r.typ_roweru === "dirt" ? DIRT_OLD_EST_MAX + 1 : minYear;
+      if (why === "inny") return m.rodzaj === "dirt" || (!m.rodzaj && DIRT_MODEL_RE.test(modelName(m)));
+      if (r.odrzucenie) return m.lata ? m.lata[1] >= limit : !sameModel(m, r.rower);
+      return !sameModel(m, r.rower) || kbForModel(m).some(id => !kbIds.includes(id));
+    };
     let current;
     if (resume) {
       // ── v5.14: wznowienie — pierwsza analiza jest już zrobiona (i opłacona), dane ogłoszenia bez zmian ──
       current = resume;
+      if (current.modelZdj) useModel(current.modelZdj); // v6.91
       if (current.typ_roweru === "dirt" && !dirtGuide) { dirtGuide = true; addDirtKb(); }
       noteConflict(current);
       addLog(`⏩ Wznawiam od weryfikacji — pierwsza analiza z poprzedniego podejścia nadal aktualna (opis, zdjęcia i cena bez zmian) — ${listing.title}`, "info");
@@ -6183,6 +6350,31 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
     if (current._aborted || current._budget || current._fatal) return current; // STOP, budżet albo krytyczny błąd — oferta zostaje w kolejce
     let photosSeen = photoUrls.length;
     noteConflict(current);
+    // ── v6.91: model ze zdjęć, gdy ogłoszenie go nie podaje, AI widzi na ramie inną markę albo dirt odpada jako stary lub inny rower ──
+    const doubt = modelDoubt(current);
+    if (doubt) {
+      if (cut() || (!(await ensurePhotos(askPhotos, listing.title)) && cut())) return { _aborted: true };
+      const m = await askModelPhotos(current);
+      if (cut()) return { _aborted: true };
+      if (m && !m.nieznany) {
+        const before = modelName(current.rower), change = modelChanges(m, current, doubt);
+        useModel(m);
+        if (change) {
+          const images = dirtGuide ? allPhotos : photoUrls;
+          addLog(`🏷 ${current.odrzucenie || doubt === "inny" ? `Na zdjęciach jest ${fmtModelAsk(m)}, a wycena odrzuciła rower (${current.powod_decyzji || current.odrzucenie || "inny typ"})` : `Na zdjęciach jest ${modelName(m)}, a wycena liczyła „${before || "nierozpoznany model"}”`} — powtarzam analizę — ${listing.title}`, "info");
+          const redo = await attemptAnalysis(firstOv, { ...firstOpts, images: images.length > 0 ? images : null, routeMode, stage: "analiza (model)" });
+          if (redo?._aborted || redo?._fatal) return redo;
+          if (redo && !redo._budget) { noteConflict(redo); current = redo; photosSeen = images.length; }
+          else if (current.decyzja !== "tak") { // „nie” policzone dla innego modelu nie może zostać po cichu
+            addLog(`⚠️ Powtórna analiza z modelem ze zdjęć nie powiodła się — przenoszę do niepewnych — ${listing.title}`, "error");
+            const why = `na zdjęciach jest ${modelName(m)}, a wycena liczyła ${before ? `„${before}”` : "inny rower"}`;
+            current = { ...current, decyzja: "niepewne", oplaca_sie: false, odrzucenie: null, niepewne_kategoria: "inne", powod_decyzji: why, krotki_opis: `${UNCERTAIN_LABELS.inne} — ${why} i nie udało się jej powtórzyć: ${current.krotki_opis}`, _escalated: true };
+          } else addLog(`⚠️ Powtórna analiza z modelem ze zdjęć nie powiodła się — rozstrzygnie weryfikacja — ${listing.title}`, "error");
+        }
+        if (!current.modelZdj) { current = { ...current, modelZdj: seenModel }; if (modelZdjText(current)) current.krotki_opis += ` 🏷 Model ze zdjęć: ${modelZdjText(current)}`; } // potwierdzony, bez drugiej analizy
+      }
+      current = { ...current, _modelAsked: true };
+    }
     // v5.13/v5.14: AI rozpoznało dirta, choć wcześniej na to nie wyglądało → jeszcze raz pierwsza analiza: z wpisem bazy
     // o dirtach, ściągą widelców i WSZYSTKIMI zdjęciami (wcześniej AI wyceniało dirta bez pasm dirtowych i z 4 zdjęć)
     if (current.typ_roweru === "dirt" && !dirtGuide) {
@@ -6255,50 +6447,27 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
       return r.bez_wartosci !== true && !forkNamedAny(adTxt) && paysWith(r, forkPlusEur(r));
     };
     const forkMatters = (r) => !road && r.typ_roweru === "dirt" && askPhotos.length > 0 && !!relayKeyOf("cheapdev") && !r.odrzucenie && !r.widelec?.sztywny && r.cena_zakupu_eur > 0 && (forkDecides(r) || wheelsMatter(r));
-    const forkPauseKey = `${RELAY_INFO.cheapdev.label}|widelec`;
     // which (v6.88): wiadomo, że to RockShox, i pytamy, który: "napis" | "opis" | "ksztalt" (forkWhichRockShox)
     const askForkPhotos = async (photos, which = null) => {
-      const { level, timeoutMs } = FORK_ASK, models = which ? FORK_MODEL_ASK.models : FORK_ASK.models;
-      let outages = 0;
-      for (const [n, model] of models.entries()) {
-        if (cut()) return null;
-        const label = RELAY_MODEL_LABELS[model], next = models[n + 1];
-        try {
-          const text = (which ? forkModelQuestion : forkQuestion)(photos.length);
-          if (!budgetAllows(estimateCallCostUsd(model, text.length, 4000, photos.length))) return null; // brak budżetu zgłosi weryfikacja
-          const r = await askCheapdev({ model, level, timeoutMs: testOverride("forkAskTimeoutMs", timeoutMs), text, images: photos, stage: "widelec", session: true });
-          if (!r.photos || !(r.ans && (which ? "model" in r.ans || "napis_os" in r.ans : Array.isArray(r.ans.zdjecia) || archOf(r.ans.luk)))) throw new Error(r.photos ? "odpowiedź nie do odczytania" : "nie udało się pobrać zdjęć");
-          // Gdy części zdjęć nie udało się pobrać, nie wiadomo, które to były, więc bez numerów
-          const nums = r.photos === photos.length ? photos.map(u => allPhotos.indexOf(u) + 1) : [];
-          if (which) {
-            const got = normalizeForkModel(r.ans, nums);
-            addLog(`🔩 Który RockShox (${label}): ${got.napis ? `przy osi albo na łuku jest „${got.napis}”${got.napisZdj ? ` (zdj. ${got.napisZdj})` : ""}` : got.model && got.pewnosc >= FORK_MODEL_ASK.sure ? `nazwy nie widać, z wyglądu ${got.model} (${got.pewnosc}% pewności)` : "nie wiadomo, nazwy nie widać"} — ${listing.title}`, "info");
-            return got;
-          }
-          const ask = forkArchAside(normalizeForkAsk(r.ans, nums), adTxt);
-          addLog(`🔩 Widelec ze zdjęć (${label}): ${fmtForkAsk(ask)} — ${listing.title}`, "info");
-          if (ask.kola) addLog(`🛞 Koła ze zdjęć (${label}): ${wheelsText(ask.kola) || `${fmtWheels(ask.kola)}, czyli nic z drogich marek`} — ${listing.title}`, "info"); // v6.89
-          if (brakeSeen(ask.hamulce) === "brak") addLog(`🔩 Hamulca na zdjęciach nie ma (${BRAKE_PARTS.map(k => `${k}: ${ask.hamulce[k] || "nie widać"}`).join(", ")}) — ${listing.title}`, "info"); // v6.87
-          return ask;
-        } catch (e) {
-          if (cut()) return null;
-          const why = e?.name === "TimeoutError" ? `brak odpowiedzi w ${Math.round(timeoutMs / 1000)} s` : String(e?.message || e).slice(0, 120);
-          addLog(`⚠️ ${which ? "Który RockShox" : "Widelec ze zdjęć"} (${label}): ${why} — ${next ? next === model ? "pytam jeszcze raz" : `pytam ${RELAY_MODEL_LABELS[next]}` : "oceniam bez tego pytania"} — ${listing.title}`, "info");
-          if (e?.name === "TimeoutError" || RELAY_OUTAGE_RE.test(why) || RELAY_NO_BALANCE_RE.test(why)) outages++;
-          if (next) await sleep(testOverride("forkAskRetryMs", 3000));
-        }
+      const got = await askInTurn({ ...FORK_ASK, ...(which ? { models: FORK_MODEL_ASK.models } : {}), text: (which ? forkModelQuestion : forkQuestion)(photos.length), photos, stage: "widelec", name: which ? "Który RockShox" : "Widelec ze zdjęć",
+        ok: (a) => which ? "model" in a || "napis_os" in a : Array.isArray(a.zdjecia) || archOf(a.luk), without: "oceniam bez tego pytania", pausedInfo: { name: "Widelec ze zdjęć", then: "oceniam dirty bez tego pytania" } });
+      if (!got) return null;
+      const { ans, label, nums } = got;
+      if (which) {
+        const m = normalizeForkModel(ans, nums);
+        addLog(`🔩 Który RockShox (${label}): ${m.napis ? `przy osi albo na łuku jest „${m.napis}”${m.napisZdj ? ` (zdj. ${m.napisZdj})` : ""}` : m.model && m.pewnosc >= FORK_MODEL_ASK.sure ? `nazwy nie widać, z wyglądu ${m.model} (${m.pewnosc}% pewności)` : "nie wiadomo, nazwy nie widać"} — ${listing.title}`, "info");
+        return m;
       }
-      if (outages === models.length) {
-        const ms = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
-        pauseRelay(forkPauseKey, ms);
-        addLog(`⏸ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} nie odpowiada — przez ${Math.round(ms / 60000)} min oceniam dirty bez tego pytania`, "error");
-      }
-      return null;
+      const ask = forkArchAside(normalizeForkAsk(ans, nums), adTxt);
+      addLog(`🔩 Widelec ze zdjęć (${label}): ${fmtForkAsk(ask)} — ${listing.title}`, "info");
+      if (ask.kola) addLog(`🛞 Koła ze zdjęć (${label}): ${wheelsText(ask.kola) || `${fmtWheels(ask.kola)}, czyli nic z drogich marek`} — ${listing.title}`, "info"); // v6.89
+      if (brakeSeen(ask.hamulce) === "brak") addLog(`🔩 Hamulca na zdjęciach nie ma (${BRAKE_PARTS.map(k => `${k}: ${ask.hamulce[k] || "nie widać"}`).join(", ")}) — ${listing.title}`, "info"); // v6.87
+      return ask;
     };
     // v6.83 (właściciel: „dodaj”): CheapDev przyjmuje 8 zdjęć, a zbliżenie widelca bywa dalej. Gdy z pierwszej porcji nie da się rozpoznać widelca i coś od tego
     // zależy (okazja stoi na niepotwierdzonym widelcu albo „nie” zmieniłby drogi widelec), pytamy o kolejne zdjęcia, aż się skończą (najwyżej 20).
     const askFork = async () => {
-      if (Date.now() < Math.max(relayPauseUntilRef.current[RELAY_INFO.cheapdev.label] || 0, relayPauseUntilRef.current[forkPauseKey] || 0)) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam ${current._forkPart ? "z tym, co widać na pierwszych zdjęciach" : "bez tego pytania"} — ${listing.title}`, "info"); return current._forkPart?.ask || null; }
+      if (photoAskPaused()) { addLog(`ℹ️ Widelec ze zdjęć: ${RELAY_INFO.cheapdev.label} ma przerwę — oceniam ${current._forkPart ? "z tym, co widać na pierwszych zdjęciach" : "bez tego pytania"} — ${listing.title}`, "info"); return current._forkPart?.ask || null; }
       const rest = allPhotos.filter(u => !askPhotos.includes(u)), batches = [askPhotos];
       for (let i = 0; i < rest.length; i += SHOCK_PHOTOS_MAX) batches.push(rest.slice(i, i + SHOCK_PHOTOS_MAX));
       const canBePro = !weakFork || FORK_SWAP_RE.test(adTxt); // seryjny Expert, chyba że sprzedawca wymienił widelec
@@ -6520,7 +6689,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         { name: "📅 Rocznik",           value: fmtYear(analysis.fakty), inline: true },
         { name: "🤑 Przewidywany zysk", value: `**~${analysis.przewidywany_zysk}€**${zl(analysis.przewidywany_zysk)}${analysis.transport_eur ? ` (po transporcie ${analysis.transport_eur}€${analysis.naprawy?.eur ? ` i częściach ${analysis.naprawy.eur}€` : ""})` : ""}`, inline: true },
         ...(analysis.rozmiar_ramy ? [{ name: "📏 Rozmiar", value: String(analysis.rozmiar_ramy), inline: true }] : []),
-        ...forkField(analysis), ...wheelsField(analysis),
+        ...modelZdjField(analysis), ...forkField(analysis), ...wheelsField(analysis),
         ...drivetrainField(analysis),
         ...frameField(analysis),
         ...crackField(analysis),
@@ -6549,6 +6718,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       listing.href,
       analysis._verifyMode ? `🕵️ Weryfikacja: ${analysis._verifyMode}` : null,
       "✉️ Wiadomość do sprzedawcy:\n```\n" + dealMessage(buyer, analysis.pytanie) + "\n```", // v6.61: przed szczegółami, żeby ucięcie do 1900 znaków nie otworzyło bloku do skopiowania
+      modelZdjField(analysis)[0] ? `🏷️ Model ze zdjęć: ${modelZdjField(analysis)[0].value}` : null,
       fork ? `🔧 Widelec: ${fork.value}` : null,
       wheelsField(analysis)[0] ? `🛞 Koła: ${wheelsField(analysis)[0].value}` : null,
       drivetrainField(analysis)[0] ? `⚙️ Napęd i hamulce: ${drivetrainField(analysis)[0].value}` : null,
@@ -6667,7 +6837,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         ]),
         { name: "📅 Rocznik", value: fmtYear(a.fakty), inline: true },
         ...(a.rozmiar_ramy ? [{ name: "📏 Rozmiar", value: String(a.rozmiar_ramy), inline: true }] : []),
-        ...forkField(a), ...wheelsField(a),
+        ...modelZdjField(a), ...forkField(a), ...wheelsField(a),
         ...frameField(a),
         ...crackField(a),
         ...repairField(withoutMotor(a)),
@@ -7184,7 +7354,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // ── Etap 1: filtry i Groq dla ofert z kolejki, które jeszcze go nie przeszły ─────────
   // Przerwanie (STOP) zostawia ofertę w kolejce — dokończymy ją po następnym starcie.
   const runStage1 = async (phase1Stats) => {
-    const jobs = [...pendingRef.current.values()].filter(j => j.stage === "new").sort((a, b) => a.addedAt - b.addedAt);
+    const jobs = [...pendingRef.current.values()].filter(j => j.stage === "new").sort((a, b) => (!!a.late - !!b.late) || a.addedAt - b.addedAt); // v6.91: late na końcu
     try {
       for (const job of jobs) {
         if (mustWait()) return;
@@ -7375,6 +7545,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       // v6.3: oferty czekające dłużej niż JOB_AGING_MS idą pierwsze (najstarsze najpierw) — przy stałym napływie nowych
       // starsze i niepewne nie czekają w nieskończoność; dalej pewne typy przed niepewnymi i najnowsze przed starszymi
       .sort((a, b) => {
+        if (!a.late !== !b.late) return a.late ? 1 : -1; // v6.91: starsze ogłoszenia z działu „Sport & Camping” zawsze po nowych ofertach
         const aOld = nowTs - (a.addedAt || 0) > JOB_AGING_MS, bOld = nowTs - (b.addedAt || 0) > JOB_AGING_MS;
         if (aOld !== bOld) return aOld ? -1 : 1;
         if (aOld) return (a.addedAt || 0) - (b.addedAt || 0);
@@ -7990,7 +8161,10 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const m = b.isCategory ? String(b.categoryUrl || "").match(/preis:(\d+):/) : null;
     return [m ? Number(m[1]) : minListingPrice, hi];
   };
+  // v6.91: dział „Sport & Camping”, rodzaj „Radsport”; z frazą albo cała lista
+  const sportUrlOf = (page, lo, hi, phrase = null) => `https://www.kleinanzeigen.de/s-sport-camping/anzeige:angebote/${page > 1 ? `seite:${page}/` : ""}preis:${lo}:${hi}/${phrase ? `${encodeURIComponent(phrase)}/k0` : ""}c230+sport_camping.art_s:radsport`;
   const feedUrlOf = (kind, page) => {
+    if (kind === "sport") return sportUrlOf(page, minListingPrice, roadEnabled ? Math.max(maxBuyPrice, roadMaxBuyPrice) : maxBuyPrice);
     const pg = page > 1 ? `seite:${page}/` : "";
     const hi = kind === "road" ? roadMaxBuyPrice : maxBuyPrice;
     return `https://www.kleinanzeigen.de/s-fahrraeder/anzeige:angebote/${pg}preis:${minListingPrice}:${hi}/c217+fahrraeder.type_s:${FEED_TYPE_FILTER[kind] || FEED_TYPE_FILTER.mtb}`;
@@ -8079,81 +8253,93 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   // = nowa oferta tego wyszukiwania (ta sama droga co z wyszukiwania: pamięć, etap 1, kolejka AI). Karty spoza sita nie są
   // zapamiętywane — pełne przejście wyszukiwań (co godzinę) zobaczy je normalnie. Pierwsza lista danego rodzaju tylko zapamiętuje.
   const newPhase1Stats = () => ({ blacklist: 0, groqInny: 0, noPrice: 0, priceThreshold: 0, confident: 0, uncertain: 0, oldBike: 0, priceDrops: 0, tooExpensive: 0, tooCheap: 0, freeDetect: 0, classifierDown: 0, skippedOld: 0, queued: 0 });
+  // v6.91: jedna strona listy albo frazy → { cards } | { err } | { stop } (STOP w trakcie)
+  const readFeedPage = async (url, label) => {
+    await kaSlot();
+    if (!runningRef.current) return { stop: true };
+    setScanStatus({ phase: "feed", label });
+    try {
+      const resp = await fetch(`/api/scrape?url=${encodeURIComponent(url)}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const cards = parseListings(await resp.text(), "Lista kategorii");
+      touchActivity();
+      return cards.blocked ? { err: "blokada (captcha)" } : cards.priceParseBroken ? { err: "nie odczytano cen" } : { cards };
+    } catch (e) {
+      if (e?.name === "AbortError") return { stop: true };
+      const err = String(e?.message || e).slice(0, 80);
+      if (NET_ERR_RE.test(err)) await netOk();
+      return { err };
+    }
+  };
+  const feedBlocked = (err) => { // jak bezpiecznik wyszukiwań: przerwa we wszystkich zapytaniach do Kleinanzeigen
+    if (!/blokada|HTTP (403|429)/.test(err)) return false;
+    scrapeBlockedUntilRef.current = Date.now() + SCRAPE_BLOCK_PAUSE_MS;
+    detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, scrapeBlockedUntilRef.current);
+    addLog(`⛔ Kleinanzeigen blokuje listę kategorii (${err}) — przerwa ${Math.round(SCRAPE_BLOCK_PAUSE_MS / 60000)} min we wszystkich zapytaniach, potem wznawiam sam`, "error");
+    notifyStatus("scrape_blocked", `⛔ Kleinanzeigen blokuje zapytania (captcha / HTTP 403/429). Skaner robi ${Math.round(SCRAPE_BLOCK_PAUSE_MS / 60000)} min przerwy i wznowi się sam.`);
+    return true;
+  };
+  // Nowa karta → kolejka jako oferta pasującego wyszukiwania albo drugiej sieci. Zwraca etykietę dodanej oferty albo null.
+  const queueFeedCard = (c, searches, { net = true, late = false } = {}) => {
+    const now = Date.now(), known = seenIdsRef.current.get(c.listingId);
+    if (known) { known.lastSeenAt = now; return null; } // znana oferta — zmiany cen sprawdza pełne przejście
+    if (pendingRef.current.has(c.listingId)) return null;
+    const m = feedSieve(c, searches, feedPriceOf);
+    // v6.49: druga sieć — rower spoza wyszukiwań, ale drogi i z typem w tytule / opisie karty
+    if (!m && !(net && unknownNet && c.price != null && c.price >= UNKNOWN_NET_MIN_EUR && c.price <= maxBuyPrice && UNKNOWN_NET_RE.test(`${c.title || ""} ${c.desc || ""}`))) return null;
+    const st = m ? scanStateRef.current.searches[m.id] : null;
+    if (m && !st?.baselineAt) return null; // wyszukiwanie jeszcze nie zainicjowane — pierwsze skanowanie samo zapamięta istniejące oferty
+    const l = m ? { ...c, bike: m.label, ...(m.profile === "road" ? { profile: "road" } : {}) } : { ...c, bike: UNKNOWN_NET_LABEL, viaNet: true };
+    saveSeenEntry(l, false);
+    if (!enqueueJob(l, "new")) return null;
+    if (late) pendingRef.current.get(l.listingId).late = true;
+    else if (st) st.lastNewAt = now;
+    return m ? m.label : "🕸 spoza wyszukiwań";
+  };
   const runFeedLane = async () => {
     const fl = fastLaneRef.current;
     fl.lastFeedAt = Date.now();
     if (Date.now() < scrapeBlockedUntilRef.current) return { queued: 0, skipped: true };
     const searches = feedSearchesSel();
-    const kinds = ["mtb", "dirt", "ebike", ...(roadEnabled ? ["road"] : [])];
+    const sportSince = Date.now() - fl.sportAt; // v6.91
+    const kinds = ["mtb", "dirt", "ebike", ...(roadEnabled ? ["road"] : []), ...(sportSince >= testOverride("sportEveryMs", SPORT_LIST_EVERY_MS) ? ["sport"] : [])];
     const parts = [], queuedLabels = [];
-    let queued = 0, problems = 0, netQueued = 0;
+    let queued = 0, problems = 0;
     for (const kind of kinds) {
       if (!runningRef.current) return { queued };
       if (isOffline()) break; // v6.84
       const prev = new Set(fl.last[kind] || []);
       const firstRun = prev.size === 0;
-      const got = [];
+      const got = [], maxPages = kind === "sport" && sportSince > SPORT_GAP_MS ? SPORT_GAP_PAGES : FEED_MAX_PAGES;
       let page = 1, err = null;
       while (runningRef.current) {
-        await kaSlot();
-        if (!runningRef.current) return { queued };
-        setScanStatus({ phase: "feed", label: FEED_KIND_NAMES[kind] });
-        let cards;
-        try {
-          const resp = await fetch(`/api/scrape?url=${encodeURIComponent(feedUrlOf(kind, page))}`, { signal: requestSignal(SCRAPE_TIMEOUT_MS, true) });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          cards = parseListings(await resp.text(), "Lista kategorii");
-          touchActivity();
-        } catch (e) { if (e?.name === "AbortError") return { queued }; err = String(e?.message || e).slice(0, 80); if (NET_ERR_RE.test(err)) await netOk(); break; }
-        if (cards.blocked) { err = "blokada (captcha)"; break; }
-        if (cards.priceParseBroken) { err = "nie odczytano cen"; break; }
-        got.push(...cards);
-        if (firstRun || cards.some(c => prev.has(c.listingId)) || cards.length === 0) break;
-        if (page >= FEED_MAX_PAGES) { fl.gaps++; break; }
+        const r = await readFeedPage(feedUrlOf(kind, page), FEED_KIND_NAMES[kind]);
+        if (r.stop) return { queued };
+        if (r.err) { err = r.err; break; }
+        got.push(...r.cards);
+        if (firstRun || r.cards.some(c => prev.has(c.listingId)) || r.cards.length === 0) break;
+        if (page >= maxPages) { fl.gaps++; break; }
         page++;
       }
       if (err && isOffline()) break; // v6.84: wróci do tej listy po powrocie internetu
       if (err) {
         problems++; parts.push(`${FEED_KIND_NAMES[kind]}: błąd (${err})`);
-        if (/blokada|HTTP (403|429)/.test(err)) { // jak bezpiecznik wyszukiwań: przerwa we wszystkich zapytaniach do Kleinanzeigen
-          scrapeBlockedUntilRef.current = Date.now() + SCRAPE_BLOCK_PAUSE_MS;
-          detailBlockedUntilRef.current = Math.max(detailBlockedUntilRef.current, scrapeBlockedUntilRef.current);
-          addLog(`⛔ Kleinanzeigen blokuje listę kategorii (${err}) — przerwa ${Math.round(SCRAPE_BLOCK_PAUSE_MS / 60000)} min we wszystkich zapytaniach, potem wznawiam sam`, "error");
-          notifyStatus("scrape_blocked", `⛔ Kleinanzeigen blokuje zapytania (captcha / HTTP 403/429). Skaner robi ${Math.round(SCRAPE_BLOCK_PAUSE_MS / 60000)} min przerwy i wznowi się sam.`);
-          break;
-        }
+        if (feedBlocked(err)) break;
         continue;
       }
+      if (kind === "sport" && runningRef.current) fl.sportAt = Date.now();
       if (got.length) resolveStatus("scrape_blocked", "scrape_402", "price_parse", "offline", "ka_down");
       if (got.length) {
         const ids = [...new Set(got.map(c => c.listingId))];
         fl.last[kind] = ids;
       }
       if (firstRun) { if (got.length) parts.push(`${FEED_KIND_NAMES[kind]}: start (${got.length} kart zapamiętanych)`); continue; }
-      const now = Date.now();
       let kindQueued = 0;
       const uniq = new Map();
       for (const c of got) if (!prev.has(c.listingId) && !uniq.has(c.listingId)) uniq.set(c.listingId, c);
       for (const c of uniq.values()) {
-        const known = seenIdsRef.current.get(c.listingId);
-        if (known) { known.lastSeenAt = now; continue; } // znana oferta — zmiany cen sprawdza pełne przejście
-        if (pendingRef.current.has(c.listingId)) continue;
-        const m = feedSieve(c, searches, feedPriceOf);
-        if (!m) {
-          // v6.49: druga sieć — rower spoza wyszukiwań, ale drogi i z typem w tytule / opisie karty
-          if (unknownNet && kind !== "road" && c.price != null && c.price >= UNKNOWN_NET_MIN_EUR && c.price <= maxBuyPrice
-            && UNKNOWN_NET_RE.test(`${c.title || ""} ${c.desc || ""}`)) {
-            const l = { ...c, bike: UNKNOWN_NET_LABEL, viaNet: true };
-            saveSeenEntry(l, false);
-            if (enqueueJob(l, "new")) { kindQueued++; netQueued++; queuedLabels.push("🕸 spoza wyszukiwań"); }
-          }
-          continue;
-        }
-        const st = scanStateRef.current.searches[m.id];
-        if (!st?.baselineAt) continue; // wyszukiwanie jeszcze nie zainicjowane — pierwsze skanowanie samo zapamięta istniejące oferty
-        const l = { ...c, bike: m.label, ...(m.profile === "road" ? { profile: "road" } : {}) };
-        saveSeenEntry(l, false);
-        if (enqueueJob(l, "new")) { kindQueued++; queuedLabels.push(m.label); st.lastNewAt = now; }
+        const label = queueFeedCard(c, searches, { net: kind !== "road" });
+        if (label) { kindQueued++; queuedLabels.push(label); }
       }
       if (kindQueued) { bumpStat("nowe", kindQueued); queued += kindQueued; }
       if (kindQueued || page > 1) parts.push(`${FEED_KIND_NAMES[kind]}: ${page} str., ${uniq.size} nowych kart, do analizy ${kindQueued}`);
@@ -8175,6 +8361,41 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     }
     return { queued, problems };
   };
+  // ── v6.91: starsze ogłoszenia z działu „Sport & Camping” — raz, po SPORT_OLD_BATCH stron na szybki przegląd (stan w ddf_fast_lane, więc po restarcie idzie dalej) ──
+  const sportOldTasks = () => {
+    const taken = new Set();
+    return [...feedSearchesSel().map(b => [feedTermsOf(b).join(" "), feedPriceOf(b)]), ...(unknownNet ? SPORT_OLD_WORDS.map(w => [w, [UNKNOWN_NET_MIN_EUR, maxBuyPrice]]) : [])]
+      .filter(([q, [lo, hi]]) => q && lo < hi && !taken.has(q) && taken.add(q));
+  };
+  const runSportOld = async () => {
+    const fl = fastLaneRef.current, so = fl.sportOld;
+    if (so.done || !fl.last.sport?.length || pendingRef.current.size > SPORT_OLD_QUEUE_MAX || Date.now() < scrapeBlockedUntilRef.current) return; // najpierw zwykła lista tego działu
+    const tasks = sportOldTasks(), searches = feedSearchesSel(), labels = [];
+    for (let i = 0; i < SPORT_OLD_BATCH && so.n < tasks.length && runningRef.current; i++) {
+      const [phrase, [lo, hi]] = tasks[so.n];
+      const r = await readFeedPage(sportUrlOf(so.page, lo, hi, phrase), `${FEED_KIND_NAMES.sport}, starsze: ${phrase}`);
+      if (r.stop || isOffline()) break;
+      if (r.err) {
+        if (feedBlocked(r.err)) break;
+        if (++so.fails < 3) continue; // chwilowy błąd: ta sama strona jeszcze raz
+      }
+      const ids = [...new Set((r.cards || []).map(c => c.listingId))], again = so.page > 1 && ids.length > 0 && ids[0] === so.first; // za ostatnią stroną Kleinanzeigen podaje ją drugi raz
+      if (!again) for (const c of r.cards || []) { const label = queueFeedCard(c, searches, { late: true }); if (label) labels.push(label); }
+      const more = !r.err && !again && ids.length >= FEED_PAGE_CARDS && so.page < SPORT_OLD_PAGES;
+      Object.assign(so, more ? { page: so.page + 1, first: ids[0], fails: 0 } : { n: so.n + 1, page: 1, first: null, fails: 0 });
+    }
+    so.queued += labels.length;
+    if (so.n >= tasks.length) so.done = Date.now();
+    persistFastLane();
+    if (labels.length) {
+      persistSeenMap(); persistPending();
+      setStats(s => ({ ...s, scanned: s.scanned + labels.length }));
+      addLog(`🏕 Starsze ogłoszenia z działu „${FEED_KIND_NAMES.sport}”: ${labels.length} do analizy (${[...new Set(labels)].slice(0, 4).join(", ")}) · fraza ${Math.min(so.n, tasks.length)} z ${tasks.length}`, "success");
+      await runStage1(newPhase1Stats());
+      wakeAiWorker();
+    }
+    if (so.done) addLog(`🏕 Starsze ogłoszenia z działu „${FEED_KIND_NAMES.sport}” przejrzane: ${tasks.length} fraz, do analizy trafiło ${so.queued}. Od teraz czytam z niego tylko nowe`, "success");
+  };
   // Szybki przegląd (między pełnymi przejściami): zaległe powiadomienia, porcja nocnego sprawdzania cen, listy kategorii.
   // Własny limit analiz: ćwierć limitu cyklu (min. 5) — szybkich przeglądów jest ok. 24 na godzinę.
   const runFastCycle = async () => {
@@ -8191,6 +8412,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     await runStage1(newPhase1Stats());
     wakeAiWorker();
     await runFeedLane();
+    if (mustWait()) return;
+    await runSportOld(); // v6.91
     if (mustWait()) return;
     await flushOutbox();
     setLastCycleMs(Date.now() - startedAt);
@@ -10370,7 +10593,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <span style={{ fontSize: 13, fontWeight: 600 }}>⚡ Szybki tor: listy kategorii z przerwą {Math.round(FAST_LANE_PAUSE_MS / 1000)} s, pełne przejście wyszukiwań co {Math.round(FULL_PASS_EVERY_MS / 60000)} min</span>
                 </label>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Po każdym przeglądzie i {Math.round(FAST_LANE_PAUSE_MS / 1000)} s przerwy skaner czyta najnowsze ogłoszenia z kategorii Mountainbike, BMX / „Andere Fahrräder” (dirty) i e-bike{roadEnabled ? " oraz szos" : ""}. Te, które pasują do zaznaczonych wyszukiwań (fraza + zakres cen), od razu idą do analizy. Wszystkie wyszukiwania są sprawdzane po kolei raz na godzinę — łapią to, czego na listach nie było, i obniżki cen. Limit analiz w szybkim przeglądzie: ćwierć limitu na cykl (min. 5). Wyłączone = dawny cykl (wszystkie wyszukiwania, 60 s przerwy).
+                  Po każdym przeglądzie i {Math.round(FAST_LANE_PAUSE_MS / 1000)} s przerwy skaner czyta najnowsze ogłoszenia z kategorii Mountainbike, BMX / „Andere Fahrräder” (dirty) i e-bike{roadEnabled ? " oraz szos" : ""}, a co {Math.round(SPORT_LIST_EVERY_MS / 60000)} min także z działu „Sport & Camping” (rodzaj „Radsport”), bo część sprzedawców wystawia tam całe rowery. Starsze ogłoszenia z tego działu przegląda raz, po kilka na przegląd. Te, które pasują do zaznaczonych wyszukiwań (fraza + zakres cen), od razu idą do analizy. Wszystkie wyszukiwania są sprawdzane po kolei raz na godzinę — łapią to, czego na listach nie było, i obniżki cen. Limit analiz w szybkim przeglądzie: ćwierć limitu na cykl (min. 5). Wyłączone = dawny cykl (wszystkie wyszukiwania, 60 s przerwy).
                 </div>
               </div>
 
