@@ -1649,7 +1649,7 @@ const FEED_KIND_NAMES = { mtb: "MTB", dirt: "dirty (BMX / inne)", ebike: "e-bike
 const SPORT_LIST_EVERY_MS = 5 * 60 * 1000;        // rzadziej niż pozostałe listy, bo rowerów jest tam mało
 const SPORT_GAP_MS = 6 * 60 * 60 * 1000, SPORT_GAP_PAGES = 12; // po dłuższej przerwie sięga dalej: godzinne wyszukiwania tego działu nie czytają, więc nikt inny tych ofert nie znajdzie
 // Starsze ogłoszenia z tego działu skaner przegląda raz, po kilka stron na szybki przegląd i tylko przy krótkiej kolejce. Lista pokazuje najwyżej 50 stron (ok. 2 tygodnie),
-// dlatego szuka frazami: zaznaczone wyszukiwania i słowa drugiej sieci. Nowe oferty zawsze idą do analizy przed nimi (job.late).
+// dlatego szuka frazami: zaznaczone wyszukiwania (bez szos) i słowa drugiej sieci. Nowe oferty zawsze idą do analizy przed nimi (job.late).
 const SPORT_OLD_BATCH = 4, SPORT_OLD_PAGES = 4, SPORT_OLD_QUEUE_MAX = 6, SPORT_OLD_TRIES = 6, FEED_PAGE_CARDS = 25;
 const SPORT_OLD_WORDS = ["fully", "enduro", "downhill", "freeride", "dirt jump", "slopestyle", "all mountain", "trailbike", "e-mtb"];
 // v6.49 (decyzja właściciela 19.12.2026): DRUGA SIEĆ — nowe karty z list MTB / dirty / e-bike spoza wyszukiwań, od 700 €, ze słowem
@@ -2995,7 +2995,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.91 (2026-12-28)";
+const APP_VERSION = "v6.92 (2026-12-28)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -8406,8 +8406,8 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   };
   // ── v6.91: starsze ogłoszenia z działu „Sport & Camping” — raz, po SPORT_OLD_BATCH stron na szybki przegląd (stan w ddf_fast_lane, więc po restarcie idzie dalej) ──
   const sportOldTasks = () => {
-    const taken = new Set();
-    return [...feedSearchesSel().map(b => [feedTermsOf(b).join(" "), feedPriceOf(b)]), ...(unknownNet ? SPORT_OLD_WORDS.map(w => [w, [UNKNOWN_NET_MIN_EUR, maxBuyPrice]]) : [])]
+    const taken = new Set(); // v6.92: bez szos, bo ich 41 fraz to na samych pierwszych stronach 460 ogłoszeń (MTB: 360 na wszystkich); nowe szosy czyta zwykła lista
+    return [...feedSearchesSel().filter(b => b.profile !== "road").map(b => [feedTermsOf(b).join(" "), feedPriceOf(b)]), ...(unknownNet ? SPORT_OLD_WORDS.map(w => [w, [UNKNOWN_NET_MIN_EUR, maxBuyPrice]]) : [])]
       .filter(([q, [lo, hi]]) => q && lo < hi && !taken.has(q) && taken.add(q)).map(([q, r]) => ({ phrase: q, lo: r[0], hi: r[1], key: `${q} ${r[0]}-${r[1]}` }));
   };
   const runSportOld = async () => {
@@ -10645,7 +10645,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   <span style={{ fontSize: 13, fontWeight: 600 }}>⚡ Szybki tor: listy kategorii z przerwą {Math.round(FAST_LANE_PAUSE_MS / 1000)} s, pełne przejście wyszukiwań co {Math.round(FULL_PASS_EVERY_MS / 60000)} min</span>
                 </label>
                 <div className="hint" style={{ fontSize: 11.5, color: "#7c8aa0", marginTop: 5, lineHeight: 1.5 }}>
-                  Po każdym przeglądzie i {Math.round(FAST_LANE_PAUSE_MS / 1000)} s przerwy skaner czyta najnowsze ogłoszenia z kategorii Mountainbike, BMX / „Andere Fahrräder” (dirty) i e-bike{roadEnabled ? " oraz szos" : ""}, a co {Math.round(SPORT_LIST_EVERY_MS / 60000)} min także z działu „Sport & Camping” (rodzaj „Radsport”), bo część sprzedawców wystawia tam całe rowery. Starsze ogłoszenia z tego działu przegląda raz, po kilka na przegląd. Te, które pasują do zaznaczonych wyszukiwań (fraza + zakres cen), od razu idą do analizy. Wszystkie wyszukiwania są sprawdzane po kolei raz na godzinę — łapią to, czego na listach nie było, i obniżki cen. Limit analiz w szybkim przeglądzie: ćwierć limitu na cykl (min. 5). Wyłączone = dawny cykl (wszystkie wyszukiwania, 60 s przerwy).
+                  Po każdym przeglądzie i {Math.round(FAST_LANE_PAUSE_MS / 1000)} s przerwy skaner czyta najnowsze ogłoszenia z kategorii Mountainbike, BMX / „Andere Fahrräder” (dirty) i e-bike{roadEnabled ? " oraz szos" : ""}, a co {Math.round(SPORT_LIST_EVERY_MS / 60000)} min także z działu „Sport & Camping” (rodzaj „Radsport”), bo część sprzedawców wystawia tam całe rowery. Starsze ogłoszenia z tego działu (bez szos) przegląda raz, po kilka na przegląd. Te, które pasują do zaznaczonych wyszukiwań (fraza + zakres cen), od razu idą do analizy. Wszystkie wyszukiwania są sprawdzane po kolei raz na godzinę — łapią to, czego na listach nie było, i obniżki cen. Limit analiz w szybkim przeglądzie: ćwierć limitu na cykl (min. 5). Wyłączone = dawny cykl (wszystkie wyszukiwania, 60 s przerwy).
                 </div>
               </div>
 
