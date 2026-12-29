@@ -42,7 +42,7 @@ const MIX = { ...CFG, geminiModel: "relays", strongModel: "relays", relayModels:
 
 await test("Każdy dostawca swoim modelem: ApiDuck 402 → analiza Haiku (CheapDev) → Sonnet (Anthropic); weryfikacja: Sonnet (ApiDuck) → CheapDev pominięty → Haiku (Anthropic)", async () => {
   await twoPhase({ cfg: MIX, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : isCd(b) ? ERR("CheapDev") : ok(b) } }, async (app) => {
-    await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
+    await app.waitUntil(() => app.st.discord.some(d => d.payload.embeds), 20000, "okazja"); // v6.93: wcześniej przychodzi komunikat, że w CheapDev skończyły się tokeny
     const a = genReqs(app.st).filter(b => !isVer(b) && ofB(b));
     assert.deepEqual(a.slice(0, 3).map(hop), ["apiduck:gpt-6.1-terra", "cheapdev:claude-haiku-5-5", "anthropic:claude-sonnet-5-5"]);
     assert.equal(a[1].generationConfig.claudeEffort, a[0].generationConfig.reasoningEffort, "poziom myślenia GPT → effort Claude");
