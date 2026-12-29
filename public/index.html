@@ -3003,7 +3003,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.94 (2026-12-29)";
+const APP_VERSION = "v6.95 (2026-12-29)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3251,6 +3251,7 @@ function App() {
   const [nearWebhook, setNearWebhook] = useState(cfg.nearWebhook || "");
   const [queueInfo, setQueueInfo] = useState({ pending: 0, outbox: 0 }); // licznik kolejki do panelu Status
   const [confirmClearQueue, setConfirmClearQueue] = useState(false); // v6.37: drugie kliknięcie potwierdza czyszczenie kolejki
+  const [clearNote, setClearNote] = useState(""); // v6.95: co się dzieje po kliknięciu w podglądzie
   const [lastCycleMs, setLastCycleMs] = useState(null);                  // ile trwał ostatni pełny cykl
   const [stopping, setStopping] = useState(false);                       // STOP kliknięty, kończy się bieżący krok
   const [priceKnowledge, setPriceKnowledge] = useState(() => {
@@ -3557,14 +3558,19 @@ function App() {
     setQueueInfo({ pending: pendingRef.current.size, outbox: outboxRef.current.length });
   };
   // v6.37: przycisk „Wyczyść kolejkę” — oferty czekające na analizę usuwane bez analizy (zostają w pamięci widzianych,
-  // więc nie wrócą, chyba że spadnie cena). Pętle sprawdzają pendingRef.has() — trwające analizy kończą się normalnie.
+  // więc nie wrócą, chyba że spadnie cena). v6.95: oferty, które skaner właśnie ocenia, zostają i kończą się normalnie (analiza jest już zapłacona,
+  // a bez wpisu w kolejce jej wynik by przepadł). Zwraca, ile ofert usunięto.
+  const waitingIds = () => [...pendingRef.current.keys()].filter(id => !busyJobsRef.current.has(id));
   const clearPendingQueue = () => {
-    const n = pendingRef.current.size;
-    if (n === 0) return;
-    pendingRef.current.clear();
+    const gone = waitingIds(), rated = pendingRef.current.size - gone.length;
+    if (gone.length === 0) return 0;
+    for (const id of gone) pendingRef.current.delete(id);
     persistPending();
-    addLog(`🗑 Wyczyszczono kolejkę do analizy: ${n} ogłoszeń usuniętych bez analizy (wrócą tylko przy spadku ceny)`, "info");
+    addLog(`🗑 Wyczyszczono kolejkę do analizy: ${gone.length} ogłoszeń usuniętych bez analizy (wrócą tylko przy spadku ceny)${rated ? `, a te, które właśnie oceniam (${rated}), dokończę` : ""}`, "info");
+    return gone.length;
   };
+  const clearPendingRef = useRef(null);
+  clearPendingRef.current = clearPendingQueue; // v6.95: dla ukrytego okna (window.__DDF_TLO_API.clear)
   const persistOutbox = () => {
     safeSetItem("ddf_outbox", JSON.stringify(outboxRef.current.slice(-OUTBOX_MAX)));
     setQueueInfo({ pending: pendingRef.current.size, outbox: outboxRef.current.length });
@@ -7244,12 +7250,13 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
     const stalled = isAiStalled();
     const credit = stalled && lastCleanupAtRef.current ? Math.max(0, now - lastCleanupAtRef.current) : 0;
     lastCleanupAtRef.current = now;
+    const rated = (id) => busyJobsRef.current.has(id); // v6.95: oferta właśnie oceniana nie wypada — przy pełnej kolejce skaner ocenia od najstarszych, więc wypadała akurat ona, a zapłacony wynik przepadał
     for (const [id, j] of pendingRef.current) {
       if (credit && j.stage === "analyze") j.pausedMs = (j.pausedMs || 0) + credit;
-      if (!stalled && now - (j.addedAt || 0) - (j.pausedMs || 0) > PENDING_MAX_AGE_MS) { pendingRef.current.delete(id); dropped++; }
+      if (!stalled && !rated(id) && now - (j.addedAt || 0) - (j.pausedMs || 0) > PENDING_MAX_AGE_MS) { pendingRef.current.delete(id); dropped++; }
     }
     if (pendingRef.current.size > PENDING_MAX) {
-      const extra = [...pendingRef.current.values()].sort((a, b) => a.addedAt - b.addedAt).slice(0, pendingRef.current.size - PENDING_MAX);
+      const extra = [...pendingRef.current.values()].filter(j => !rated(j.listing.listingId)).sort((a, b) => a.addedAt - b.addedAt).slice(0, pendingRef.current.size - PENDING_MAX);
       extra.forEach(j => pendingRef.current.delete(j.listing.listingId));
       dropped += extra.length;
     }
@@ -9179,7 +9186,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
   useEffect(() => { resultsRevRef.current = Date.now(); }, [results]);
   const scannerStateRef = useRef(null); // zawsze z ostatniego przerysowania
   scannerStateRef.current = () => ({
-    app: APP_VERSION, cycle: cycleNum, stats, stopping, pending: pendingRef.current.size, outbox: outboxRef.current.length, seen: seenIdsRef.current.size, searches: [selectedBikes.length, BIKE_MODELS.length], lastCycleMs,
+    app: APP_VERSION, cycle: cycleNum, stats, stopping, pending: pendingRef.current.size, toClear: waitingIds().length, outbox: outboxRef.current.length, seen: seenIdsRef.current.size, searches: [selectedBikes.length, BIKE_MODELS.length], lastCycleMs,
     status: scanStatusRef.current, ai: aiStatusRef.current.filter(Boolean), activityAt: lastActivityRef.current || null, spend: aiSpendRef.current.usd * USD_PLN_RATE, budget: aiBudgetPln, relays: relayRows(), discord: discordRows(),
     jobs: [...pendingRef.current.values()].slice(0, 40).map(j => ({ title: j.listing.title, price: j.listing.price ?? null, href: j.listing.href, bike: j.listing.bike, stage: j.stage, at: j.addedAt })),
     waiting: outboxRef.current.slice(0, 20).map(o => ({ kind: o.kind, title: o.listing?.title || "", price: o.listing?.price ?? null, tries: o.tries || 0 })),
@@ -9613,6 +9620,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         said: withoutKeys([...logRingRef.current].reverse().find(l => l.type === "error")?.msg || "", secretsRef.current).slice(0, 200) }),
       start: () => { if (settled()) void startLoopRef.current?.(); return true; },
       stop: () => { stopLoopRef.current?.(); return true; },
+      clear: () => ({ n: clearPendingRef.current(), left: pendingRef.current.size }), // v6.95: „Wyczyść kolejkę” kliknięte w podglądzie; left = oferty, które skaner właśnie ocenia
       give: async () => { const { was, done } = await haltRef.current(); if (!done) throw new Error("skaner nie skończył zaczętego kroku"); return JSON.stringify({ ...allMemory(), ...newSettingsRef.current, ...(was ? { ddf_autorun: "1" } : {}) }); },
       settings: (text) => { // null = odczyt; inaczej JSON z ustawieniami i notatkami z karty
         if (text == null) return JSON.stringify({ ...Object.fromEntries(SHARED_KEYS.map(k => [k, localStorage.getItem(k)])), ...newSettingsRef.current });
@@ -9635,6 +9643,17 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
       const r = await fetch("/api/tlo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...data }), signal: AbortSignal.timeout(ms) });
       return await r.json();
     } catch { return { ok: false, lost: true, error: "Program na laptopie nie odpowiedział." }; }
+  };
+  // v6.95 (właściciel: „dodaj przycisk, abym mógł sam to robić”): w podglądzie polecenie idzie przez serwer do ukrytego okna, bez przenoszenia skanera do karty
+  const clickClearQueue = async () => {
+    if (!confirmClearQueue) { setConfirmClearQueue(true); setTimeout(() => setConfirmClearQueue(false), 5000); return; }
+    setConfirmClearQueue(false);
+    if (!behind) { clearPendingQueue(); return; }
+    setClearNote("⏳ Czyszczę kolejkę skanera w tle…");
+    const r = await callBackground("clear");
+    setClearNote(r.ok ? `✅ Usunięto z kolejki: ${r.n}${r.left ? ` · właśnie oceniane zostają: ${r.left}` : ""}` : `❌ ${r.error}`);
+    setTimeout(() => setClearNote(""), 8000);
+    void lookAtServer(true);
   };
   const moveStep = async (first, work) => { if (movingRef.current) return; movingRef.current = true; setAskMove(false); setMoving(first); try { await work(); } catch (e) { addLog(`❌ Przenoszenie skanera: ${e?.message || e}`, "error"); } finally { movingRef.current = false; setMoving(""); void lookAtServer(true); } };
   const moveToBackground = () => moveStep("Zatrzymuję skanowanie w tej karcie…", async () => {
@@ -9990,13 +10009,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                     {remote.jobs.map((j, i) => <div key={i} style={{ padding: "3px 0", borderBottom: "1px solid #0f1f36" }}><a href={j.href} target="_blank" rel="noopener noreferrer" style={{ color: "#94a3b8" }}>{j.title}</a>{j.price != null ? ` · ${j.price} €` : ""}</div>)}
                   </details>
                 )}
-                {!remote && queueInfo.pending > 0 && (
-                  <button onClick={() => { if (!confirmClearQueue) { setConfirmClearQueue(true); setTimeout(() => setConfirmClearQueue(false), 5000); return; } setConfirmClearQueue(false); clearPendingQueue(); }}
-                    style={{ width: "100%", marginTop: 8, padding: "6px 0", borderRadius: 8, fontSize: 12, fontWeight: 600,
-                      border: `1px solid ${confirmClearQueue ? "#ef4444" : "#1e293b"}`, background: confirmClearQueue ? "#2a0f14" : "#0f172a", color: confirmClearQueue ? "#f87171" : "#94a3b8" }}>
-                    {confirmClearQueue ? `Na pewno usunąć ${queueInfo.pending} ogłoszeń? Kliknij jeszcze raz` : `🗑 Wyczyść kolejkę do analizy (${queueInfo.pending})`}
-                  </button>
-                )}
+                {(() => { // v6.95: w podglądzie skanera w tle liczy się jego kolejka; skanera w innej karcie albo przeglądarce stąd nie da się wyczyścić. Bez ofert, które skaner właśnie ocenia, bo te zostają
+                  const n = behind ? remote?.toClear ?? remote?.pending ?? 0 : remote ? 0 : waitingIds().length;
+                  return (clearNote || n > 0) && (
+                    <button onClick={clickClearQueue} disabled={Boolean(clearNote)} title="Usuwa oferty czekające na ocenę. Widziane ogłoszenia i wyceny zostają w pamięci, więc te oferty wrócą tylko przy spadku ceny"
+                      style={{ width: "100%", marginTop: 8, padding: "6px 0", borderRadius: 8, fontSize: 12, fontWeight: 600,
+                        border: `1px solid ${confirmClearQueue ? "#ef4444" : "#1e293b"}`, background: confirmClearQueue ? "#2a0f14" : "#0f172a", color: confirmClearQueue ? "#f87171" : "#94a3b8" }}>
+                      {clearNote || (confirmClearQueue ? `Na pewno usunąć ${n} ogłoszeń? Kliknij jeszcze raz` : `🗑 Wyczyść kolejkę do analizy (${n})`)}
+                    </button>
+                  );
+                })()}
                 <div className="side-group">AI</div>
                 {(remote?.relays || relayRows()).map(({ name, has, paused, an, ver }) => {
                   const short = (m) => m ? RELAY_SHORT[m] || m : "—";
@@ -10041,11 +10063,11 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
                   </div>
                 </div>
               )}
-              <button onClick={resetFromZero} disabled={running || otherTabActive || Boolean(elsewhere || behind)} title={running ? "Najpierw zatrzymaj skanowanie" : otherTabActive || elsewhere || behind ? "Skanuje inna karta — zatrzymaj ją najpierw" : "Zapomnij widziane ogłoszenia i kolejkę — następny start zapamięta istniejące oferty bez analizy"} style={{
+              <button onClick={resetFromZero} disabled={running || otherTabActive || Boolean(elsewhere || behind)} title={running ? "Najpierw zatrzymaj skanowanie" : behind ? "Skaner działa w tle. Żeby zacząć od zera, kliknij „↩️ Skanuj w tej karcie”, a potem „Zatrzymaj”" : otherTabActive || elsewhere ? "Skanuje inna karta — zatrzymaj ją najpierw" : "Zapomnij widziane ogłoszenia i kolejkę — następny start zapamięta istniejące oferty bez analizy"} style={{
                 width: "100%", marginTop: 10, padding: "7px 0", borderRadius: 8,
                 border: "1px solid #1e293b", background: "transparent",
                 color: "#475569", fontSize: 11, fontWeight: 600, opacity: running ? 0.5 : 1,
-              }}>🔄 Zacznij od zera{running ? " (najpierw Stop)" : ""}</button>
+              }}>🔄 Zacznij od zera{running ? " (najpierw Stop)" : elsewhere || behind ? " (nie działa w podglądzie)" : ""}</button>
             </div>
 
               {/* v6.33: logika decyzji i wskazówki — zwinięte */}
