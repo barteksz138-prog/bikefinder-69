@@ -1482,6 +1482,12 @@ const RELAY_EMPTY_PAUSE_AFTER = 2;
 const RELAY_TIMEOUT_PAUSE_AFTER = 2;
 const RELAY_NO_BALANCE_RE = /HTTP 402|insufficient[_ ]balance|allowance exhausted|credit balance is too low|quota exceeded/i;
 const RELAY_NO_BALANCE_PAUSE_MS = 60 * 60 * 1000;
+// v6.93 (właściciel 29.12.2026: powiadomienie, gdy w pakiecie CheapDev zabraknie tokenów). Odpowiedzi z 28.12.2026: 409 QUOTA_EXHAUSTED „nie starcza wolnych tokenów w pakiecie”
+// = końcówka (odmawiał zapytania obok trwającego), a ok. 10 minut później 402 QUOTA_EXHAUSTED „na koncie brakuje tokenów” = pusty.
+// Doładowanie działa na tym samym kluczu, więc CheapDev sprawdzamy co 10 min zamiast co godzinę (odmowa przychodzi po 1–9 s i nic nie kosztuje).
+const RELAY_LOW_RE = /HTTP 409[^\n]*QUOTA_EXHAUSTED/i;
+const CHEAPDEV_NO_BALANCE_PAUSE_MS = 10 * 60 * 1000;
+const NO_MONEY_RETRY_MS = 5 * 60 * 1000; // nikt nie ma środków → kolejna próba (z CheapDev na początku) co 5 min
 // v6.89: dostawca wycofał model (27.12.2026 Qwen3.8 Max w CheapDev). Bez przerwy każda okazja zaczynałaby od pytania, które musi się nie udać, a właściciel by o tym nie wiedział
 const RELAY_NO_MODEL_RE = /model_not_found|model(?:[^.]|\.\d){0,60}(?:does not exist|not found|no longer available)/i; // kropka w nazwie („gpt-6.2-sol”) nie kończy zdania
 const RELAY_NO_MODEL_PAUSE_MS = 24 * 60 * 60 * 1000;
@@ -1583,6 +1589,7 @@ const DUPE_TTL_MS = 3 * 24 * 60 * 60 * 1000;      // v6.1: indeks przeanalizowan
 const DUPE_MAX = 3000;
 const RESULTS_MAX = 200;                          // v5.14: tyle ostatnich wyników trzymamy w localStorage (ddf_results)
 const STATUS_NOTIFY_COOLDOWN_MS = 6 * 60 * 60 * 1000; // ten sam problem zgłaszamy na Discord najwyżej co 6 h
+const STATUS_DAILY = new Set(["cheapdev_low", "cheapdev_empty"]); // v6.93: a te najwyżej raz na dobę, bo rowery ocenia wtedy zapas
 const SCRAPE_BLOCK_PAUSE_MS = 20 * 60 * 1000;     // 2 zablokowane wyszukiwania pod rząd → 20 min przerwy w odpytywaniu Kleinanzeigen
 const OUTBOX_REFRESH_MIN_GAP_MS = 5 * 60 * 1000;  // zaległą okazję sprawdzamy na stronie ogłoszenia najwyżej co 5 min
 const RARE_SEARCH_AFTER_MS = 3 * 24 * 60 * 60 * 1000; // wyszukiwanie bez nowych ofert od 3 dni = "rzadkie"…
@@ -1731,6 +1738,7 @@ const STATUS_LABELS = {
   ai_down: "analizy AI", ai_fatal: "analizy AI (klucz / saldo)", budget: "budżet AI", groq_tpd: "Groq (etap 1)", cycle_error: "cykl skanowania",
   offline: "połączenie z internetem", // v6.46
   ka_down: "Kleinanzeigen", // v6.84: internet działa, a Kleinanzeigen nie odpowiada
+  cheapdev_empty: "tokeny w CheapDev", // v6.93
 };
 // v6.46: klucz dnia dla statystyk (czas lokalny laptopa)
 const localDayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -2995,7 +3003,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.92 (2026-12-28)";
+const APP_VERSION = "v6.93 (2026-12-29)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3761,6 +3769,16 @@ function App() {
   };
   // v6.66: przerwę dostawcy można tylko wydłużyć — zwykły błąd drugiego zapytania skracał godzinę po braku salda do 10 min
   const pauseRelay = (key, ms) => { relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: Math.max(relayPauseUntilRef.current[key] || 0, Date.now() + ms) }; };
+  // v6.93: dostawca („” = klucz Anthropic) → 0: odpowiada, liczba: od kiedy odmawia z braku środków. Z tego są komunikaty na Discordzie i „działa znowu”
+  const moneyRef = useRef({});
+  const CHEAPDEV = RELAY_INFO.cheapdev.label, cheapdevEmpty = () => moneyRef.current[CHEAPDEV] > 0;
+  const noteMoney = (via, err = null) => {
+    if (err == null && via === CHEAPDEV && cheapdevEmpty()) markStatusSent("cheapdev_low", 0); // nowy pakiet: ostrzeżenie o końcówce znowu może pójść
+    if (err == null || RELAY_NO_BALANCE_RE.test(err)) moneyRef.current = { ...moneyRef.current, [via]: err == null ? 0 : moneyRef.current[via] || Date.now() };
+    else if (via === CHEAPDEV && RELAY_LOW_RE.test(err)) notifyStatus("cheapdev_low", `🪫 W CheapDev kończą się tokeny: odmówił zapytania, bo w pakiecie brakuje wolnych. Doładuj teraz, klucza nie trzeba zmieniać. Poprzednio od takiej odmowy do pustego pakietu minęło ok. 10 minut.`);
+  };
+  // Kto poza CheapDev też nie ma środków (do komunikatu, że analizy stoją)
+  const alsoEmpty = () => relayChain("an").map(({ p }) => p === "anthropic" ? ["", "klucz Anthropic"] : [RELAY_INFO[p].label, RELAY_INFO[p].label]).filter(([via]) => via !== CHEAPDEV && moneyRef.current[via] > 0).map(([, name]) => name);
   const callAiRoutes = async (model, body, opts = {}) => {
     const role = opts.role || "an";
     // v6.69: ktoś czeka z telefonem w ręku (tłumacz, ogłoszenie na OLX) → najpierw klucz Anthropic: Haiku odpowiada w 3–12 s za ułamek grosza do grosza,
@@ -3812,10 +3830,13 @@ function App() {
       if (!err) {
         if (r.via && relayEmptyStreakRef.current[emptyKey]) relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
         if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
+        noteMoney(r.via);
+        if (opts.session && cheapdevEmpty()) notifyStatus("cheapdev_empty", `🪫 W CheapDev skończyły się tokeny. Rowery ocenia teraz ${RELAY_MODEL_LABELS[usedModel] || usedModel} przez ${r.via || "klucz Anthropic"}, co kosztuje więcej, a modelu, widelca i kół skaner nie sprawdza osobno na zdjęciach.\nDoładuj pakiet, klucza nie trzeba zmieniać. Skaner wróci do CheapDev sam w ciągu 10 minut.`);
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : xhigh ? " (extra high)" : "", ms: Date.now() - t0 };
       }
       if (isOffline()) throw new Error("brak internetu"); // v6.84: zawodzą wszyscy naraz — bez przerw dla dostawców i bez pytania zapasu
       lastErr = err; lastThrown = thrown;
+      noteMoney(r.via, String(err));
       // v6.66: odmowa, gdy trwa drugie zapytanie → to samo zapytanie jeszcze raz u tego samego dostawcy (raz), gdy tamto się skończy
       if (me.overlapped && !timedOut && !busyRetried.has(i) && RELAY_BUSY_RE.test(String(err)) && !RELAY_NO_BALANCE_RE.test(String(err))) {
         busyRetried.add(i);
@@ -3853,7 +3874,7 @@ function App() {
       }
       // v6.50: brak salda — dostawca pomijany godzinę (z jednym wpisem w logu)
       if (r.via && RELAY_NO_BALANCE_RE.test(String(err))) {
-        const pauseMs = testOverride("noBalancePauseMs", RELAY_NO_BALANCE_PAUSE_MS);
+        const pauseMs = testOverride("noBalancePauseMs", r.via === CHEAPDEV ? CHEAPDEV_NO_BALANCE_PAUSE_MS : RELAY_NO_BALANCE_PAUSE_MS);
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
         pauseRelay(r.via, pauseMs);
         if (!wasPaused && next) addLog(`💸 ${r.via}: brak salda — pomijam do ${new Date(Date.now() + pauseMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} (po doładowaniu wróci sam)`, "error");
@@ -4215,7 +4236,8 @@ function App() {
       data = await callProxy({ ...(claude ? { provider: "anthropic", relay: "cheapdev" } : { provider: "cheapdev-openai" }), apiKey, model, ...(images ? { imageUrls: images } : {}),
         messages: [{ role: "user", parts: [...parts, { text }] }], generationConfig: { ...(claude ? { claudeEffort: level } : { reasoningEffort: level }), maxOutputTokens } }, { timeoutMs, session });
     } finally { if (session) leaveAi(me); }
-    if (data?.error) throw new Error(data.error.message || JSON.stringify(data.error));
+    if (data?.error) { const err = data.error.message || JSON.stringify(data.error); noteMoney(via, err); throw new Error(err); }
+    noteMoney(via);
     const u = data.usageMetadata || {}, usd = geminiCallCostUsd(model, u), photos = images ? Number(data.imagesAttached) || 0 : parts.length, sekundy = Math.round((Date.now() - t0) / 1000);
     const raw = (data.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join(""), inTok = u.promptTokenCount || 0, outTok = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
     addAiCostUsd(usd, stage, u, photos);
@@ -4391,7 +4413,9 @@ function App() {
   const callRoadDiscord = (payload, alert) => postDiscord(roadWebhook, "", payload, alert); // v6.16: opcjonalny osobny kanał okazji szos / graveli
   // v5.11: komunikat o problemie (brak środków AI, blokada, budżet…) — na webhook statusu albo, gdy pusty, na kanał okazji.
   // Ten sam rodzaj problemu najwyżej co 6 h, żeby nie zasypać kanału.
-  const statusNotifiedRef = useRef({});
+  const statusNotifiedRef = useRef(null); // v6.93: w localStorage (ddf_status_sent), żeby po odświeżeniu okna ten sam komunikat nie szedł drugi raz
+  if (statusNotifiedRef.current === null) { try { statusNotifiedRef.current = JSON.parse(localStorage.getItem("ddf_status_sent") || "{}") || {}; } catch { statusNotifiedRef.current = {}; } }
+  const markStatusSent = (kind, at) => { statusNotifiedRef.current[kind] = at; safeSetItem("ddf_status_sent", JSON.stringify(statusNotifiedRef.current)); };
   // v6.44 (prośba właściciela): po komunikacie o problemie — drugi komunikat, gdy problem minie („działa znowu”).
   // Otwarte problemy w localStorage (ddf_open_problems), żeby odświeżenie karty ich nie gubiło.
   const openProblemsRef = useRef(null);
@@ -4407,7 +4431,7 @@ function App() {
     if (!(statusWebhook || discordWebhook) && !botMode) { done.forEach(k => delete open[k]); persistOpenProblems(); return; }
     const since = Math.min(...done.map(k => open[k].since));
     const labels = [...new Set(done.map(k => STATUS_LABELS[k] || k))].join(", ");
-    done.forEach(k => { delete open[k]; statusNotifiedRef.current[k] = 0; });
+    done.forEach(k => { delete open[k]; markStatusSent(k, 0); });
     persistOpenProblems();
     const r = await sendStatusPayload({ content: `✅ **DirtDealFinder — działa znowu** (${new Date().toLocaleString("pl-PL")})\n${labels} — problem trwał ${fmtDuration(Date.now() - since)}.`.slice(0, 1900) });
     addLog(`✅ Problem minął: ${labels}`, "success");
@@ -4418,11 +4442,11 @@ function App() {
     if (!url && !botMode) return;
     const now = Date.now();
     if (STATUS_LABELS[kind] && !openProblemsRef.current[kind]) { openProblemsRef.current[kind] = { since: now }; persistOpenProblems(); }
-    if (now - (statusNotifiedRef.current[kind] || 0) < STATUS_NOTIFY_COOLDOWN_MS) return;
-    statusNotifiedRef.current[kind] = now;
+    if (now - (statusNotifiedRef.current[kind] || 0) < (STATUS_DAILY.has(kind) ? 4 : 1) * STATUS_NOTIFY_COOLDOWN_MS) return;
+    markStatusSent(kind, now);
     const statusPayload = { content: `⚙️ **DirtDealFinder — problem** (${new Date().toLocaleString("pl-PL")})\n${text}`.slice(0, 1900) };
     const r = await sendStatusPayload(statusPayload);
-    if (!r.ok) { statusNotifiedRef.current[kind] = 0; addLog(`⚠️ Nie udało się wysłać komunikatu o problemie na Discord (${describeDiscordError(r)})`, "error"); }
+    if (!r.ok) { markStatusSent(kind, 0); addLog(`⚠️ Nie udało się wysłać komunikatu o problemie na Discord (${describeDiscordError(r)})`, "error"); }
   };
   const callNearDiscord = (payload, alert) => nearWebhook
     ? postDiscord(nearWebhook, "", payload, alert)
@@ -6217,10 +6241,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           // Zapisany cache Gemini wygasł / został usunięty po stronie Google — zapomnij go i ponów z pełnym promptem
           // Limit zapytań (429 / quota) — callGemini RZUCA błąd, więc obsługa musi być tutaj, nie wyżej.
           // Ważne zwłaszcza dla 2.5 Pro, który ma niższe limity zapytań na minutę niż Flash.
-          const isQuota = /quota|429|exhausted|rate limit/i.test(msg);
+          const noMoney = /HTTP 402|QUOTA_EXHAUSTED/i.test(msg); // v6.93: „QUOTA_EXHAUSTED” z CheapDev to pusty pakiet, a nie limit zapytań: czekanie 30 s nic nie da
+          const isQuota = !noMoney && /quota|429|exhausted|rate limit/i.test(msg);
           // v5.11: brak środków / zły klucz / brak uprawnień — ponawianie nic nie da, a oferty nie mogą przez to lądować
           // w "niepewnych". Zwracamy _fatal: analizy stają, oferty czekają w kolejce, idzie komunikat na Discord.
-          const isFatal = !isQuota && /credit balance|insufficient.{0,20}(credit|funds|balance)|billing|HTTP 40[13]\b|authentication_error|permission_error|x-api-key|API key not valid|API_KEY_INVALID|PERMISSION_DENIED|does not have permission|Brak klucza/i.test(msg);
+          const isFatal = noMoney || !isQuota && /credit balance|insufficient.{0,20}(credit|funds|balance)|billing|HTTP 40[13]\b|authentication_error|permission_error|x-api-key|API key not valid|API_KEY_INVALID|PERMISSION_DENIED|does not have permission|Brak klucza/i.test(msg);
           if (isFatal) {
             addLog(`⛔ ${aiName(modelForCall || geminiModel)} (${modelForCall || geminiModel}): ${msg.slice(0, 200)}`, "error");
             return { _fatal: true, reason: `${aiName(modelForCall || geminiModel)} (${modelForCall || geminiModel}): ${msg.slice(0, 200)}` };
@@ -7865,6 +7890,15 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         }
         if (analysis?._fatal) {
           cb.halted = true; aiStalledRef.current = true;
+          // v6.93: pusty CheapDev i pusty zapas → próba co 5 min zamiast co cykl, za każdym razem od CheapDev, żeby po doładowaniu ruszyć od razu
+          if (cheapdevEmpty() && RELAY_NO_BALANCE_RE.test(analysis.reason)) {
+            const wait = testOverride("noMoneyRetryMs", NO_MONEY_RETRY_MS), others = alsoEmpty();
+            if (Date.now() >= aiPauseUntilRef.current) addLog(`⛔ Analizy AI stoją: w CheapDev skończyły się tokeny${others.length ? `, a zapas też nie ma środków (${others.join(", ")})` : ""}. W kolejce: ${pendingRef.current.size}. Sprawdzam co ${Math.max(1, Math.round(wait / 60000))} min i ruszę sam po doładowaniu`, "error");
+            aiPauseUntilRef.current = Date.now() + wait;
+            relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [CHEAPDEV]: 0 };
+            notifyStatus("ai_fatal", `⛔ Skaner nie ocenia rowerów: w CheapDev skończyły się tokeny${others.length ? `, a zapas też nie ma środków (${others.join(", ")})` : ""}.\nOferty czekają w kolejce (${pendingRef.current.size}) i nie przepadną. Doładuj CheapDev, klucza nie trzeba zmieniać. Skaner sprawdza co 5 minut i ruszy sam.`);
+            return;
+          }
           addLog(`⛔ Analizy AI wstrzymane: ${analysis.reason} — oferty czekają w kolejce (${pendingRef.current.size}). Sprawdź klucz API albo doładuj konto; spróbuję ponownie w następnym cyklu.`, "error");
           notifyStatus("ai_fatal", `⛔ Analizy AI wstrzymane — ${analysis.reason}\nOferty czekają w kolejce (${pendingRef.current.size}) i nie przepadną. Sprawdź klucz API albo doładuj konto (console.anthropic.com → Billing / Google AI Studio).`);
           return;
@@ -7896,7 +7930,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         // v6.66: udana analiza zaczęta przed awarią drugiej nie znaczy, że AI „działa znowu”
         if (!halted() && Date.now() >= aiPauseUntilRef.current) {
           aiFailStreakRef.current = 0; aiStalledRef.current = false;
-          resolveStatus("ai_down", "ai_fatal", "budget"); // v6.44
+          resolveStatus("ai_down", "ai_fatal", "budget", ...(moneyRef.current[CHEAPDEV] === 0 ? ["cheapdev_empty"] : [])); // v6.44; v6.93: CheapDev znowu odpowiada
         }
 
         // Analiza zakończona — oferta schodzi z kolejki; okazje i niepewne idą do listy "do wysłania"
