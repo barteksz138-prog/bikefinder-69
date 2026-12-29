@@ -29,7 +29,7 @@ const mk = ({ dir = fs.mkdtempSync(path.join(os.tmpdir(), "ddf-tlo-")), how = {}
     const win = { id, exe, page: null, urls: [], store, exited, gone: () => gone, crashed: () => win.dead === true, closed: 0, die(code = 1) { gone = "Chrome się zamknął"; done({ code }); }, pageUp() {
       const api = { p: { app: "v6.76", running: false, starting: false, closing: false, autorun: store.ddf_autorun === "1", waiting: 0, activityAt: w.t, said: how.said || "" },
         ping: () => ({ ...api.p }), start: () => { api.p.autorun = true; api.p.running = w.scanner.take({ id, profile: "profil-tlo", kind: "tlo", browser: "Chrome", webLock: true }).ok; return true; },
-        stop: () => { api.p.autorun = api.p.running = false; store.ddf_autorun = ""; w.scanner.free({ id }); return true; }, give: () => { if (how.noGive) throw new Error("okno wisi"); const was = api.p.running; api.stop(); return JSON.stringify({ ...store, ...(was ? { ddf_autorun: "1" } : {}) }); }, settings: (text) => { if (text == null) return JSON.stringify({ ddf_cfg: store.ddf_cfg, ddf_price_knowledge: null }); const n = JSON.parse(text); if (n.ddf_cfg === store.ddf_cfg) return "same"; store.ddf_cfg = n.ddf_cfg; return api.p.running ? "later" : "now"; }, pause: () => { win.paused = true; w.scanner.free({ id }); return true; } };
+        stop: () => { api.p.autorun = api.p.running = false; store.ddf_autorun = ""; w.scanner.free({ id }); return true; }, give: () => { if (how.noGive) throw new Error("okno wisi"); const was = api.p.running; api.stop(); return JSON.stringify({ ...store, ...(was ? { ddf_autorun: "1" } : {}) }); }, settings: (text) => { if (text == null) return JSON.stringify({ ddf_cfg: store.ddf_cfg, ddf_price_knowledge: null }); const n = JSON.parse(text); if (n.ddf_cfg === store.ddf_cfg) return "same"; store.ddf_cfg = n.ddf_cfg; return api.p.running ? "later" : "now"; }, pause: () => { win.paused = true; w.scanner.free({ id }); return true; }, ...(how.oldPage ? {} : { clear: () => { const n = how.pending || 0; how.pending = 0; return { n, left: how.rated || 0 }; } }) };
       win.page = api; if (store.ddf_autorun === "1" && !how.noScan) api.start();
     },
     async onEveryPage(src) { win.mark = src; }, async goto(url) { if (gone) throw new Error(gone); win.urls.push(new URL(url).pathname); win.page = null; if (new URL(url).pathname === "/" && !how.noPage) win.pageUp(); },
@@ -128,6 +128,14 @@ await test("v6.77: ustawienia z karty: odczyt, zmiana, bez zmian; gdy okno nie d
   const next = { ddf_cfg: JSON.stringify({ claudeKey: KEY, x: 2, s: `cudzysłów " i 'apostrof' \\ \u2028` }), ddf_seen: "[]" }; assert.deepEqual(await w.bg.settings(next), { ok: true, how: "later" }); assert.equal(w.last().store.ddf_cfg, next.ddf_cfg); assert.deepEqual(await w.bg.settings(next), { ok: true, how: "same" });
   for (const bad of [{}, { ddf_cfg: "[]" }, { ddf_price_knowledge: "[]" }, "x"]) assert.equal((await w.bg.settings(bad)).ok, false); await w.bg.run(false); assert.equal((await w.bg.settings(memory())).how, "now"); assert.ok(!w.said.join("\n").includes(KEY));
   w.last().hang = true; assert.match((await w.bg.settings()).error, /nie odpowiada/); w.how.noStart = true; w.last().hang = false; w.last().die(1); await wait(() => w.bg.status().phase === "waiting", "okno padło"); assert.match((await w.bg.settings(next)).error, /właśnie się uruchamia/);
+});
+
+await test("v6.95: „Wyczyść kolejkę” z podglądu: ile ofert usunięto; przy oknie, które nie działa, wstaje, wisi albo ma starą stronę, karta dostaje powód", async () => {
+  const w = mk(); assert.match((await w.bg.clear()).error, /nie działa w tle/); await w.bg.start(memory()); Object.assign(w.how, { pending: 298, rated: 2 }); assert.deepEqual(await w.bg.clear(), { ok: true, n: 298, left: 2 }); w.how.rated = 0; assert.deepEqual(await w.bg.clear(), { ok: true, n: 0, left: 0 }, "pusta kolejka to nie błąd");
+  assert.equal(w.bg.status().running, true, "skaner działa dalej"); assert.equal(w.last().store.ddf_seen, memory().ddf_seen, "pamięć widzianych ogłoszeń zostaje");
+  await w.bg.run(false); w.how.pending = 2; assert.deepEqual(await w.bg.clear(), { ok: true, n: 2, left: 0 }, "także przy zatrzymanym skanerze");
+  w.last().hang = true; assert.match((await w.bg.clear()).error, /nie odpowiada/); w.how.noStart = true; w.last().hang = false; w.last().die(1); await wait(() => w.bg.status().phase === "waiting", "okno padło"); assert.match((await w.bg.clear()).error, /właśnie się uruchamia/);
+  const old = mk({ how: { oldPage: true } }); await old.bg.start(memory()); assert.match((await old.bg.clear()).error, /poprzednią wersję/);
 });
 
 console.log(results.join("\n"));
