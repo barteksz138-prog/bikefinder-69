@@ -3771,13 +3771,13 @@ function App() {
   // v6.66: przerwę dostawcy można tylko wydłużyć — zwykły błąd drugiego zapytania skracał godzinę po braku salda do 10 min
   // v6.94: hard = brak środków albo wycofany model; w takiej przerwie nie ma po co pytać, nawet gdy nikt inny nie odpowiada
   const relayPauseHardRef = useRef({});
+  const relayShut = (key) => Boolean(relayPauseHardRef.current[key]) && Date.now() < (relayPauseUntilRef.current[key] || 0);
   const pauseRelay = (key, ms, hard = false) => {
-    const until = Date.now() + ms;
+    const until = Date.now() + ms, stays = relayShut(key); // późniejsza awaria nie zmienia przerwy za brak środków w zwykłą
     if (until <= (relayPauseUntilRef.current[key] || 0)) return;
     relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: until };
-    relayPauseHardRef.current = { ...relayPauseHardRef.current, [key]: hard };
+    relayPauseHardRef.current = { ...relayPauseHardRef.current, [key]: hard || stays };
   };
-  const relayShut = (key) => relayPauseHardRef.current[key] && Date.now() < (relayPauseUntilRef.current[key] || 0);
   // v6.93: dostawca („” = klucz Anthropic) → 0: odpowiada, liczba: kiedy ostatnio odmówił z braku środków. low: kiedy CheapDev ostatnio odmówił, bo pakiet się kończy
   const moneyRef = useRef({ low: 0 });
   const CHEAPDEV = RELAY_INFO.cheapdev.label, cheapdevEmpty = () => moneyRef.current[CHEAPDEV] > 0, cheapdevShort = () => cheapdevEmpty() || moneyRef.current.low > 0;
@@ -3819,8 +3819,9 @@ function App() {
       const usedModel = r.model || model;
       const emptyKey = `${r.via}|${usedModel}`; // v6.51: puste odpowiedzi liczone dla pary dostawca + model (np. DeepSeek pusty, Sol działa)
       const paused = () => {
+        if (r.again) return relayShut(r.via); // v6.94: pytany na końcu mimo przerwy, chyba że w tym czasie okazał się pusty
         const on = [r.via, emptyKey].filter(k => Date.now() < (relayPauseUntilRef.current[k] || 0));
-        if (!r.via || !next || r.again || !on.length) return false;
+        if (!r.via || !next || !on.length) return false;
         if (!on.some(relayShut)) held.push(r); // v6.94
         return true;
       };
@@ -7987,7 +7988,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         }
         // v6.66: udana analiza zaczęta przed awarią drugiej nie znaczy, że AI „działa znowu”
         if (!halted() && Date.now() >= aiPauseUntilRef.current) {
-          aiFailStreakRef.current = 0; aiStalledRef.current = false;
+          aiFailStreakRef.current = 0; aiStalledRef.current = false; lastFailedAdRef.current = null;
           resolveStatus("ai_down", "ai_fatal", "budget", ...(moneyRef.current[CHEAPDEV] === 0 ? ["cheapdev_empty"] : [])); // v6.44; v6.93: CheapDev znowu odpowiada
         }
 

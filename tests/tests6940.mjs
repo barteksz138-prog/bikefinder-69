@@ -112,6 +112,14 @@ await test("Helium ma przerwę po awarii, a Sol mówi, że pakiet jest pusty: He
   });
 });
 
+await test("Cały CheapDev ma przerwę po awarii, a zapytany na końcu mówi, że pakiet jest pusty: drugi jego model nie dostaje już pytania", async () => {
+  let v = 0;
+  await run({ ai: { cheapdev: (b) => !isVer(b) ? YES() : ++v <= 2 ? DOWN : ERR(402, "CheapDev HTTP 402 QUOTA_EXHAUSTED: На балансе аккаунта не хватает токенов."), anthropic: () => CLAUDE0 }, testCfg: { ...FAST, noMoneyRetryMs: 60000 } }, async ({ app, cards, reqs, status }) => {
+    cards.push(T(1)); await app.waitUntil(() => status().length === 1, 40000, "komunikat"); await app.page.waitForTimeout(500);
+    assert.match(status()[0], /w CheapDev brakuje tokenów/); assert.deepEqual(reqs.filter(isVer).map(b => b.model), [HEL, SOL, HAIKU, HAIKU, HEL]); await app.waitLog(/⏸ CheapDev ma awarię/, 5000);
+  });
+});
+
 await test("Jedno ogłoszenie, z którym CheapDev sobie nie radzi, trzy razy z rzędu: bez alarmu, na końcu idzie do sprawdzenia ręcznie; milczenie CheapDev przy jednym rowerze to alarm", async () => {
   await run({ ai: { cheapdev: () => ERR(400, "CheapDev HTTP 400 invalid_request_error: image could not be processed"), anthropic: () => CLAUDE0 }, testCfg: { ...FAST, aiAgainMs: 300 } }, async ({ app, cards, asked, quiet }) => {
     cards.push(T(1)); await app.waitLog(/⚠️ Analiza nie powiodła się 3× — przenoszę do niepewnych: Canyon Torque CF Nr1/, 40000); assert.equal(asked.filter(x => x === "cheapdev").length, 3); await quiet();
