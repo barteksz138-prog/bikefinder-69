@@ -118,5 +118,14 @@ await test("Odświeżenie okna (nowa wersja) w trakcie problemu nie wysyła tego
   });
 });
 
+await test("v6.96: z botem komunikat o końcu tokenów niesie znacznik doładowania (bot woła wtedy osobę na kanale „wydatki”), a inne komunikaty nie", async () => {
+  const bot = { on: true, token: "t".repeat(70), guild: "123456789012345678", deal: "223456789012345678" }, sent = [];
+  await run({ ai: { cheapdev: () => EMPTY, anthropic: () => CLAUDE0 }, cfg: { discordBot: bot, statusWebhook: "" }, testCfg: { noMoneyRetryMs: 1500 } }, async ({ app, cards }) => {
+    await app.page.route("**/api/discord-bridge", async (route) => { const b = JSON.parse(route.request().postData()); if (b.action === "publish") sent.push(b); await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, status: 200, connected: true, channels: {} }) }); });
+    cards.push(T(1)); await app.waitUntil(() => sent.some((b) => b.topup === true), 40000, "komunikat ze znacznikiem");
+    const b = sent.find((x) => x.topup); assert.equal(b.category, "status"); assert.match(b.payload.content, /brakuje tokenów|skończyły się tokeny/); assert.equal("topup" in b.payload, false, "znacznik nie trafia do wiadomości");
+  });
+});
+
 console.log(results.join("\n"));
 await closeBrowser();

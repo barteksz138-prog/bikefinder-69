@@ -3003,7 +3003,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.95 (2026-12-29)";
+const APP_VERSION = "v6.96 (2026-12-29)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3803,7 +3803,7 @@ function App() {
     else if (via === CHEAPDEV && RELAY_LOW_RE.test(err)) {
       moneyRef.current = { ...moneyRef.current, low: Date.now() };
       const others = alsoEmpty(), none = others.length > 0 && others.length === relayChain("an").length - 1;
-      notifyStatus("cheapdev_low", `🪫 W CheapDev kończą się tokeny: odmówił zapytania, bo w pakiecie brakuje wolnych. Doładuj teraz, klucza nie trzeba zmieniać. Poprzednio od takiej odmowy do pustego pakietu minęło ok. 10 minut.${none ? `\nZapas też nie ma środków (${others.join(", ")}), więc potem skaner przestanie oceniać rowery.` : ""}`);
+      notifyStatus("cheapdev_low", `🪫 W CheapDev kończą się tokeny: odmówił zapytania, bo w pakiecie brakuje wolnych. Doładuj teraz, klucza nie trzeba zmieniać. Poprzednio od takiej odmowy do pustego pakietu minęło ok. 10 minut.${none ? `\nZapas też nie ma środków (${others.join(", ")}), więc potem skaner przestanie oceniać rowery.` : ""}`, true);
     }
   };
   const callAiRoutes = async (model, body, opts = {}) => {
@@ -3869,7 +3869,7 @@ function App() {
         if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
         noteAnswer(r.via, t0);
         if (r.again) for (const k of [r.via, emptyKey]) if (!relayShut(k)) relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [k]: 0 }; // v6.94: odpowiedział mimo przerwy, więc przerwa się kończy
-        if (opts.session && r.via !== CHEAPDEV && cheapdevEmpty()) notifyStatus("cheapdev_empty", `🪫 W CheapDev skończyły się tokeny. Rowery ocenia teraz ${RELAY_MODEL_LABELS[usedModel] || usedModel} przez ${r.via || "klucz Anthropic"}, co kosztuje więcej, a modelu, widelca i kół skaner nie sprawdza osobno na zdjęciach.\nDoładuj pakiet, klucza nie trzeba zmieniać. Skaner wróci do CheapDev sam w ciągu 10 minut.`);
+        if (opts.session && r.via !== CHEAPDEV && cheapdevEmpty()) notifyStatus("cheapdev_empty", `🪫 W CheapDev skończyły się tokeny. Rowery ocenia teraz ${RELAY_MODEL_LABELS[usedModel] || usedModel} przez ${r.via || "klucz Anthropic"}, co kosztuje więcej, a modelu, widelca i kół skaner nie sprawdza osobno na zdjęciach.\nDoładuj pakiet, klucza nie trzeba zmieniać. Skaner wróci do CheapDev sam w ciągu 10 minut.`, true);
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : xhigh ? " (extra high)" : "", ms: Date.now() - t0 };
       }
       if (isOffline()) throw new Error("brak internetu"); // v6.84: zawodzą wszyscy naraz — bez przerw dla dostawców i bez pytania zapasu
@@ -4481,7 +4481,7 @@ function App() {
   if (openProblemsRef.current === null) { try { openProblemsRef.current = JSON.parse(localStorage.getItem("ddf_open_problems") || "{}") || {}; } catch { openProblemsRef.current = {}; } }
   const persistOpenProblems = () => safeSetItem("ddf_open_problems", JSON.stringify(openProblemsRef.current));
   // v6.75: bez kluczy, które dostawca AI wypisał w komunikacie o błędzie
-  const sendStatusPayload = ({ content }, statusPayload = { content: hide(content) }) => botMode ? callDiscordBridge("publish", { category: "status", payload: statusPayload })
+  const sendStatusPayload = ({ content, topup = false }, statusPayload = { content: hide(content) }) => botMode ? callDiscordBridge("publish", { category: "status", payload: statusPayload, ...(topup ? { topup: true } : {}) })
     : postDiscord(statusWebhook || discordWebhook, statusWebhook ? "" : discordThread, statusPayload);
   const resolveStatus = async (...kinds) => {
     const open = openProblemsRef.current;
@@ -4496,7 +4496,7 @@ function App() {
     addLog(`✅ Problem minął: ${labels}`, "success");
     if (!r.ok) addLog(`⚠️ Nie udało się wysłać komunikatu „działa znowu” na Discord (${describeDiscordError(r)})`, "error");
   };
-  const notifyStatus = async (kind, text) => {
+  const notifyStatus = async (kind, text, topup = false) => { // topup (v6.96): trzeba doładować CheapDev, więc bot woła na kanale „wydatki” osobę, na którą wypada kolej
     const url = statusWebhook || discordWebhook;
     if (!url && !botMode) return;
     const now = Date.now();
@@ -4504,7 +4504,7 @@ function App() {
     if (now - (statusNotifiedRef.current[kind] || 0) < (STATUS_DAILY.has(kind) ? 4 : 1) * STATUS_NOTIFY_COOLDOWN_MS) return;
     markStatusSent(kind, now);
     const statusPayload = { content: `⚙️ **DirtDealFinder — problem** (${new Date().toLocaleString("pl-PL")})\n${text}`.slice(0, 1900) };
-    const r = await sendStatusPayload(statusPayload);
+    const r = await sendStatusPayload({ ...statusPayload, topup });
     if (!r.ok) { markStatusSent(kind, 0); addLog(`⚠️ Nie udało się wysłać komunikatu o problemie na Discord (${describeDiscordError(r)})`, "error"); }
   };
   const callNearDiscord = (payload, alert) => nearWebhook
@@ -7959,7 +7959,7 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
             if (Date.now() >= aiPauseUntilRef.current) addLog(`⛔ Analizy AI stoją: ${why}. W kolejce: ${pendingRef.current.size}. Sprawdzam co ${Math.max(1, Math.round(wait / 60000))} min i ruszę sam po doładowaniu`, "error");
             aiPauseUntilRef.current = Date.now() + wait;
             relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [CHEAPDEV]: 0 };
-            notifyStatus("ai_fatal", `⛔ Skaner nie ocenia rowerów: ${why}.\nOferty czekają w kolejce (${pendingRef.current.size}) i nie przepadną. Doładuj CheapDev, klucza nie trzeba zmieniać. Skaner sprawdza co 5 minut i ruszy sam.`);
+            notifyStatus("ai_fatal", `⛔ Skaner nie ocenia rowerów: ${why}.\nOferty czekają w kolejce (${pendingRef.current.size}) i nie przepadną. Doładuj CheapDev, klucza nie trzeba zmieniać. Skaner sprawdza co 5 minut i ruszy sam.`, true);
             return;
           }
           addLog(`⛔ Analizy AI wstrzymane: ${analysis.reason} — oferty czekają w kolejce (${pendingRef.current.size}). Sprawdź klucz API albo doładuj konto; spróbuję ponownie w następnym cyklu.`, "error");
