@@ -3769,16 +3769,28 @@ function App() {
   };
   // v6.66: przerwę dostawcy można tylko wydłużyć — zwykły błąd drugiego zapytania skracał godzinę po braku salda do 10 min
   const pauseRelay = (key, ms) => { relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: Math.max(relayPauseUntilRef.current[key] || 0, Date.now() + ms) }; };
-  // v6.93: dostawca („” = klucz Anthropic) → 0: odpowiada, liczba: od kiedy odmawia z braku środków. Z tego są komunikaty na Discordzie i „działa znowu”
-  const moneyRef = useRef({});
-  const CHEAPDEV = RELAY_INFO.cheapdev.label, cheapdevEmpty = () => moneyRef.current[CHEAPDEV] > 0;
-  const noteMoney = (via, err = null) => {
-    if (err == null && via === CHEAPDEV && cheapdevEmpty()) markStatusSent("cheapdev_low", 0); // nowy pakiet: ostrzeżenie o końcówce znowu może pójść
-    if (err == null || RELAY_NO_BALANCE_RE.test(err)) moneyRef.current = { ...moneyRef.current, [via]: err == null ? 0 : moneyRef.current[via] || Date.now() };
-    else if (via === CHEAPDEV && RELAY_LOW_RE.test(err)) notifyStatus("cheapdev_low", `🪫 W CheapDev kończą się tokeny: odmówił zapytania, bo w pakiecie brakuje wolnych. Doładuj teraz, klucza nie trzeba zmieniać. Poprzednio od takiej odmowy do pustego pakietu minęło ok. 10 minut.`);
-  };
-  // Kto poza CheapDev też nie ma środków (do komunikatu, że analizy stoją)
+  // v6.93: dostawca („” = klucz Anthropic) → 0: odpowiada, liczba: kiedy ostatnio odmówił z braku środków. low: kiedy CheapDev ostatnio odmówił, bo pakiet się kończy
+  const moneyRef = useRef({ low: 0 });
+  const CHEAPDEV = RELAY_INFO.cheapdev.label, cheapdevEmpty = () => moneyRef.current[CHEAPDEV] > 0, cheapdevShort = () => cheapdevEmpty() || moneyRef.current.low > 0;
+  // Kto poza CheapDev też nie ma środków (do komunikatów)
   const alsoEmpty = () => relayChain("an").map(({ p }) => p === "anthropic" ? ["", "klucz Anthropic"] : [RELAY_INFO[p].label, RELAY_INFO[p].label]).filter(([via]) => via !== CHEAPDEV && moneyRef.current[via] > 0).map(([, name]) => name);
+  // Odpowiedź dowodzi, że środki są, tylko gdy zapytanie poszło po ostatniej odmowie: analiza zaczęta wcześniej kończy się, choć pakiet jest już pusty
+  const noteAnswer = (via, startedAt) => {
+    if (startedAt <= (moneyRef.current[via] || 0)) return;
+    if (via === CHEAPDEV && startedAt > moneyRef.current.low) {
+      if (cheapdevEmpty()) { markStatusSent("cheapdev_low", 0); parallelOffUntilRef.current = 0; } // nowy pakiet: znowu dwie analizy naraz, a ostrzeżenie o końcówce może pójść jeszcze raz
+      moneyRef.current = { ...moneyRef.current, low: 0 };
+    }
+    moneyRef.current = { ...moneyRef.current, [via]: 0 };
+  };
+  const noteRefusal = (via, err) => {
+    if (RELAY_NO_BALANCE_RE.test(err)) moneyRef.current = { ...moneyRef.current, [via]: Date.now() };
+    else if (via === CHEAPDEV && RELAY_LOW_RE.test(err)) {
+      moneyRef.current = { ...moneyRef.current, low: Date.now() };
+      const others = alsoEmpty(), none = others.length > 0 && others.length === relayChain("an").length - 1;
+      notifyStatus("cheapdev_low", `🪫 W CheapDev kończą się tokeny: odmówił zapytania, bo w pakiecie brakuje wolnych. Doładuj teraz, klucza nie trzeba zmieniać. Poprzednio od takiej odmowy do pustego pakietu minęło ok. 10 minut.${none ? `\nZapas też nie ma środków (${others.join(", ")}), więc potem skaner przestanie oceniać rowery.` : ""}`);
+    }
+  };
   const callAiRoutes = async (model, body, opts = {}) => {
     const role = opts.role || "an";
     // v6.69: ktoś czeka z telefonem w ręku (tłumacz, ogłoszenie na OLX) → najpierw klucz Anthropic: Haiku odpowiada w 3–12 s za ułamek grosza do grosza,
@@ -3830,15 +3842,16 @@ function App() {
       if (!err) {
         if (r.via && relayEmptyStreakRef.current[emptyKey]) relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
         if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
-        noteMoney(r.via);
-        if (opts.session && cheapdevEmpty()) notifyStatus("cheapdev_empty", `🪫 W CheapDev skończyły się tokeny. Rowery ocenia teraz ${RELAY_MODEL_LABELS[usedModel] || usedModel} przez ${r.via || "klucz Anthropic"}, co kosztuje więcej, a modelu, widelca i kół skaner nie sprawdza osobno na zdjęciach.\nDoładuj pakiet, klucza nie trzeba zmieniać. Skaner wróci do CheapDev sam w ciągu 10 minut.`);
+        noteAnswer(r.via, t0);
+        if (opts.session && r.via !== CHEAPDEV && cheapdevEmpty()) notifyStatus("cheapdev_empty", `🪫 W CheapDev skończyły się tokeny. Rowery ocenia teraz ${RELAY_MODEL_LABELS[usedModel] || usedModel} przez ${r.via || "klucz Anthropic"}, co kosztuje więcej, a modelu, widelca i kół skaner nie sprawdza osobno na zdjęciach.\nDoładuj pakiet, klucza nie trzeba zmieniać. Skaner wróci do CheapDev sam w ciągu 10 minut.`);
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : xhigh ? " (extra high)" : "", ms: Date.now() - t0 };
       }
       if (isOffline()) throw new Error("brak internetu"); // v6.84: zawodzą wszyscy naraz — bez przerw dla dostawców i bez pytania zapasu
       lastErr = err; lastThrown = thrown;
-      noteMoney(r.via, String(err));
+      noteRefusal(r.via, String(err));
       // v6.66: odmowa, gdy trwa drugie zapytanie → to samo zapytanie jeszcze raz u tego samego dostawcy (raz), gdy tamto się skończy
-      if (me.overlapped && !timedOut && !busyRetried.has(i) && RELAY_BUSY_RE.test(String(err)) && !RELAY_NO_BALANCE_RE.test(String(err))) {
+      // v6.93: tak samo końcówka pakietu — tokeny zajęte przez tamto zapytanie zaraz się zwolnią, a zapas jest droższy
+      if (me.overlapped && !timedOut && !busyRetried.has(i) && (RELAY_BUSY_RE.test(String(err)) || RELAY_LOW_RE.test(String(err))) && !RELAY_NO_BALANCE_RE.test(String(err))) {
         busyRetried.add(i);
         if (Date.now() >= parallelOffUntilRef.current) addLog(`⏸ ${r.via || "Klucz Anthropic"}: odmowa przy dwóch zapytaniach naraz (${String(err).slice(0, 120)}) — przez ${Math.round(PARALLEL_OFF_MS / 60000)} min analizuję po jednej ofercie, to zapytanie poczeka na swoją kolej`, "error");
         parallelOffUntilRef.current = Date.now() + PARALLEL_OFF_MS;
@@ -4236,8 +4249,13 @@ function App() {
       data = await callProxy({ ...(claude ? { provider: "anthropic", relay: "cheapdev" } : { provider: "cheapdev-openai" }), apiKey, model, ...(images ? { imageUrls: images } : {}),
         messages: [{ role: "user", parts: [...parts, { text }] }], generationConfig: { ...(claude ? { claudeEffort: level } : { reasoningEffort: level }), maxOutputTokens } }, { timeoutMs, session });
     } finally { if (session) leaveAi(me); }
-    if (data?.error) { const err = data.error.message || JSON.stringify(data.error); noteMoney(via, err); throw new Error(err); }
-    noteMoney(via);
+    if (data?.error) {
+      const err = data.error.message || JSON.stringify(data.error);
+      noteRefusal(via, err);
+      if (me.overlapped && RELAY_LOW_RE.test(err)) parallelOffUntilRef.current = Date.now() + PARALLEL_OFF_MS; // v6.93: następna próba dopiero, gdy skończy się zapytanie obok
+      throw new Error(err);
+    }
+    noteAnswer(via, t0);
     const u = data.usageMetadata || {}, usd = geminiCallCostUsd(model, u), photos = images ? Number(data.imagesAttached) || 0 : parts.length, sekundy = Math.round((Date.now() - t0) / 1000);
     const raw = (data.candidates?.[0]?.content?.parts || []).map(p => p?.text || "").join(""), inTok = u.promptTokenCount || 0, outTok = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
     addAiCostUsd(usd, stage, u, photos);
@@ -7890,13 +7908,14 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         }
         if (analysis?._fatal) {
           cb.halted = true; aiStalledRef.current = true;
-          // v6.93: pusty CheapDev i pusty zapas → próba co 5 min zamiast co cykl, za każdym razem od CheapDev, żeby po doładowaniu ruszyć od razu
-          if (cheapdevEmpty() && RELAY_NO_BALANCE_RE.test(analysis.reason)) {
-            const wait = testOverride("noMoneyRetryMs", NO_MONEY_RETRY_MS), others = alsoEmpty();
-            if (Date.now() >= aiPauseUntilRef.current) addLog(`⛔ Analizy AI stoją: w CheapDev skończyły się tokeny${others.length ? `, a zapas też nie ma środków (${others.join(", ")})` : ""}. W kolejce: ${pendingRef.current.size}. Sprawdzam co ${Math.max(1, Math.round(wait / 60000))} min i ruszę sam po doładowaniu`, "error");
+          // v6.93: CheapDev bez tokenów i zapas, który nie pomaga → próba co 5 min zamiast co cykl, za każdym razem od CheapDev, żeby po doładowaniu ruszyć od razu
+          if (cheapdevShort()) {
+            const wait = testOverride("noMoneyRetryMs", NO_MONEY_RETRY_MS), others = alsoEmpty(), broke = RELAY_NO_BALANCE_RE.test(analysis.reason) || RELAY_LOW_RE.test(analysis.reason);
+            const why = `w CheapDev brakuje tokenów${!broke ? `, a zapas odrzuca zapytania (${analysis.reason.slice(0, 200)})` : others.length ? `, a zapas też nie ma środków (${others.join(", ")})` : ""}`;
+            if (Date.now() >= aiPauseUntilRef.current) addLog(`⛔ Analizy AI stoją: ${why}. W kolejce: ${pendingRef.current.size}. Sprawdzam co ${Math.max(1, Math.round(wait / 60000))} min i ruszę sam po doładowaniu`, "error");
             aiPauseUntilRef.current = Date.now() + wait;
             relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [CHEAPDEV]: 0 };
-            notifyStatus("ai_fatal", `⛔ Skaner nie ocenia rowerów: w CheapDev skończyły się tokeny${others.length ? `, a zapas też nie ma środków (${others.join(", ")})` : ""}.\nOferty czekają w kolejce (${pendingRef.current.size}) i nie przepadną. Doładuj CheapDev, klucza nie trzeba zmieniać. Skaner sprawdza co 5 minut i ruszy sam.`);
+            notifyStatus("ai_fatal", `⛔ Skaner nie ocenia rowerów: ${why}.\nOferty czekają w kolejce (${pendingRef.current.size}) i nie przepadną. Doładuj CheapDev, klucza nie trzeba zmieniać. Skaner sprawdza co 5 minut i ruszy sam.`);
             return;
           }
           addLog(`⛔ Analizy AI wstrzymane: ${analysis.reason} — oferty czekają w kolejce (${pendingRef.current.size}). Sprawdź klucz API albo doładuj konto; spróbuję ponownie w następnym cyklu.`, "error");
