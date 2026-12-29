@@ -50,7 +50,7 @@ await test("GPT: ApiDuck 402 → Terra przez CheapDev (format OpenAI, klucz cd-)
 
 await test("Sonnet: ApiDuck i CheapDev padają → klucz Anthropic, Freemodel nieużywany", async () => {
   await twoPhase({ cfg: CFG, world: { detail: () => ({ desc: GOOD }), ai: (b) => b.action ? {} : isDuck(b) ? ERR("ApiDuck") : isCd(b) ? ERR("CheapDev") : geminiResp(analysisJson()) } }, async (app) => {
-    await app.waitUntil(() => app.st.discord.length >= 1, 20000, "okazja");
+    await app.waitUntil(() => app.st.discord.some(d => d.payload.embeds), 20000, "okazja"); // v6.94: wcześniej może przyjść komunikat, że w CheapDev skończyły się tokeny
     const v = genReqs(app.st).filter(isVer);
   // v6.50: po 402 (brak salda) pośrednik pomijany 60 min — weryfikacja już go nie pyta
     assert.deepEqual(v.map(hop), ["anthropic:claude-sonnet-5-5"]);

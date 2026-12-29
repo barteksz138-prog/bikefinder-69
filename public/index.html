@@ -3003,7 +3003,7 @@ const UNCERTAIN_LABELS = {
 };
 
 // Znacznik wersji — widoczny w nagłówku i w logu startu, żeby łatwo sprawdzić co działa na Vercelu.
-const APP_VERSION = "v6.93 (2026-12-29)";
+const APP_VERSION = "v6.94 (2026-12-29)";
 
 // ── Analiza zdjęć ──
 // Pierwsza analiza każdego ogłoszenia: 4 pierwsze zdjęcia. Dokładniejsza analiza "niepewnego" ogłoszenia
@@ -3388,6 +3388,7 @@ function App() {
   const relayTimeoutStreakRef = useRef({}); // v6.55: { "CheapDev|model": n } — ile zapytań z rzędu nie dostało odpowiedzi w czasie
   const relayEmptyStreakRef = useRef({}); // v6.51: { CheapDev: n } — ile ofert z rzędu wyczerpało ponowienia po pustej odpowiedzi
   const relayPauseUntilRef = useRef({}); // v6.25/v6.26: { Freemodel: ms, ApiDuck: ms } — do kiedy pomijać pośrednika po awarii (FREEMODEL_PAUSE_MS)
+  const lastAiFailRef = useRef({ at: 0, why: "" }), lastFailedAdRef = useRef(null); // v6.94: dlaczego ostatnia ocena się nie udała i które to było ogłoszenie
   const groqKeyCooldownsRef = useRef({}); // { [apiKey]: timestampMs } — cooldown PER KLUCZ po dziennym limicie (TPD)
 
   // ── Gemini explicit context caching ─────────────────────────────────────────────────────
@@ -3768,12 +3769,20 @@ function App() {
     while (g.waiting.length && (g.live.size === 0 || Date.now() >= parallelOffUntilRef.current)) g.waiting.shift()();
   };
   // v6.66: przerwę dostawcy można tylko wydłużyć — zwykły błąd drugiego zapytania skracał godzinę po braku salda do 10 min
-  const pauseRelay = (key, ms) => { relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: Math.max(relayPauseUntilRef.current[key] || 0, Date.now() + ms) }; };
+  // v6.94: hard = brak środków albo wycofany model; w takiej przerwie nie ma po co pytać, nawet gdy nikt inny nie odpowiada
+  const relayPauseHardRef = useRef({});
+  const pauseRelay = (key, ms, hard = false) => {
+    const until = Date.now() + ms;
+    if (until <= (relayPauseUntilRef.current[key] || 0)) return;
+    relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [key]: until };
+    relayPauseHardRef.current = { ...relayPauseHardRef.current, [key]: hard };
+  };
+  const relayShut = (key) => relayPauseHardRef.current[key] && Date.now() < (relayPauseUntilRef.current[key] || 0);
   // v6.93: dostawca („” = klucz Anthropic) → 0: odpowiada, liczba: kiedy ostatnio odmówił z braku środków. low: kiedy CheapDev ostatnio odmówił, bo pakiet się kończy
   const moneyRef = useRef({ low: 0 });
   const CHEAPDEV = RELAY_INFO.cheapdev.label, cheapdevEmpty = () => moneyRef.current[CHEAPDEV] > 0, cheapdevShort = () => cheapdevEmpty() || moneyRef.current.low > 0;
-  // Kto poza CheapDev też nie ma środków (do komunikatów)
-  const alsoEmpty = () => relayChain("an").map(({ p }) => p === "anthropic" ? ["", "klucz Anthropic"] : [RELAY_INFO[p].label, RELAY_INFO[p].label]).filter(([via]) => via !== CHEAPDEV && moneyRef.current[via] > 0).map(([, name]) => name);
+  // Kto poza CheapDev (v6.94: albo poza podanym dostawcą) też nie ma środków (do komunikatów)
+  const alsoEmpty = (role = "an", but = CHEAPDEV) => relayChain(role).map(({ p }) => p === "anthropic" ? ["", "klucz Anthropic"] : [RELAY_INFO[p].label, RELAY_INFO[p].label]).filter(([via]) => via !== but && moneyRef.current[via] > 0).map(([, name]) => name);
   // Odpowiedź dowodzi, że środki są, tylko gdy zapytanie poszło po ostatniej odmowie: analiza zaczęta wcześniej kończy się, choć pakiet jest już pusty
   const noteAnswer = (via, startedAt) => {
     if (startedAt <= (moneyRef.current[via] || 0)) return;
@@ -3797,15 +3806,24 @@ function App() {
     // a DeepSeek przez CheapDev 24.12.2026 ani razu na sześć nie zmieścił się w minucie. Kolejność dostawców z Ustawień zostaje dla ocen rowerów.
     const all = aiRoutes(model, role), routes = opts.fast ? [...all.filter(r => !r.via), ...all.filter(r => r.via)] : all;
     if (routes.length === 0) throw new Error(noAiRouteMsg(model, role));
-    let lastErr = null, lastThrown = null;
+    // v6.94 (właściciel 29.12.2026: „tak” na pytanie, czy po spóźnieniu pytać CheapDev jeszcze raz, zamiast zgłaszać awarię). 28.12 CheapDev spóźnił się przy 13 ze 164 ocen,
+    // a konto Anthropic było puste. Liczył się błąd ostatniego w kolejce („credit balance is too low”), więc oceny stawały, a na Discord szło „Analizy AI wstrzymane”.
+    // Zapas bez środków to brak zapasu: fails zbiera porażki, żeby na końcu zgłosić tę, która coś znaczy; held to dostawcy pominięci z powodu przerwy po awarii,
+    // którzy mimo niej dostają pytanie, gdy nikt inny nie odpowie.
+    const fails = [], held = [];
     const emptyRetried = new Map(); // v6.50: ponowienia po pustej odpowiedzi na każdą drogę; v6.51: do 3, z przerwą
     const beganGen = new Map(), busyRetried = new Set(); // v6.66: numer awarii przy pierwszej próbie na każdej drodze; ponowienie po odmowie dwóch naraz
     for (let i = 0; i < routes.length; i++) {
-      const r = routes[i], next = routes[i + 1];
+      const r = routes[i]; let next = routes[i + 1];
       // v6.25 / v6.26: pośrednik po niedawnej awarii — od razu następny krok (jeśli jest)
       const usedModel = r.model || model;
       const emptyKey = `${r.via}|${usedModel}`; // v6.51: puste odpowiedzi liczone dla pary dostawca + model (np. DeepSeek pusty, Sol działa)
-      const paused = () => r.via && next && Date.now() < Math.max(relayPauseUntilRef.current[r.via] || 0, relayPauseUntilRef.current[emptyKey] || 0);
+      const paused = () => {
+        const on = [r.via, emptyKey].filter(k => Date.now() < (relayPauseUntilRef.current[k] || 0));
+        if (!r.via || !next || r.again || !on.length) return false;
+        if (!on.some(relayShut)) held.push(r); // v6.94
+        return true;
+      };
       if (paused()) continue;
       // v6.25: DeepSeek przez ApiDuck (myśli długo) dostaje 290 s; v6.27: pozostałe modele przez ApiDuck 240 s — chyba że wywołujący podał własny limit
       const routeOpts = r.via === "ApiDuck" && opts.timeoutMs == null
@@ -3843,11 +3861,11 @@ function App() {
         if (r.via && relayEmptyStreakRef.current[emptyKey]) relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
         if (r.via && relayTimeoutStreakRef.current[emptyKey]) relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: 0 }; // v6.55
         noteAnswer(r.via, t0);
+        if (r.again) for (const k of [r.via, emptyKey]) if (!relayShut(k)) relayPauseUntilRef.current = { ...relayPauseUntilRef.current, [k]: 0 }; // v6.94: odpowiedział mimo przerwy, więc przerwa się kończy
         if (opts.session && r.via !== CHEAPDEV && cheapdevEmpty()) notifyStatus("cheapdev_empty", `🪫 W CheapDev skończyły się tokeny. Rowery ocenia teraz ${RELAY_MODEL_LABELS[usedModel] || usedModel} przez ${r.via || "klucz Anthropic"}, co kosztuje więcej, a modelu, widelca i kół skaner nie sprawdza osobno na zdjęciach.\nDoładuj pakiet, klucza nie trzeba zmieniać. Skaner wróci do CheapDev sam w ciągu 10 minut.`);
         return { data, usedModel, viaLabel: r.via ? ` przez ${r.via}` : xhigh ? " (extra high)" : "", ms: Date.now() - t0 };
       }
       if (isOffline()) throw new Error("brak internetu"); // v6.84: zawodzą wszyscy naraz — bez przerw dla dostawców i bez pytania zapasu
-      lastErr = err; lastThrown = thrown;
       noteRefusal(r.via, String(err));
       // v6.66: odmowa, gdy trwa drugie zapytanie → to samo zapytanie jeszcze raz u tego samego dostawcy (raz), gdy tamto się skończy
       // v6.93: tak samo końcówka pakietu — tokeny zajęte przez tamto zapytanie zaraz się zwolnią, a zapas jest droższy
@@ -3863,6 +3881,8 @@ function App() {
       const countFailure = () => { relayFailGenRef.current = { ...relayFailGenRef.current, [emptyKey]: (relayFailGenRef.current[emptyKey] || 0) + 1 }; };
       // v6.50 / v6.51: pusta odpowiedź (pośrednik nie liczy za nią opłaty) — do 3 ponowień u tego samego dostawcy, z przerwą 3 / 8 / 15 s
       const isEmpty = !timedOut && RELAY_EMPTY_RE.test(String(err));
+      // v6.94: przerwa ma sens tylko wtedy, gdy ma kto zastąpić tego dostawcę, a ten, kto ostatnio odmówił z braku środków, nie zastąpi
+      const covered = !r.again && (!next || routes.slice(i + 1).some(x => !(moneyRef.current[x.via] > 0)));
       if (isEmpty) {
         const n = emptyRetried.get(i) || 0;
         if (n < RELAY_EMPTY_RETRY_DELAYS_MS.length) {
@@ -3877,7 +3897,7 @@ function App() {
           countFailure();
           const streak = (relayEmptyStreakRef.current[emptyKey] || 0) + 1;
           relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: streak };
-          if (streak >= RELAY_EMPTY_PAUSE_AFTER) {
+          if (streak >= RELAY_EMPTY_PAUSE_AFTER && covered) {
             const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
             pauseRelay(emptyKey, pauseMs); // tylko ten model u tego dostawcy
             relayEmptyStreakRef.current = { ...relayEmptyStreakRef.current, [emptyKey]: 0 };
@@ -3889,11 +3909,11 @@ function App() {
       if (r.via && RELAY_NO_BALANCE_RE.test(String(err))) {
         const pauseMs = testOverride("noBalancePauseMs", r.via === CHEAPDEV ? CHEAPDEV_NO_BALANCE_PAUSE_MS : RELAY_NO_BALANCE_PAUSE_MS);
         const wasPaused = Date.now() < (relayPauseUntilRef.current[r.via] || 0);
-        pauseRelay(r.via, pauseMs);
+        pauseRelay(r.via, pauseMs, true);
         if (!wasPaused && next) addLog(`💸 ${r.via}: brak salda — pomijam do ${new Date(Date.now() + pauseMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" })} (po doładowaniu wróci sam)`, "error");
       } else if (r.via && RELAY_NO_MODEL_RE.test(String(err))) {
         const pauseMs = testOverride("noModelPauseMs", RELAY_NO_MODEL_PAUSE_MS), wasPaused = Date.now() < (relayPauseUntilRef.current[emptyKey] || 0);
-        pauseRelay(emptyKey, pauseMs); // tylko ten model u tego dostawcy
+        pauseRelay(emptyKey, pauseMs, true); // tylko ten model u tego dostawcy
         const msg = `${r.via} nie ma już modelu ${RELAY_MODEL_LABELS[usedModel] || usedModel}. ${next ? `Zamiast niego pytam od razu ${RELAY_MODEL_LABELS[next.model || model] || next.model || model} przez ${next.via || "klucz Anthropic"}.` : "Nie ma go kto zastąpić, więc takie oceny się nie udają."} Inny model wybierzesz w Ustawieniach → Dostawcy AI.`;
         if (!wasPaused) { addLog(`🚫 ${msg}`, "error"); notifyStatus(`no_model|${emptyKey}`, `🚫 ${msg}`); }
       } else if (r.via && timedOut && opts.gentle) {
@@ -3904,7 +3924,7 @@ function App() {
         countFailure();
         // v6.55: przekroczony czas — przerwa tylko dla tego modelu u tego dostawcy i dopiero po drugim razie z rzędu (inne modele działają dalej)
         const streak = (relayTimeoutStreakRef.current[emptyKey] || 0) + 1;
-        const pauseNow = streak >= RELAY_TIMEOUT_PAUSE_AFTER;
+        const pauseNow = streak >= RELAY_TIMEOUT_PAUSE_AFTER && covered;
         relayTimeoutStreakRef.current = { ...relayTimeoutStreakRef.current, [emptyKey]: pauseNow ? 0 : streak };
         if (pauseNow) {
           const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
@@ -3913,7 +3933,7 @@ function App() {
         }
       } else
       // v6.30: przerwa 10 min po awarii dla każdego pośrednika (ApiDuck, CheapDev, Freemodel); v6.51: puste odpowiedzi osobno (wyżej)
-      if (r.via && !isEmpty && RELAY_OUTAGE_RE.test(String(err))) {
+      if (covered && r.via && !isEmpty && RELAY_OUTAGE_RE.test(String(err))) {
         const pauseMs = testOverride("freemodelPauseMs", FREEMODEL_PAUSE_MS);
         // v6.60: następny krok to ten sam dostawca z innym modelem (Sol za Qwenem) → przerwa tylko dla tego modelu; cały dostawca dopiero, gdy zawiedzie i zapas
         const sameVia = next?.via === r.via, pauseKey = sameVia ? emptyKey : r.via;
@@ -3922,16 +3942,30 @@ function App() {
         if (!wasPaused && sameVia) addLog(`⏸ ${r.via}: model ${usedModel} ma awarię — przez ${Math.round(pauseMs / 60000)} min weryfikuje od razu ${next.model}`, "error");
         else if (!wasPaused && next) addLog(`⏸ ${r.via} ${timedOut ? "nie odpowiada w czasie" : "ma awarię"} — przez ${Math.round(pauseMs / 60000)} min zapytania idą od razu do zapasu (bez czekania na ${r.via})`, "error");
       }
+      const money = RELAY_NO_BALANCE_RE.test(String(err)) || RELAY_LOW_RE.test(String(err)), gone = RELAY_NO_MODEL_RE.test(String(err)), busy = RELAY_BUSY_RE.test(String(err));
+      fails.push({ via: r.via, name: r.via || "klucz Anthropic", err: String(err), thrown, money, gone,
+        // chwilowa porażka: za moment ten sam dostawca może odpowiedzieć. Awaria u kogoś, kto i tak nie ma środków, się nie liczy
+        passing: timedOut || (!money && !gone && !(moneyRef.current[r.via] > 0) && (isEmpty || busy || RELAY_OUTAGE_RE.test(String(err)))),
+        what: timedOut ? `nie odpowiedział w ${Math.round((routeOpts.timeoutMs || AI_FETCH_TIMEOUT_MS) / 1000)} s` : isEmpty ? "oddaje puste odpowiedzi" : `${busy ? "odmawia kolejnych zapytań" : "ma awarię"} (${String(err).slice(0, 90)})` });
+      if (!next && held.length) { routes.push(...held.splice(0).filter(x => !relayShut(x.via)).map(x => ({ ...x, again: true }))); next = routes[i + 1]; }
       if (!next) break;
       const who = r.via ? (next.via === r.via ? `${r.via} (${usedModel})` : r.via) : "Klucz Anthropic"; // v6.60: przy zapasie u tego samego dostawcy — który model
       const nextDesc = `${next.model || model} przez ${next.via || "klucz Anthropic"}`;
       if (timedOut && r.via === "ApiDuck") { addLog(`⏳ ApiDuck: ${String(err)} — ponawiam ${nextDesc}`, "error"); continue; }
       addLog(`⚠️ ${who} nie odpowiedział (${String(err).slice(0, 160)}) — ponawiam ${nextDesc}`, "error");
     }
-    const last = routes[routes.length - 1];
-    if (last.via) throw new Error(`${last.via}: ${lastErr}`);
+    // v6.94: jak dotąd liczy się ostatni w kolejce, chyba że ktoś przed nim zawiódł tylko na chwilę albo ostatni odmówił z braku środków, a ktoś przed nim z innego powodu
+    // Gdy w CheapDev brakuje tokenów, zostaje tryb z v6.93 (próba co 5 min, oferty czekają), więc chwilowa awaria u kogoś innego się wtedy nie liczy.
+    const last = fails[fails.length - 1], counted = fails.filter(f => f.via === CHEAPDEV || !cheapdevShort());
+    const main = last.passing ? last : counted.find(f => f.passing) || (last.money && counted.find(f => !f.money && !f.gone)) || last;
     // Bezpośredni klucz: błąd jak dawniej (oryginalny wyjątek zachowuje np. TimeoutError dla ponawiania)
-    throw lastThrown || new Error(lastErr);
+    const e = main.via ? new Error(`${main.via}: ${main.err}`) : main.thrown || new Error(main.err);
+    if (main.passing) {
+      const broke = alsoEmpty(role, main.via), no = fails.find(f => f.via !== main.via && !f.money && !f.passing);
+      e.passing = true;
+      e.why = `${main.via || "Klucz Anthropic"} ${main.what}${broke.length ? `, a zapas nie ma środków (${broke.join(", ")})` : ""}${no ? `, a ${no.name} odrzuca zapytania (${no.err.slice(0, 90)})` : ""}`;
+    }
+    throw e;
   };
   // Tryb pracy wg wydatków: "premium" (w tempie budżetu) → "normal" (wydatki wyprzedzają tempo) →
   // "eco" (budżet wyczerpany). Tempo = budżet rozłożony równo na dni miesiąca + zapas jednego dnia,
@@ -6263,7 +6297,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
           const isQuota = !noMoney && /quota|429|exhausted|rate limit/i.test(msg);
           // v5.11: brak środków / zły klucz / brak uprawnień — ponawianie nic nie da, a oferty nie mogą przez to lądować
           // w "niepewnych". Zwracamy _fatal: analizy stają, oferty czekają w kolejce, idzie komunikat na Discord.
-          const isFatal = noMoney || !isQuota && /credit balance|insufficient.{0,20}(credit|funds|balance)|billing|HTTP 40[13]\b|authentication_error|permission_error|x-api-key|API key not valid|API_KEY_INVALID|PERMISSION_DENIED|does not have permission|Brak klucza/i.test(msg);
+          const isFatal = noMoney || !isQuota && !e?.passing && /credit balance|insufficient.{0,20}(credit|funds|balance)|billing|HTTP 40[13]\b|authentication_error|permission_error|x-api-key|API key not valid|API_KEY_INVALID|PERMISSION_DENIED|does not have permission|Brak klucza/i.test(msg);
           if (isFatal) {
             addLog(`⛔ ${aiName(modelForCall || geminiModel)} (${modelForCall || geminiModel}): ${msg.slice(0, 200)}`, "error");
             return { _fatal: true, reason: `${aiName(modelForCall || geminiModel)} (${modelForCall || geminiModel}): ${msg.slice(0, 200)}` };
@@ -6275,10 +6309,11 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             if (!(await sleepWhileRunning(waitSec * 1000))) return { _aborted: true };
             continue;
           }
-          const isTransient = /high demand|overloaded|unavailable|503|temporarily|api_error|HTTP 50[024]|timed? ?out|TimeoutError/i.test(msg) || e?.name === "TimeoutError";
+          const isTransient = e?.passing || /high demand|overloaded|unavailable|503|temporarily|api_error|HTTP 50[024]|timed? ?out|TimeoutError/i.test(msg) || e?.name === "TimeoutError"; // v6.94: passing z callAiRoutes
           if (isTransient && attempt < 3) {
-            addLog(`⏳ ${aiName(modelForCall || geminiModel)} chwilowo niedostępny (${msg.slice(0, 80)}) — ponawiam za 8s (próba ${attempt}/3)`, "error");
-            if (!(await sleepWhileRunning(8000))) return { _aborted: true };
+            const waitMs = testOverride("aiRetryMs", 8000);
+            addLog(`⏳ ${e?.why || `${aiName(modelForCall || geminiModel)} chwilowo niedostępny (${msg.slice(0, 80)})`} — pytam jeszcze raz za ${Math.round(waitMs / 1000)} s (próba ${attempt + 1}/3) — ${listing.title}`, "error");
+            if (!(await sleepWhileRunning(waitMs))) return { _aborted: true };
             continue;
           }
           // Zabezpieczenie na wypadek gdyby Google NIE zgłosił finishReason="MAX_TOKENS" wprost,
@@ -6298,6 +6333,7 @@ Przeanalizuj to ogłoszenie i odpowiedz w formacie JSON dokładnie wg schematu p
             continue;
           }
           addLog(`⚠️ Błąd ${aiName(modelForCall || geminiModel)} (${modelForCall || geminiModel}): ${msg}`, "error");
+          lastAiFailRef.current = { at: Date.now(), why: e?.why || "" }; // v6.94: do komunikatu po dwóch nieudanych pod rząd
           return null;
         }
       }
@@ -7925,13 +7961,16 @@ Wycenę sprzedaży zrób SAMODZIELNIE — nie przepisuj jej z wcześniejszej ana
         if (!analysis) {
           job.attempts = (job.attempts || 0) + 1;
           // v5.14: kolejna próba najwcześniej za 10 min, potem za 30 min (krótka awaria nie zużywa wszystkich prób)
-          job.nextAttemptAt = Date.now() + (job.attempts === 1 ? 10 : 30) * 60 * 1000;
-          aiFailStreakRef.current++;
+          job.nextAttemptAt = Date.now() + testOverride("aiAgainMs", (job.attempts === 1 ? 10 : 30) * 60 * 1000);
+          // v6.94: to samo ogłoszenie odrzucone drugi raz z rzędu (np. błąd 400) nie znaczy, że AI nie działa. Gdy dostawca milczy albo ma awarię, liczy się każda próba
+          const why = Date.now() - lastAiFailRef.current.at < 60000 ? lastAiFailRef.current.why : "";
+          if (why || lastFailedAdRef.current !== listing.listingId) aiFailStreakRef.current++;
+          lastFailedAdRef.current = listing.listingId;
           if (aiFailStreakRef.current >= 2) {
             aiPauseUntilRef.current = Date.now() + AI_FAIL_PAUSE_MS;
             aiFailStreakRef.current = 0;
             addLog(`⏸️ ${aiName(geminiModel)}: 2 analizy pod rząd nieudane — przerwa w analizach AI na ${Math.round(AI_FAIL_PAUSE_MS / 60000)} min (oferty czekają w kolejce)`, "error");
-            notifyStatus("ai_down", `⏸️ Analizy AI nie działają (2 nieudane pod rząd) — przerwa ${Math.round(AI_FAIL_PAUSE_MS / 60000)} min, oferty czekają w kolejce i nie przepadną.`);
+            notifyStatus("ai_down", `⏸️ Analizy AI nie działają (2 nieudane pod rząd)${why ? `: ${why}` : ""} — przerwa ${Math.round(AI_FAIL_PAUSE_MS / 60000)} min, oferty czekają w kolejce i nie przepadną.`);
           }
           if (job.attempts >= MAX_ANALYSIS_ATTEMPTS) {
             removeJob(listing.listingId);
