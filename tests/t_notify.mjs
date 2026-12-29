@@ -55,10 +55,10 @@ await test("Nazwa kanału w stylu sąsiada: z emotką, z kreską, bez niczego", 
   assert.equal(nameLike("│okazje", NOTIFY.list), "│rower-stoi"); assert.equal(nameLike("", NOTIFY.list), "rower-stoi");
 });
 
-await test("Bot zakłada pięć kanałów obok okazji i „na granicy”: ta sama kategoria i uprawnienia, w każdym wiadomość, co tu będzie", async () => {
+await test("Bot zakłada sześć kanałów obok okazji i „na granicy”: ta sama kategoria i uprawnienia, w każdym wiadomość, co tu będzie", async () => {
   const d = discord({ extra: [{ id: "823456789012345678", type: 0, name: "ogólny", permission_overwrites: [] }] }), k = maker(d);
   const res = await k.create();
-  assert.equal(res.ok, true); assert.deepEqual(res.made, AUTO); assert.equal(AUTO.length, 5);
+  assert.equal(res.ok, true); assert.deepEqual(res.made, AUTO); assert.equal(AUTO.length, 6);
   for (const kind of AUTO) {
     const c = d.channels.find((x) => x.id === k.get(kind));
     assert.equal(c.name, `${NOTIFY[kind].icon}│${NOTIFY[kind].name}`); assert.equal(c.parent_id, CAT); assert.equal(c.topic, NOTIFY[kind].topic); assert.deepEqual(c.permission_overwrites, RULES, "nowy kanał widzą te same osoby");
@@ -101,16 +101,16 @@ await test("Bot nie może nadać wszystkich uprawnień sąsiada: nowy kanał dos
 
 await test("Limit Discorda przy zakładaniu: czeka tyle, ile każe, i kończy; kanał bez prawa pisania nie zostaje ustawiony", async () => {
   const d = discord({ allow: (b, n) => (n === 2 ? { status: 429, json: { retry_after: 1.5 } } : true) }), k = maker(d);
-  assert.equal((await k.create()).ok, true); assert.equal(d.channels.length, 8);
+  assert.equal((await k.create()).ok, true); assert.equal(d.channels.length, 9);
   const d2 = discord({ extra: [{ id: "833456789012345678", type: 0, name: "olx-wygasa", parent_id: CAT, permission_overwrites: RULES }] }); d2.closed.add("833456789012345678");
   const k2 = maker(d2), res = await k2.create();
-  assert.deepEqual(res.failed, [{ kind: "olx", error: "bot nie może pisać na tym kanale" }]); assert.equal(k2.get("olx"), null); assert.equal(res.made.length, 4);
+  assert.deepEqual(res.failed, [{ kind: "olx", error: "bot nie może pisać na tym kanale" }]); assert.equal(k2.get("olx"), null); assert.equal(res.made.length, 5);
 });
 
 await test("Nowe powiadomienia nie trafią do szerszego grona: kanał o tej nazwie widoczny dla innych, niewidoczny wzór, zakaz czytania historii", async () => {
   // kanał o właściwej nazwie już jest, ale widzą go wszyscy: bot go nie bierze i mówi, co zrobić
   const open = { id: "843456789012345678", type: 0, name: "do-negocjacji", parent_id: CAT, permission_overwrites: [] }, d = discord({ extra: [open] }), k = maker(d), res = await k.create();
-  assert.equal(res.ok, false); assert.equal(k.get("nego"), null); assert.equal(res.made.length, 4); assert.match(res.failed[0].error, /widzą go inne osoby niż kanał obok/); assert.equal(d.posts.filter((p) => p.channel_id === open.id).length, 0);
+  assert.equal(res.ok, false); assert.equal(k.get("nego"), null); assert.equal(res.made.length, 5); assert.match(res.failed[0].error, /widzą go inne osoby niż kanał obok/); assert.equal(d.posts.filter((p) => p.channel_id === open.id).length, 0);
   // te same osoby widzą, różni się co innego (np. bot nie mógł przepisać wszystkiego): kanał jest dobry
   const same = { ...open, permission_overwrites: [{ id: BOT_ROLE, type: 0, allow: String(VIEW | SEND), deny: "0" }, { id: GUILD, type: 0, allow: "0", deny: String(VIEW) }] }, d2 = discord({ extra: [same] }), k2 = maker(d2); assert.deepEqual((await k2.create()).found, ["nego"]); assert.equal(k2.get("nego"), open.id);
   // jedna osoba ma w nim dodatkowe pozwolenie na czytanie historii, jedna go nie widzi (przestałaby dostawać powiadomienia); ktoś bez historii to nie przeszkoda
@@ -120,7 +120,7 @@ await test("Nowe powiadomienia nie trafią do szerszego grona: kanał o tej nazw
   assert.deepEqual((await maker(discord({ like, extra: [one([{ id: MATE.user.id, type: 1, allow: "0", deny: String(HISTORY) }])] })).create()).found, ["nego"]);
   // bot nie widzi kanału „na granicy”: nie bierze wzoru z kanału okazji, który mogą widzieć wszyscy
   const d3 = discord({ like: { permission_overwrites: [] } }); d3.channels.splice(d3.channels.findIndex((c) => c.id === NEAR), 1); const r3 = await maker(d3).create();
-  assert.deepEqual(r3.failed.map((f) => f.kind), ["nego", "fault"]); assert.match(r3.failed[0].error, /nie widzę kanału „na granicy”/); assert.deepEqual(r3.made, ["olx", "list", "sell"]);
+  assert.deepEqual(r3.failed.map((f) => f.kind), ["nego", "fault"]); assert.match(r3.failed[0].error, /nie widzę kanału „na granicy”/); assert.deepEqual(r3.made, ["olx", "list", "sell", "spend"]);
   // bez ustawionego kanału „na granicy” wszystko staje obok okazji
   const d4 = discord(), k4 = createNotify({ dataDir: tmp(), rest: d4.rest, guild: () => GUILD, base: () => ({ deal: DEAL, near: "" }), sleep: async () => {} }); assert.equal((await k4.create()).ok, true);
   // ktoś nie może czytać historii, a bot nie może tego przepisać: lepiej brak kanału niż kanał bez tego zakazu
@@ -139,7 +139,7 @@ await test("Zmiana serwera w Ustawieniach w trakcie zakładania kanałów: nic z
   const res = await k.create(); assert.equal(res.ok, false); assert.match(res.failed.at(-1).error, /zmieniły się ustawienia serwera/); assert.ok(k.list().every((x) => !x.channel)); assert.ok(d.channels.length <= 5, "dalej już nie zakłada");
   // kanał o tej nazwie widzą te same osoby, ale brakuje w nim zakazu czytania historii
   const quiet = [...RULES, { id: "753456789012345678", type: 0, allow: "0", deny: String(HISTORY) }], d2 = discord({ like: { permission_overwrites: quiet }, extra: [{ id: "863456789012345678", type: 0, name: "olx-wygasa", parent_id: CAT, permission_overwrites: RULES }] }), r2 = await maker(d2).create();
-  assert.deepEqual(r2.failed.map((f) => f.kind), ["olx"]); assert.equal(r2.made.length, 4);
+  assert.deepEqual(r2.failed.map((f) => f.kind), ["olx"]); assert.equal(r2.made.length, 5);
 });
 
 await test("Wysyłanie: na swój kanał, bez niego na dawny; skasowany kanał przestaje się liczyć, awaria Discorda nie zmienia kanału", async () => {
@@ -188,12 +188,12 @@ await test("/ustaw kanaly i /ustaw kanal: osobne kanały z komendy, tylko dla za
   assert.deepEqual(USTAW_COMMAND.options.map((o) => o.name), ["kanaly", "kanal", "osoba"]);
   const kinds = USTAW_COMMAND.options[1].options[0].choices.map((c) => c.value); for (const k of [...Object.keys(NOTIFY), "stats", "checked", "deals"]) assert.ok(kinds.includes(k), k);
   assert.match((await w.command([{ name: "kanaly", type: 1 }], MATE)).data.content, /Zarządzanie serwerem/); assert.equal(w.d.channels.length, 3);
-  const before = await w.svc.bridge({ action: "channels", op: "list" }); assert.equal(before[1].ok, true); assert.equal(before[1].channels.length, 5); assert.ok(before[1].channels.every((c) => !c.channel));
-  const r = await w.command([{ name: "kanaly", type: 1 }]); assert.equal(r.type, 5); assert.match(r.more[0].content, /✅ Każde powiadomienie ma swój kanał/); assert.equal(w.d.channels.length, 8);
+  const before = await w.svc.bridge({ action: "channels", op: "list" }); assert.equal(before[1].ok, true); assert.equal(before[1].channels.length, 6); assert.ok(before[1].channels.every((c) => !c.channel));
+  const r = await w.command([{ name: "kanaly", type: 1 }]); assert.equal(r.type, 5); assert.match(r.more[0].content, /✅ Każde powiadomienie ma swój kanał/); assert.equal(w.d.channels.length, 9);
   assert.ok((await w.svc.bridge({ action: "channels", op: "list" }))[1].channels.every((c) => c.channel));
   const set = await w.command([{ name: "kanal", type: 1, options: [{ name: "rodzaj", value: "remind" }, { name: "kanal", value: UNC }] }]);
   assert.match(set.more[0].content, /✅ Ustawione: ⏰ sprzedawca nie odpisał przychodzi teraz na <#423456789012345678>/); assert.equal(w.svc.notify.get("remind"), UNC);
-  const w2 = await setup(), made = await w2.svc.bridge({ action: "channels", op: "create" }); assert.equal(made[1].ok, true); assert.equal(made[1].made.length, 5); assert.equal(w2.d.channels.length, 8);
+  const w2 = await setup(), made = await w2.svc.bridge({ action: "channels", op: "create" }); assert.equal(made[1].ok, true); assert.equal(made[1].made.length, 6); assert.equal(w2.d.channels.length, 9);
   const w3 = await setup({ opts: { allow: () => 403, category: { permission_overwrites: [] } } }), no = await w3.svc.bridge({ action: "channels", op: "create" }); assert.equal(no[1].ok, false); assert.match(no[1].error, /Zarządzanie kanałami/);
 });
 
